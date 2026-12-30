@@ -208,6 +208,24 @@ pub(crate) async fn unstage_git_file(
 }
 
 #[tauri::command]
+pub(crate) async fn unstage_git_all(
+    workspace_id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let request = git_rpc::WorkspaceIdRequest {
+        workspace_id: workspace_id.clone(),
+    };
+    try_remote_unit!(
+        state,
+        app,
+        git_rpc::METHOD_UNSTAGE_GIT_ALL,
+        git_remote_params(&request)?
+    );
+    git_ui_core::unstage_git_all_core(&state.workspaces, workspace_id).await
+}
+
+#[tauri::command]
 pub(crate) async fn revert_git_file(
     workspace_id: String,
     path: String,

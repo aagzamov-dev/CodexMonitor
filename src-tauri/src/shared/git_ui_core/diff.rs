@@ -373,6 +373,9 @@ pub(super) async fn get_git_status_inner(
     let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
     let index = repo.index().ok();
 
+    use std::hash::{Hash, Hasher};
+    let mut version = std::collections::hash_map::DefaultHasher::new();
+    head_tree.as_ref().map(|tree| tree.id()).hash(&mut version);
     let mut files = Vec::new();
     let mut staged_files = Vec::new();
     let mut unstaged_files = Vec::new();
@@ -409,6 +412,16 @@ pub(super) async fn get_git_status_inner(
                 | Status::WT_RENAMED
                 | Status::WT_TYPECHANGE,
         );
+        path.hash(&mut version);
+        if let Some(delta) = entry.head_to_index() {
+            delta.new_file().id().hash(&mut version);
+        }
+        if include_workdir {
+            if let Ok(info) = std::fs::symlink_metadata(repo_root.join(path)) {
+                info.len().hash(&mut version);
+                info.modified().ok().hash(&mut version);
+            }
+        }
         let mut combined_additions = 0i64;
         let mut combined_deletions = 0i64;
 
@@ -461,6 +474,7 @@ pub(super) async fn get_git_status_inner(
 
     Ok(json!({
         "branchName": branch_name,
+        "diffVersion": version.finish().to_string(),
         "files": files,
         "stagedFiles": staged_files,
         "unstagedFiles": unstaged_files,

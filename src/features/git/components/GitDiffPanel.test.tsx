@@ -68,6 +68,25 @@ const baseProps = {
 };
 
 describe("GitDiffPanel", () => {
+  it("unstages every staged file with one bulk action", () => {
+    const onUnstageAllChanges = vi.fn();
+    const onUnstageFile = vi.fn();
+    const file = { path: "a.ts", status: "M", additions: 1, deletions: 0 };
+    const { container } = render(
+      <GitDiffPanel
+        {...baseProps}
+        stagedFiles={[file, { ...file, path: "b.ts" }]}
+        onUnstageAllChanges={onUnstageAllChanges}
+        onUnstageFile={onUnstageFile}
+      />,
+    );
+
+    fireEvent.click(within(container).getByRole("button", { name: "Unstage all changes" }));
+
+    expect(onUnstageAllChanges).toHaveBeenCalledTimes(1);
+    expect(onUnstageFile).not.toHaveBeenCalled();
+  });
+
   it("windows large change lists while keeping the last file actionable", () => {
     const files = Array.from({ length: 500 }, (_, index) => ({
       path: `generated/item-${index}.ts`, status: "?", additions: 2, deletions: 0,

@@ -27,6 +27,7 @@ import {
   openWorkspaceIn,
   readAgentMd,
   stageGitAll,
+  unstageGitAll,
   respondToServerRequest,
   respondToUserInputRequest,
   sendUserMessage,
@@ -429,6 +430,17 @@ describe("tauri invoke wrappers", () => {
     await stageGitAll("ws-6");
 
     expect(invokeMock).toHaveBeenCalledWith("stage_git_all", {
+      workspaceId: "ws-6",
+    });
+  });
+
+  it("invokes unstage_git_all with the workspace ID", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockResolvedValueOnce(undefined);
+
+    await unstageGitAll("ws-6");
+
+    expect(invokeMock).toHaveBeenCalledWith("unstage_git_all", {
       workspaceId: "ws-6",
     });
   });

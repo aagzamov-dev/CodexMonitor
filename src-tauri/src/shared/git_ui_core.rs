@@ -24,6 +24,16 @@ mod log;
 #[path = "git_ui_core/tests.rs"]
 mod tests;
 
+// A root pathspec resets only the index, even from a nested workspace or an unborn branch.
+pub(crate) const UNSTAGE_ALL_ARGS: &[&str] = &[
+    "--no-literal-pathspecs",
+    "reset",
+    "-q",
+    "--no-refresh",
+    "--",
+    ":/",
+];
+
 pub(crate) async fn resolve_repo_root_for_workspace_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,
@@ -122,6 +132,13 @@ pub(crate) async fn unstage_git_file_core(
     path: String,
 ) -> Result<(), String> {
     commands::unstage_git_file_inner(workspaces, workspace_id, path).await
+}
+
+pub(crate) async fn unstage_git_all_core(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    workspace_id: String,
+) -> Result<(), String> {
+    commands::unstage_git_all_inner(workspaces, workspace_id).await
 }
 
 pub(crate) async fn revert_git_file_core(

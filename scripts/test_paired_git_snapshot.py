@@ -47,6 +47,24 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(len(paths), len(counts))
         return fingerprint, status, staged, work, dict(zip(paths, counts))
 
+    def test_same_counts_new_patch(self):
+        path = self.repo / "file"
+        path.write_text("base\n")
+        self.git("add", "file")
+        self.git("commit", "-qm", "base")
+        for staged in (False, True):
+            path.write_text("left\n")
+            if staged:
+                self.git("add", "file")
+            before = self.snapshot()
+            path.write_text("next\n")
+            if staged:
+                self.git("add", "file")
+            after = self.snapshot(before[0])
+            self.assertNotEqual(after, "same")
+            self.assertEqual(after[1:], before[1:])
+            self.assertEqual(self.snapshot(after[0]), "same")
+
     def test_matches_git_and_skips_unchanged(self):
         tracked = self.repo / "tracked"
         tracked.write_text("base\n")

@@ -1067,6 +1067,10 @@ impl DaemonState {
         git_ui_core::unstage_git_file_core(&self.workspaces, workspace_id, path).await
     }
 
+    async fn unstage_git_all(&self, workspace_id: String) -> Result<(), String> {
+        git_ui_core::unstage_git_all_core(&self.workspaces, workspace_id).await
+    }
+
     async fn revert_git_file(&self, workspace_id: String, path: String) -> Result<(), String> {
         git_ui_core::revert_git_file_core(&self.workspaces, workspace_id, path).await
     }

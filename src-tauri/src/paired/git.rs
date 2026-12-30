@@ -3,6 +3,8 @@ use flate2::read::GzDecoder;
 use serde_json::{json, Value};
 use std::io::Read;
 
+use crate::shared::git_ui_core::UNSTAGE_ALL_ARGS;
+
 const CAP: usize = 196608;
 const PATH_OUTPUT_CAP: usize = 512 * 1024;
 
@@ -94,6 +96,7 @@ pub(super) async fn run(
             | "worktree"
             | "stage"
             | "unstage"
+            | "unstageAll"
             | "stageAll"
             | "commit"
             | "push"
@@ -381,7 +384,7 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
     let write = network
         || matches!(
             op,
-            "stage" | "unstage" | "commit" | "stageAll" | "checkout" | "create"
+            "stage" | "unstage" | "unstageAll" | "commit" | "stageAll" | "checkout" | "create"
         );
     let args: &[&str] = match op {
         "root" => &["rev-parse", "--show-toplevel"],
@@ -496,10 +499,23 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
         "stage" => &["add", "--", path()?],
         "stageAll" => &["add", "-A", "--", "."],
         "unstage" => &["reset", "-q", "--", path()?],
+        "unstageAll" => UNSTAGE_ALL_ARGS,
         "commit" if !value.trim().is_empty() => &["commit", "-m", value],
         _ => return Err("Unsupported remote Git operation".into()),
     };
     let mut req = git_request(cwd, args, write, network);
+    if op == "unstageAll" {
+        // Keep the conflict check and reset in one relay request.
+        let guard = r#"unmerged=$(git -c core.fsmonitor=false ls-files -u) || exit 1
+if [ -n "$unmerged" ]; then
+  echo "Resolve merge conflicts before unstaging all files." >&2
+  exit 1
+fi
+exec "$@""#;
+        let mut command = vec![json!("sh"), json!("-c"), json!(guard), json!("unstage")];
+        command.extend_from_slice(req["command"].as_array().unwrap());
+        req["command"] = Value::Array(command);
+    }
     req["outputBytesCap"] = json!(output_cap(op));
     Ok(req)
 }
@@ -562,6 +578,25 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unstage_all_uses_an_index_only_git_command() {
+        let req = request("/repo", "unstageAll", None).unwrap();
+        assert_eq!(req["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(req["sandboxPolicy"]["networkAccess"], false);
+        let args = req["command"].as_array().unwrap();
+        assert_eq!(
+            &args[args.len() - 6..],
+            &[
+                json!("--no-literal-pathspecs"),
+                json!("reset"),
+                json!("-q"),
+                json!("--no-refresh"),
+                json!("--"),
+                json!(":/"),
+            ]
+        );
+    }
 
     #[test]
     fn snapshot_is_read_only_and_only_accepts_fingerprints() {

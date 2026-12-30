@@ -1,3 +1,4 @@
+import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
 import { useCallback, useEffect } from "react";
 import type {
   ConversationItem,
@@ -23,6 +24,7 @@ type UseMainAppGitStateOptions = {
   activeThreadId: string | null;
   activeTab: "home" | "projects" | "codex" | "git" | "log";
   tabletTab: "codex" | "git" | "log";
+  rightPanelCollapsed?: boolean;
   isCompact: boolean;
   isTablet: boolean;
   setActiveTab: (tab: "home" | "projects" | "codex" | "git" | "log") => void;
@@ -198,6 +200,7 @@ function useMainAppPullRequestReviewState({
 }
 
 export function useMainAppGitState({
+  rightPanelCollapsed,
   activeWorkspace,
   activeWorkspaceId,
   activeItems,
@@ -303,6 +306,8 @@ export function useMainAppGitState({
     activeWorkspaceIdRef,
     activeWorkspaceRef,
   } = useGitPanelController({
+    rightPanelCollapsed,
+    isWindowFocused: useWindowFocusState(),
     activeWorkspace,
     activeItems,
     gitDiffPreloadEnabled: appSettings.preloadGitDiffs,
@@ -351,6 +356,7 @@ export function useMainAppGitState({
     revertGitFile: handleRevertGitFile,
     stageGitAll: handleStageGitAll,
     stageGitFile: handleStageGitFile,
+    unstageGitAll: handleUnstageGitAll,
     unstageGitFile: handleUnstageGitFile,
     worktreeApplyError,
     worktreeApplyLoading,
@@ -358,7 +364,10 @@ export function useMainAppGitState({
   } = useGitActions({
     activeWorkspace,
     onRefreshGitStatus: refreshGitStatus,
-    onRefreshGitDiffs: refreshGitDiffs,
+    onRefreshGitDiffs: () => {
+      // Versioned status updates already refresh the newly selected patch.
+      if (!gitStatus.diffVersion) void refreshGitDiffs();
+    },
     onClearGitRootCandidates: clearGitRootCandidates,
     onError: alertError,
   });
@@ -520,6 +529,7 @@ export function useMainAppGitState({
     handleRevertGitFile,
     handleStageGitAll,
     handleStageGitFile,
+    handleUnstageGitAll,
     handleUnstageGitFile,
     worktreeApplyError,
     worktreeApplyLoading,

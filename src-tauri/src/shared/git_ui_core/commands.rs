@@ -437,6 +437,24 @@ pub(super) async fn unstage_git_file_inner(
     Ok(())
 }
 
+pub(super) async fn unstage_git_all_inner(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    workspace_id: String,
+) -> Result<(), String> {
+    let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
+    let repo_root = resolve_git_root(&entry)?;
+    if !git_stdout(
+        &repo_root,
+        &["--no-literal-pathspecs", "ls-files", "-u", "-z", "--", ":/"],
+    )
+    .await?
+    .is_empty()
+    {
+        return Err("Resolve merge conflicts before unstaging all files.".into());
+    }
+    run_git_command(&repo_root, super::UNSTAGE_ALL_ARGS).await
+}
+
 pub(super) async fn revert_git_file_inner(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,

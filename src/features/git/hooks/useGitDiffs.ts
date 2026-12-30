@@ -21,6 +21,7 @@ export function useGitDiffs(
   ignoreWhitespaceChanges: boolean,
   path?: string,
   section?: string,
+  diffVersion?: string,
 ) {
   const [state, setState] = useState<GitDiffState>(emptyState);
   const requestIdRef = useRef(0);
@@ -39,14 +40,13 @@ export function useGitDiffs(
     [files],
   );
 
-  const scope = JSON.stringify([ignoreWhitespaceChanges, path, section]);
+  const workspaceId = activeWorkspace?.id;
+  const scope = JSON.stringify([activeWorkspace?.path, activeWorkspace?.settings.gitRoot, ignoreWhitespaceChanges, path, section]);
+  const cacheKey = workspaceId ? JSON.stringify([workspaceId, scope]) : null;
   const refresh = useCallback(async () => {
-    if (!activeWorkspace) {
-      setState(emptyState);
+    if (!enabled || !workspaceId || !cacheKey || cacheKeyRef.current !== cacheKey) {
       return;
     }
-    const workspaceId = activeWorkspace.id;
-    const cacheKey = `${workspaceId}|${scope}`;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
@@ -74,39 +74,36 @@ export function useGitDiffs(
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [activeWorkspace, path, section, scope]);
+  }, [enabled, workspaceId, path, section, cacheKey]);
 
   useEffect(() => {
-    const workspaceId = activeWorkspace?.id ?? null;
-    const nextCacheKey = workspaceId
-      ? `${workspaceId}|${scope}`
-      : null;
-    if (cacheKeyRef.current !== nextCacheKey) {
-      cacheKeyRef.current = nextCacheKey;
+    if (cacheKeyRef.current !== cacheKey) {
+      cacheKeyRef.current = cacheKey;
       requestIdRef.current += 1;
-      if (!nextCacheKey) {
+      if (!cacheKey) {
         setState(emptyState);
         return;
       }
-      const cached = cachedDiffsRef.current.get(nextCacheKey);
+      const cached = cachedDiffsRef.current.get(cacheKey);
       setState({
         diffs: cached ?? [],
         isLoading: false,
         error: null,
       });
     }
-  }, [activeWorkspace?.id, scope]);
+  }, [cacheKey]);
 
   useEffect(() => {
     if (!enabled) {
       return;
     }
     void refresh();
-  }, [enabled, fileKey, refresh]);
+  }, [enabled, fileKey, refresh, diffVersion]);
 
+  const visible = cacheKeyRef.current === cacheKey ? state : emptyState;
   const orderedDiffs = useMemo(() => {
     const diffByPath = new Map(
-      state.diffs.map((entry) => [entry.path, entry]),
+      visible.diffs.map((entry) => [entry.path, entry]),
     );
     return files.map((file) => {
       const entry = diffByPath.get(file.path);
@@ -123,12 +120,12 @@ export function useGitDiffs(
         newImageMime: entry?.newImageMime,
       };
     });
-  }, [files, state.diffs]);
+  }, [files, visible.diffs]);
 
   return {
     diffs: orderedDiffs,
-    isLoading: state.isLoading,
-    error: state.error,
+    isLoading: visible.isLoading,
+    error: visible.error,
     refresh,
   };
 }

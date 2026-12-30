@@ -36,12 +36,12 @@ export function useGitLog(
   const requestIdRef = useRef(0);
   const workspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
 
+  const workspaceId = activeWorkspace?.id;
   const refresh = useCallback(async () => {
-    if (!activeWorkspace) {
+    if (!workspaceId) {
       setState(emptyState);
       return;
     }
-    const workspaceId = activeWorkspace.id;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
@@ -84,7 +84,7 @@ export function useGitLog(
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [activeWorkspace]);
+  }, [workspaceId]);
 
   useEffect(() => {
     const workspaceId = activeWorkspace?.id ?? null;
@@ -96,7 +96,7 @@ export function useGitLog(
   }, [activeWorkspace?.id]);
 
   useEffect(() => {
-    if (!enabled || !activeWorkspace) {
+    if (!enabled || !workspaceId) {
       return;
     }
     void refresh();
@@ -106,7 +106,7 @@ export function useGitLog(
     return () => {
       window.clearInterval(interval);
     };
-  }, [activeWorkspace, enabled, refresh]);
+  }, [workspaceId, activeWorkspace?.settings.gitRoot, enabled, refresh]);
 
   return {
     entries: state.entries,

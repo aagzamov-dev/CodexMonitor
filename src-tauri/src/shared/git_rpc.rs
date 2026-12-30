@@ -8,6 +8,7 @@ pub(crate) const METHOD_CREATE_GITHUB_REPO: &str = "create_github_repo";
 pub(crate) const METHOD_STAGE_GIT_FILE: &str = "stage_git_file";
 pub(crate) const METHOD_STAGE_GIT_ALL: &str = "stage_git_all";
 pub(crate) const METHOD_UNSTAGE_GIT_FILE: &str = "unstage_git_file";
+pub(crate) const METHOD_UNSTAGE_GIT_ALL: &str = "unstage_git_all";
 pub(crate) const METHOD_REVERT_GIT_FILE: &str = "revert_git_file";
 pub(crate) const METHOD_REVERT_GIT_ALL: &str = "revert_git_all";
 pub(crate) const METHOD_COMMIT_GIT: &str = "commit_git";

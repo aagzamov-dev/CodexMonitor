@@ -266,6 +266,7 @@ pub fn run_since(started: std::time::SystemTime) {
             git::stage_git_file,
             git::stage_git_all,
             git::unstage_git_file,
+            git::unstage_git_all,
             git::revert_git_file,
             git::revert_git_all,
             git::commit_git,

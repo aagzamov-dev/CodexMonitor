@@ -62,6 +62,16 @@ describe("useGitStatus", () => {
     unmount();
   });
 
+  it("loads a branch once for a collapsed panel without polling", async () => {
+    vi.mocked(getGitStatus).mockResolvedValue(makeStatus("topic", 1));
+    const { result, unmount } = renderHook(() => useGitStatus(workspace, "once"));
+    await act(async () => {});
+    expect(result.current.status.branchName).toBe("topic");
+    await act(async () => { vi.advanceTimersByTime(30000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
   it("polls on interval and updates status", async () => {
     const getGitStatusMock = vi.mocked(getGitStatus);
     getGitStatusMock
@@ -288,4 +298,27 @@ describe("useGitStatus", () => {
 
     unmount();
   });
+});
+
+it("pauses polling and restores only the matching repository on switch", async () => {
+  const data = { ...makeStatus("topic", 1), diffVersion: "one" };
+  vi.mocked(getGitStatus).mockReset().mockResolvedValue(data);
+  const { result, rerender, unmount } = renderHook(
+    ({ current, enabled }) => useGitStatus(current, enabled),
+    { initialProps: { current: workspace, enabled: true } },
+  );
+  await act(async () => {});
+  const first = result.current.status;
+  rerender({ current: secondaryWorkspace, enabled: false });
+  await act(async () => {});
+  expect(getGitStatus).toHaveBeenCalledTimes(1);
+  rerender({ current: workspace, enabled: false });
+  expect(result.current.status).toBe(first);
+  rerender({ current: { ...workspace, settings: { ...workspace.settings, gitRoot: "nested" } }, enabled: false });
+  expect(result.current.status.branchName).toBe("");
+  vi.mocked(getGitStatus).mockResolvedValue({ ...data, diffVersion: "two" });
+  rerender({ current: workspace, enabled: true });
+  await act(async () => {});
+  expect(result.current.status.diffVersion).toBe("two");
+  unmount();
 });

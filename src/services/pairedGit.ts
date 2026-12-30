@@ -80,12 +80,8 @@ export function pairedBranches(names: string, output: string, cwd: string) {
   return {branches,worktrees};
 }
 
-// A paired window is bound to one host. Retain only its most recent directory.
-let lastSnapshot: {
-  cwd: string;
-  fingerprint: string;
-  result: ReturnType<typeof pairedStatus>;
-} | undefined;
+// A paired window is bound to one host. Bound the retained file lists.
+const snapshots = new Map<string, ReturnType<typeof parseSnapshot>>();
 
 function parseSnapshot(raw: string) {
   const data: unknown = JSON.parse(raw);
@@ -97,7 +93,7 @@ function parseSnapshot(raw: string) {
       (typeof work !== "string" && !Array.isArray(work)) || !Array.isArray(counts)) {
     throw new Error("Invalid Git snapshot");
   }
-  return { fingerprint, result: pairedStatus(status, staged, work, counts) };
+  return { fingerprint, result: { ...pairedStatus(status, staged, work, counts), diffVersion: fingerprint } };
 }
 
 export async function pairedGit(
@@ -109,12 +105,13 @@ export async function pairedGit(
   const path = typeof args.path === "string" ? args.path : undefined;
   switch (command) {
     case "get_git_status": {
-      const previous = lastSnapshot?.cwd === cwd ? lastSnapshot : undefined;
+      const previous = snapshots.get(cwd);
       const status = await run("snapshot", previous?.fingerprint);
-      if (status === "same" && previous) return previous.result;
-      if (status.startsWith("[")) {
-        const snapshot = parseSnapshot(status);
-        lastSnapshot = { cwd, ...snapshot };
+      if ((status === "same" && previous) || status.startsWith("[")) {
+        const snapshot = status === "same" && previous ? previous : parseSnapshot(status);
+        snapshots.delete(cwd);
+        snapshots.set(cwd, snapshot);
+        if (snapshots.size > 8) snapshots.delete(snapshots.keys().next().value!);
         return snapshot.result;
       }
       // Oversized snapshots and hosts without Python use separate Git requests.
@@ -128,6 +125,7 @@ export async function pairedGit(
     }
     case "stage_git_file": return run("stage", path);
     case "unstage_git_file": return run("unstage", path);
+    case "unstage_git_all": return run("unstageAll");
     case "stage_git_all": return run("stageAll");
     case "commit_git": return run("commit", typeof args.message === "string" ? args.message : undefined);
     case "fetch_git": return run("fetch");

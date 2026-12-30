@@ -19,6 +19,8 @@ export function useGitPanelController({
   gitDiffPreloadEnabled,
   gitDiffIgnoreWhitespaceChanges,
   splitChatDiffView,
+  rightPanelCollapsed = false,
+  isWindowFocused = true,
   isCompact,
   isTablet,
   activeTab,
@@ -33,6 +35,8 @@ export function useGitPanelController({
   gitDiffPreloadEnabled: boolean;
   gitDiffIgnoreWhitespaceChanges: boolean;
   splitChatDiffView: boolean;
+  rightPanelCollapsed?: boolean;
+  isWindowFocused?: boolean;
   isCompact: boolean;
   isTablet: boolean;
   activeTab: "home" | "projects" | "codex" | "git" | "log";
@@ -66,8 +70,18 @@ export function useGitPanelController({
     [activeItems],
   );
 
+  const compactTab = isTablet ? tabletTab : activeTab;
+  const sideVisible = isCompact ? compactTab === "git" : !rightPanelCollapsed;
+  const panelVisible = sideVisible && filePanelMode === "git";
+  const filesVisible = sideVisible && filePanelMode === "files";
+  const changesVisible = panelVisible && gitPanelMode === "diff";
+  const viewerVisible = (!isCompact || panelVisible) && (centerMode === "diff" || splitChatDiffView);
+  const diffUiVisible = isWindowFocused && (changesVisible || viewerVisible);
+  const pollStatus = isWindowFocused &&
+    (changesVisible || filesVisible || (viewerVisible && diffSource === "local"));
   const { status: gitStatus, refresh: refreshGitStatus } = useGitStatus(
     activeWorkspace,
+    pollStatus || (isWindowFocused && (!isCompact || compactTab === "codex") ? "once" : false),
   );
   const gitStatusRefreshTimeoutRef = useRef<number | null>(null);
   const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
@@ -87,11 +101,11 @@ export function useGitPanelController({
         window.clearTimeout(gitStatusRefreshTimeoutRef.current);
       }
     };
-  }, []);
+  }, [pollStatus, refreshGitStatus]);
 
   const queueGitStatusRefresh = useCallback(() => {
     const workspaceId = activeWorkspaceIdRef.current;
-    if (!workspaceId) {
+    if (!pollStatus || !workspaceId) {
       return;
     }
     if (gitStatusRefreshTimeoutRef.current !== null) {
@@ -104,32 +118,15 @@ export function useGitPanelController({
       }
       refreshGitStatus();
     }, 500);
-  }, [refreshGitStatus]);
+  }, [pollStatus, refreshGitStatus]);
 
-  const preloadedWorkspaceIdsRef = useRef<Set<string>>(new Set());
-  const compactTab = isTablet ? tabletTab : activeTab;
-  const diffUiVisible =
-    centerMode === "diff" ||
-    (isCompact ? compactTab === "git" : gitPanelMode === "diff");
-  const shouldPreloadDiffs = Boolean(
-    gitDiffPreloadEnabled &&
-      activeWorkspace &&
-      !preloadedWorkspaceIdsRef.current.has(activeWorkspace.id),
-  );
-  const shouldLoadSelectedLocalDiff =
-    centerMode === "diff" && Boolean(selectedDiffPath);
-  const shouldLoadLocalDiffsForSplitView = splitChatDiffView && diffSource === "local";
-  const shouldLoadLocalDiffs =
-    Boolean(activeWorkspace) &&
-    (shouldPreloadDiffs ||
-      (gitDiffPreloadEnabled
-        ? diffUiVisible
-        : shouldLoadSelectedLocalDiff || shouldLoadLocalDiffsForSplitView));
+  const shouldLoadLocalDiffs = Boolean(activeWorkspace) && diffUiVisible &&
+    (gitDiffPreloadEnabled || (viewerVisible && diffSource === "local" && (splitChatDiffView || Boolean(selectedDiffPath))));
   const shouldLoadDiffs =
     Boolean(activeWorkspace) &&
     (diffSource === "local" ? shouldLoadLocalDiffs : diffUiVisible);
-  const shouldLoadGitLog =
-    Boolean(activeWorkspace) && (gitPanelMode === "log" || diffUiVisible);
+  const shouldLoadGitLog = Boolean(activeWorkspace) && isWindowFocused &&
+    panelVisible && (gitPanelMode === "log" || gitPanelMode === "diff");
 
   // Only fetch one paired patch. A project switch or commit may remove the
   // selected file while the diff viewer is still open.
@@ -144,7 +141,7 @@ export function useGitPanelController({
   const remoteFile = showIndex ? staged : unstaged;
   const remoteSection = showIndex ? "staged" : unstaged?.status === "?" ? "new" : "unstaged";
   const showRemoteDiff = Boolean(
-    remoteFile && diffSource === "local" && (centerMode === "diff" || splitChatDiffView),
+    remoteFile && diffSource === "local" && viewerVisible && isWindowFocused,
   );
 
   const {
@@ -159,23 +156,8 @@ export function useGitPanelController({
     gitDiffIgnoreWhitespaceChanges,
     remoteFile?.path,
     pairedHost ? remoteSection : undefined,
+    gitStatus.diffVersion,
   );
-
-  useEffect(() => {
-    if (!activeWorkspace || !shouldPreloadDiffs) {
-      return;
-    }
-    if (!isDiffLoading && !diffError && gitDiffs.length === 0) {
-      return;
-    }
-    preloadedWorkspaceIdsRef.current.add(activeWorkspace.id);
-  }, [
-    activeWorkspace,
-    diffError,
-    gitDiffs.length,
-    isDiffLoading,
-    shouldPreloadDiffs,
-  ]);
 
   const {
     entries: gitLogEntries,

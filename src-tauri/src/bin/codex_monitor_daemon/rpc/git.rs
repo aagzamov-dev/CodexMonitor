@@ -106,6 +106,10 @@ pub(super) async fn try_handle(
             let request = parse_request_or_err!(params, git_rpc::WorkspacePathRequest);
             Some(serialize_ok(state.unstage_git_file(request.workspace_id, request.path)).await)
         }
+        git_rpc::METHOD_UNSTAGE_GIT_ALL => {
+            let request = parse_request_or_err!(params, git_rpc::WorkspaceIdRequest);
+            Some(serialize_ok(state.unstage_git_all(request.workspace_id)).await)
+        }
         git_rpc::METHOD_REVERT_GIT_FILE => {
             let request = parse_request_or_err!(params, git_rpc::WorkspacePathRequest);
             Some(serialize_ok(state.revert_git_file(request.workspace_id, request.path)).await)

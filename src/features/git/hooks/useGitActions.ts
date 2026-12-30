@@ -8,6 +8,7 @@ import {
   revertGitFile as revertGitFileService,
   stageGitAll as stageGitAllService,
   stageGitFile as stageGitFileService,
+  unstageGitAll as unstageGitAllService,
   unstageGitFile as unstageGitFileService,
 } from "../../../services/tauri";
 import type { WorkspaceInfo } from "../../../types";
@@ -86,6 +87,22 @@ export function useGitActions({
     const actionWorkspaceId = workspaceId;
     try {
       await stageGitAllService(actionWorkspaceId);
+    } catch (error) {
+      onError?.(error);
+    } finally {
+      if (workspaceIdRef.current === actionWorkspaceId) {
+        refreshGitData();
+      }
+    }
+  }, [onError, refreshGitData, workspaceId]);
+
+  const unstageGitAll = useCallback(async () => {
+    if (!workspaceId) {
+      return;
+    }
+    const actionWorkspaceId = workspaceId;
+    try {
+      await unstageGitAllService(actionWorkspaceId);
     } catch (error) {
       onError?.(error);
     } finally {
@@ -327,6 +344,7 @@ export function useGitActions({
     revertGitFile,
     stageGitAll,
     stageGitFile,
+    unstageGitAll,
     unstageGitFile,
     worktreeApplyError,
     worktreeApplyLoading,

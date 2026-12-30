@@ -20,6 +20,96 @@ fn create_temp_repo() -> (PathBuf, Repository) {
 }
 
 #[test]
+fn unstage_all_preserves_working_files_before_and_after_the_first_commit() {
+    let (root, repo) = create_temp_repo();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let workspace = WorkspaceEntry {
+        id: "nested".to_string(),
+        name: "nested".to_string(),
+        path: nested.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let runtime = Runtime::new().unwrap();
+    let unstage_all = || {
+        runtime
+            .block_on(super::unstage_git_all_core(
+                &workspaces,
+                "nested".to_string(),
+            ))
+            .unwrap();
+    };
+    let outside = Path::new("- outside.txt");
+    let inside = Path::new("nested/inside.txt");
+    let added = Path::new("nested/new.txt");
+    fs::write(root.join(outside), "original outside\n").unwrap();
+    fs::write(root.join(inside), "original inside\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(outside).unwrap();
+    index.add_path(inside).unwrap();
+    index.write().unwrap();
+
+    unstage_all();
+    index.read(true).unwrap();
+    assert!(index.is_empty());
+    assert!(repo.head().is_err());
+
+    index.add_path(outside).unwrap();
+    index.add_path(inside).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    let head = repo
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .unwrap();
+    fs::write(root.join(outside), "staged edit\n").unwrap();
+    fs::remove_file(root.join(inside)).unwrap();
+    fs::write(root.join(added), "new file\n").unwrap();
+    index.add_path(outside).unwrap();
+    index.remove_path(inside).unwrap();
+    index.add_path(added).unwrap();
+    index.write().unwrap();
+    fs::write(root.join(outside), "unstaged edit\n").unwrap();
+
+    unstage_all();
+    unstage_all();
+    index.read(true).unwrap();
+    assert_eq!(index.write_tree().unwrap(), tree.id());
+    assert_eq!(repo.head().unwrap().target(), Some(head));
+    assert_eq!(
+        fs::read_to_string(root.join(outside)).unwrap(),
+        "unstaged edit\n"
+    );
+    assert_eq!(fs::read_to_string(root.join(added)).unwrap(), "new file\n");
+    assert!(!root.join(inside).exists());
+
+    index.add_path(added).unwrap();
+    let mut conflict = index.get_path(outside, 0).unwrap();
+    index.remove_path(outside).unwrap();
+    for stage in 1..=3 {
+        conflict.flags = (conflict.flags & !0x3000) | (stage << 12);
+        index.add(&conflict).unwrap();
+    }
+    index.write().unwrap();
+    assert!(index.has_conflicts());
+    let error = runtime
+        .block_on(super::unstage_git_all_core(
+            &workspaces,
+            "nested".to_string(),
+        ))
+        .unwrap_err();
+    assert!(error.contains("conflict"));
+    index.read(true).unwrap();
+    assert!(index.has_conflicts());
+    assert!(index.get_path(added, 0).is_some());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn list_git_branches_includes_main_and_external_worktrees_from_a_linked_checkout() {
     let (root, repo) = create_temp_repo();
     let linked_path = root.with_extension("linked checkout");
@@ -233,8 +323,26 @@ fn get_git_status_reports_the_branch_before_the_first_commit() {
         .unwrap()
         .block_on(diff::get_git_status_inner(&workspaces, "new".to_string()))
         .unwrap();
-    fs::remove_dir_all(&root).unwrap();
     assert_eq!(status["branchName"], "trunk");
+    let runtime = Runtime::new().unwrap();
+    let read = || {
+        runtime
+            .block_on(diff::get_git_status_inner(&workspaces, "new".to_string()))
+            .unwrap()
+    };
+    let mut index = repo.index().unwrap();
+    let stage = |index: &mut git2::Index, text: &str| {
+        fs::write(root.join("edit"), text).unwrap();
+        index.add_path(Path::new("edit")).unwrap();
+        index.write().unwrap();
+        read()
+    };
+    let first = stage(&mut index, "first");
+    let second = stage(&mut index, "other");
+    assert_eq!(first["files"], second["files"]);
+    assert_ne!(first["diffVersion"], second["diffVersion"]);
+    assert_eq!(second["diffVersion"], read()["diffVersion"]);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

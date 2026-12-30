@@ -265,6 +265,7 @@ type DiffSectionProps = {
   selectedPath: string | null;
   onSelectFile?: (path: string, section?: "staged" | "unstaged") => void;
   onStageAllChanges?: () => Promise<void> | void;
+  onUnstageAllChanges?: () => Promise<void> | void;
   onStageFile?: (path: string) => Promise<void> | void;
   onUnstageFile?: (path: string) => Promise<void> | void;
   onDiscardFile?: (path: string) => Promise<void> | void;
@@ -338,6 +339,7 @@ export function DiffSection({
   selectedPath,
   onSelectFile,
   onStageAllChanges,
+  onUnstageAllChanges,
   onStageFile,
   onUnstageFile,
   onDiscardFile,
@@ -357,7 +359,7 @@ export function DiffSection({
     section === "unstaged" &&
     (Boolean(onStageAllChanges) || Boolean(onStageFile)) &&
     files.length > 0;
-  const canUnstageAll = section === "staged" && Boolean(onUnstageFile) && files.length > 0;
+  const canUnstageAll = section === "staged" && Boolean(onUnstageAllChanges) && files.length > 0;
   const canDiscardAll = section === "unstaged" && Boolean(onDiscardFiles) && files.length > 0;
   const canReviewUncommitted =
     section === "unstaged" &&
@@ -460,11 +462,7 @@ export function DiffSection({
                 type="button"
                 className="diff-row-action diff-row-action--unstage ds-tooltip-trigger"
                 onClick={() => {
-                  void (async () => {
-                    for (const { path } of files) {
-                      await onUnstageFile?.(path);
-                    }
-                  })();
+                  void onUnstageAllChanges?.();
                 }}
                 data-tooltip="Unstage All Changes"
                 data-tooltip-align="end"

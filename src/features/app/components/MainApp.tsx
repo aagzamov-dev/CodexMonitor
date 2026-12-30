@@ -588,6 +588,7 @@ export default function MainApp({
     errorSoundUrl,
   });
   const gitState = useMainAppGitState({
+    rightPanelCollapsed,
     activeWorkspace,
     activeWorkspaceId,
     activeItems,

@@ -115,6 +115,7 @@ type GitDiffPanelProps = {
   }[];
   onStageAllChanges?: () => void | Promise<void>;
   onStageFile?: (path: string) => Promise<void> | void;
+  onUnstageAllChanges?: () => Promise<void> | void;
   onUnstageFile?: (path: string) => Promise<void> | void;
   onRevertFile?: (path: string) => Promise<void> | void;
   onReviewUncommittedChanges?: (workspaceId?: string | null) => void | Promise<void>;
@@ -203,6 +204,7 @@ export function GitDiffPanel({
   unstagedFiles = [],
   onStageAllChanges,
   onStageFile,
+  onUnstageAllChanges,
   onUnstageFile,
   onRevertFile,
   onReviewUncommittedChanges,
@@ -754,6 +756,7 @@ export function GitDiffPanel({
           syncLoading={_syncLoading}
           onStageAllChanges={onStageAllChanges}
           onStageFile={onStageFile}
+          onUnstageAllChanges={onUnstageAllChanges}
           onUnstageFile={onUnstageFile}
           onDiscardFile={onRevertFile ? discardFile : undefined}
           onDiscardFiles={onRevertFile ? discardFiles : undefined}

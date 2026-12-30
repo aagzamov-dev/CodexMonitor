@@ -247,8 +247,73 @@ it("keeps a paired diff visible when the selected path disappears after switchin
   try {
     const { result } = renderHook(() => useGitPanelController(makeProps()));
     act(() => result.current.handleSelectDiff("previous.txt", "staged"));
-    expect(useGitDiffsMock).toHaveBeenLastCalledWith(workspace, [other], true, false, "other.txt", "new");
+    expect(useGitDiffsMock).toHaveBeenLastCalledWith(workspace, [other], true, false, "other.txt", "new", undefined);
   } finally {
     pairedWindow.active = false;
   }
+});
+
+it("pauses background work for hidden panels and keeps a visible patch live", () => {
+  const { result, rerender, unmount } = renderHook(
+    (props) => useGitPanelController(props),
+    { initialProps: makeProps({ rightPanelCollapsed: true, gitDiffPreloadEnabled: true }) },
+  );
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, "once");
+  expect(useGitLogMock).toHaveBeenLastCalledWith(workspace, false);
+  expect(getLastEnabledArg()).toBe(false);
+  act(() => result.current.handleSelectDiff("file"));
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, true);
+  rerender(makeProps({ isWindowFocused: false }));
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, false);
+  expect(getLastEnabledArg()).toBe(false);
+  unmount();
+});
+
+it("cancels queued status requests on blur and only refreshes visible file badges", () => {
+  vi.useFakeTimers();
+  const { result, rerender, unmount } = renderHook(
+    (props) => useGitPanelController(props),
+    { initialProps: makeProps() },
+  );
+  try {
+    const refresh = result.current.refreshGitStatus;
+    act(() => result.current.queueGitStatusRefresh());
+    rerender(makeProps({ isWindowFocused: false }));
+    act(() => {
+      result.current.queueGitStatusRefresh();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(refresh).not.toHaveBeenCalled();
+
+    rerender(makeProps({ isCompact: true, activeTab: "git", gitDiffPreloadEnabled: true }));
+    act(() => result.current.setFilePanelMode("files"));
+    expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, true);
+    expect(useGitLogMock).toHaveBeenLastCalledWith(workspace, false);
+    expect(getLastEnabledArg()).toBe(false);
+    act(() => result.current.setFilePanelMode("prompts"));
+    expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, false);
+    act(() => result.current.setFilePanelMode("git"));
+    act(() => {
+      result.current.queueGitStatusRefresh();
+      result.current.queueGitStatusRefresh();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])("loads the compact chat branch once with tablet=%s", (isTablet) => {
+  const props = makeProps({ isCompact: true, isTablet, activeTab: isTablet ? "home" : "codex" });
+  const { rerender, unmount } = renderHook(
+    (options) => useGitPanelController(options),
+    { initialProps: props },
+  );
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, "once");
+  expect(useGitLogMock).toHaveBeenLastCalledWith(workspace, false);
+  rerender({ ...props, isWindowFocused: false });
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, false);
+  unmount();
 });

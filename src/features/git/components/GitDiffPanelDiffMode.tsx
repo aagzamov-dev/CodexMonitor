@@ -58,6 +58,7 @@ type GitDiffModeContentProps = {
   syncLoading: boolean;
   onStageAllChanges?: () => void | Promise<void>;
   onStageFile?: (path: string) => Promise<void> | void;
+  onUnstageAllChanges?: () => Promise<void> | void;
   onUnstageFile?: (path: string) => Promise<void> | void;
   onDiscardFile?: (path: string) => Promise<void> | void;
   onDiscardFiles?: (paths: string[]) => Promise<void> | void;
@@ -122,6 +123,7 @@ export function GitDiffModeContent({
   syncLoading,
   onStageAllChanges,
   onStageFile,
+  onUnstageAllChanges,
   onUnstageFile,
   onDiscardFile,
   onDiscardFiles,
@@ -367,6 +369,7 @@ export function GitDiffModeContent({
               selectedFiles={selectedFiles}
               selectedPath={selectedPath}
               onSelectFile={onSelectFile}
+              onUnstageAllChanges={onUnstageAllChanges}
               onUnstageFile={onUnstageFile}
               onDiscardFile={onDiscardFile}
               onDiscardFiles={onDiscardFiles}

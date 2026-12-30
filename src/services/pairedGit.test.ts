@@ -38,6 +38,15 @@ it("routes only requested Git actions and passes literal arguments", async () =>
   expect(calls).toEqual([["stage","a b"],["unstage","a b"],["stageAll",undefined],["commit","test"],["push","topic"]]);
 });
 
+it("unstages all changes through one paired operation", async () => {
+  const calls: string[] = [];
+  await pairedGit("unstage_git_all", "/repo", async (op) => {
+    calls.push(op);
+    return "";
+  });
+  expect(calls).toEqual(["unstageAll"]);
+});
+
 it("reads only the selected staged patch and reports upstream divergence", async () => {
   const run = async (op:string,value?:string) => op === "tracking" ? "origin/main\t[ahead 2, behind 1]" : op === "log" ? "" : op + value;
   expect(await pairedGit("get_git_diffs","/repo",run,{path:"a b",section:"staged"}))
@@ -96,4 +105,16 @@ it("matches compact staged and working counts to the right paths", async () => {
     stagedFiles: [{path:"a", additions:1}, {path:"c", isBinary:true}],
     unstagedFiles: [{path:"b", deletions:3}, {path:"c", additions:2}, {path:"d", additions:4}],
   });
+});
+
+it("revalidates each project's own snapshot after switching", async () => {
+  const id = "c".repeat(64);
+  const run = async () => JSON.stringify([id, "## topic\0", "", "", []]);
+  const first = await pairedGit("get_git_status", "/cache-a", run);
+  await pairedGit("get_git_status", "/cache-b", run);
+  expect(await pairedGit("get_git_status", "/cache-a", async (_, token) => {
+    expect(token).toBe(id);
+    return "same";
+  })).toBe(first);
+  expect(first).toMatchObject({ diffVersion: id });
 });

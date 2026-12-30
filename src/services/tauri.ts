@@ -570,6 +570,7 @@ export async function rememberApprovalRule(
 }
 
 export async function getGitStatus(workspace_id: string): Promise<{
+  diffVersion?: string;
   branchName: string;
   files: GitFileStatus[];
   stagedFiles: GitFileStatus[];
@@ -660,6 +661,10 @@ export async function stageGitAll(workspaceId: string): Promise<void> {
 
 export async function unstageGitFile(workspaceId: string, path: string) {
   return invoke("unstage_git_file", { workspaceId, path });
+}
+
+export async function unstageGitAll(workspaceId: string): Promise<void> {
+  return invoke("unstage_git_all", { workspaceId });
 }
 
 export async function revertGitFile(workspaceId: string, path: string) {

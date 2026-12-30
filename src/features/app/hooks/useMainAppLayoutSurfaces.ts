@@ -840,6 +840,7 @@ function buildGitSurface({
       onStageAllChanges: gitState.handleStageGitAll,
       onStageFile: gitState.handleStageGitFile,
       onUnstageFile: gitState.handleUnstageGitFile,
+      onUnstageAllChanges: gitState.handleUnstageGitAll,
       onRevertFile: gitState.handleRevertGitFile,
       onRevertAllChanges: gitState.handleRevertAllGitChanges,
       onReviewUncommittedChanges: (workspaceId) =>

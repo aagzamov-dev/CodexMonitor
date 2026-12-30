@@ -171,6 +171,24 @@ def snapshot(previous):
         fingerprint.update(struct.pack(">Q", len(field)))
         fingerprint.update(field)
 
+    # Equal line counts can still describe different patches. Track index
+    # object IDs and worktree metadata without transferring patch bodies.
+    metadata = struct.Struct(">QQQQqq")
+    if staged:
+        command = git + ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", "--"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+            for chunk in iter(lambda: child.stdout.read(65536), b""):
+                fingerprint.update(chunk)
+            if child.wait():
+                sys.exit(child.returncode)
+    for row in tracked:
+        if row[1:2] in (b" ", b"D"):
+            continue
+        info = os.lstat(row[3:])
+        fingerprint.update(metadata.pack(
+            info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns,
+        ))
+
     settings = []
     filtered_counts = {}
     if paths:
@@ -183,7 +201,6 @@ def snapshot(previous):
             fingerprint.update(struct.pack(">Q", len(field)))
             fingerprint.update(field)
 
-        metadata = struct.Struct(">QQQQqq")
         settings = list(path_settings(attributes, drivers))
         if [path for path, _, _, _ in settings] != paths:
             sys.exit("Unexpected Git attributes output")
