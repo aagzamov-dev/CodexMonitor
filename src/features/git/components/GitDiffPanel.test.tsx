@@ -68,6 +68,35 @@ const baseProps = {
 };
 
 describe("GitDiffPanel", () => {
+  it("windows large change lists while keeping the last file actionable", () => {
+    const files = Array.from({ length: 500 }, (_, index) => ({
+      path: `generated/item-${index}.ts`, status: "?", additions: 2, deletions: 0,
+    }));
+    const onStageFile = vi.fn();
+    const { container, rerender } = render(
+      <GitDiffPanel {...baseProps} unstagedFiles={files} onStageFile={onStageFile} />,
+    );
+    const list = container.querySelector(".diff-list")!;
+    const rows = container.querySelector(".diff-section-list")!;
+    expect(container.querySelectorAll(".diff-row").length).toBeLessThan(80);
+    expect(within(container).getByText("500")).toBeTruthy();
+    expect(within(container).getByText("item-0")).toBeTruthy();
+    const height = parseFloat((rows as HTMLElement).style.height);
+    vi.spyOn(rows, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 240 - height, 300, height));
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 240));
+    fireEvent.scroll(list);
+    const last = within(container).getByText("item-499").closest<HTMLElement>(".diff-row")!;
+    fireEvent.click(within(last).getByRole("button", { name: "Stage file" }));
+    expect(onStageFile).toHaveBeenCalledWith("generated/item-499.ts");
+    expect(within(container).queryByText("item-0")).toBeNull();
+
+    // A new staged section can move the viewport without changing the unstaged count.
+    vi.spyOn(rows, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 80, 300, height));
+    rerender(<GitDiffPanel {...baseProps} stagedFiles={[{ ...files[0], path: "other.ts" }]}
+      unstagedFiles={[...files]} onStageFile={onStageFile} />);
+    expect(within(container).getByText("item-0")).toBeTruthy();
+  });
+
   it("collapses unstaged changes independently of staged files", () => {
     const file = { path: "a.ts", status: "M", additions: 1, deletions: 0 };
     const { container } = render(

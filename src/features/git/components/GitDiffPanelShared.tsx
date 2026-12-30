@@ -1,6 +1,6 @@
 import type { GitLogEntry } from "../../../types";
 import ChevronRight from "lucide-react/dist/esm/icons/chevron-right";
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import Minus from "lucide-react/dist/esm/icons/minus";
 import Plus from "lucide-react/dist/esm/icons/plus";
@@ -287,6 +287,49 @@ type DiffSectionProps = {
   ) => void;
 };
 
+const ROW_HEIGHT = 48;
+const OVERSCAN = 10;
+
+// Both sections share the panel scroller. A section can move when its sibling collapses.
+function WindowedFiles({ files, children }: {
+  files: DiffFile[];
+  children: (file: DiffFile) => ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState({ start: 0, end: OVERSCAN });
+  useLayoutEffect(() => {
+    const rows = ref.current;
+    const panel = rows?.closest(".diff-list");
+    if (!rows || !panel) return;
+    const update = () => {
+      const viewport = panel.getBoundingClientRect();
+      const top = rows.getBoundingClientRect().top;
+      const start = Math.max(0, Math.floor((viewport.top - top) / ROW_HEIGHT) - OVERSCAN);
+      const end = Math.max(0, Math.ceil((viewport.bottom - top) / ROW_HEIGHT) + OVERSCAN);
+      setRange(prev => prev.start === start && prev.end === end ? prev : { start, end });
+    };
+    update();
+    panel.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(panel);
+    for (const child of Array.from(panel.children)) observer?.observe(child);
+    return () => {
+      panel.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [files]);
+
+  return (
+    <div ref={ref} className="diff-section-list diff-section-window" style={{ height: files.length * ROW_HEIGHT }}>
+      <div style={{ transform: `translateY(${Math.min(range.start, files.length) * ROW_HEIGHT}px)` }}>
+        {files.slice(range.start, range.end).map(file => (
+          <div key={file.path} style={{ height: ROW_HEIGHT }}>{children(file)}</div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function DiffSection({
   title,
   files,
@@ -309,21 +352,41 @@ export function DiffSection({
   onShowFileMenu,
 }: DiffSectionProps) {
   const [expanded, setExpanded] = useState(true);
-  const filePaths = files.map((file) => file.path);
+
   const canStageAll =
     section === "unstaged" &&
     (Boolean(onStageAllChanges) || Boolean(onStageFile)) &&
-    filePaths.length > 0;
-  const canUnstageAll = section === "staged" && Boolean(onUnstageFile) && filePaths.length > 0;
-  const canDiscardAll = section === "unstaged" && Boolean(onDiscardFiles) && filePaths.length > 0;
+    files.length > 0;
+  const canUnstageAll = section === "staged" && Boolean(onUnstageFile) && files.length > 0;
+  const canDiscardAll = section === "unstaged" && Boolean(onDiscardFiles) && files.length > 0;
   const canReviewUncommitted =
     section === "unstaged" &&
     Boolean(onReviewUncommittedChanges) &&
-    filePaths.length > 0;
+    files.length > 0;
   const canApplyWorktree =
-    showWorktreeApplyAction && Boolean(onApplyWorktreeChanges) && filePaths.length > 0;
+    showWorktreeApplyAction && Boolean(onApplyWorktreeChanges) && files.length > 0;
   const showSectionActions =
     canApplyWorktree || canStageAll || canUnstageAll || canDiscardAll || canReviewUncommitted;
+
+  const renderFile = (file: DiffFile) => {
+    const isSelected = selectedFiles.size > 1 && selectedFiles.has(file.path);
+    const isActive = selectedPath === file.path;
+    return (
+      <DiffFileRow
+        key={`${section}-${file.path}`}
+        file={file}
+        isSelected={isSelected}
+        isActive={isActive}
+        section={section}
+        onClick={(event) => onFileClick(event, file.path, section)}
+        onKeySelect={() => onSelectFile?.(file.path, section)}
+        onContextMenu={(event) => onShowFileMenu(event, file.path, section)}
+        onStageFile={onStageFile}
+        onUnstageFile={onUnstageFile}
+        onDiscardFile={onDiscardFile}
+      />
+    );
+  };
 
   return (
     <div className="diff-section">
@@ -380,7 +443,7 @@ export function DiffSection({
                     return;
                   }
                   void (async () => {
-                    for (const path of filePaths) {
+                    for (const { path } of files) {
                       await onStageFile?.(path);
                     }
                   })();
@@ -398,7 +461,7 @@ export function DiffSection({
                 className="diff-row-action diff-row-action--unstage ds-tooltip-trigger"
                 onClick={() => {
                   void (async () => {
-                    for (const path of filePaths) {
+                    for (const { path } of files) {
                       await onUnstageFile?.(path);
                     }
                   })();
@@ -415,7 +478,7 @@ export function DiffSection({
                 type="button"
                 className="diff-row-action diff-row-action--discard ds-tooltip-trigger"
                 onClick={() => {
-                  void onDiscardFiles?.(filePaths);
+                  void onDiscardFiles?.(files.map(file => file.path));
                 }}
                 data-tooltip="Discard All Changes"
                 data-tooltip-align="end"
@@ -427,27 +490,11 @@ export function DiffSection({
           </div>
         )}
       </div>
-      <div className="diff-section-list">
-        {expanded && files.map((file) => {
-          const isSelected = selectedFiles.size > 1 && selectedFiles.has(file.path);
-          const isActive = selectedPath === file.path;
-          return (
-            <DiffFileRow
-              key={`${section}-${file.path}`}
-              file={file}
-              isSelected={isSelected}
-              isActive={isActive}
-              section={section}
-              onClick={(event) => onFileClick(event, file.path, section)}
-              onKeySelect={() => onSelectFile?.(file.path, section)}
-              onContextMenu={(event) => onShowFileMenu(event, file.path, section)}
-              onStageFile={onStageFile}
-              onUnstageFile={onUnstageFile}
-              onDiscardFile={onDiscardFile}
-            />
-          );
-        })}
-      </div>
+      {expanded && (files.length > 150 ? (
+        <WindowedFiles files={files}>{renderFile}</WindowedFiles>
+      ) : (
+        <div className="diff-section-list">{files.map(renderFile)}</div>
+      ))}
     </div>
   );
 }

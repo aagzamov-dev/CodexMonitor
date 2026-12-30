@@ -23,6 +23,15 @@ const emptyStatus: GitStatusState = {
   error: null,
 };
 
+function sameFiles(previous: GitFileStatus[], next: GitFileStatus[]) {
+  return previous.length === next.length && previous.every((file, i) => {
+    const other = next[i];
+    return file.path === other.path && file.status === other.status &&
+      file.additions === other.additions && file.deletions === other.deletions &&
+      file.isBinary === other.isBinary;
+  });
+}
+
 const REFRESH_INTERVAL_MS = 3000;
 export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
   const [status, setStatus] = useState<GitStatusState>(emptyStatus);
@@ -53,6 +62,15 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
         }
         const cached = cachedStatusRef.current.get(workspaceId);
         const resolvedBranchName = data.branchName?.trim() || cached?.branchName || "";
+        if (
+          cached && !cached.error && cached.branchName === resolvedBranchName &&
+          cached.totalAdditions === data.totalAdditions && cached.totalDeletions === data.totalDeletions &&
+          sameFiles(cached.files, data.files) && sameFiles(cached.stagedFiles, data.stagedFiles) &&
+          sameFiles(cached.unstagedFiles, data.unstagedFiles)
+        ) {
+          setStatus(cached);
+          return;
+        }
         const nextStatus = {
           ...data,
           branchName: resolvedBranchName,

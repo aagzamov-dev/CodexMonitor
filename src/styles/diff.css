@@ -430,6 +430,16 @@
   gap: 2px;
 }
 
+.diff-section-window {
+  flex: none;
+  overflow: clip;
+}
+
+.diff-section-window .diff-row {
+  height: calc(100% - 2px);
+  box-sizing: border-box;
+}
+
 .per-file-tree {
   display: flex;
   flex-direction: column;

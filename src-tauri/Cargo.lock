@@ -612,6 +612,7 @@ dependencies = [
  "chrono",
  "cpal",
  "fix-path-env",
+ "flate2",
  "futures-util",
  "git2",
  "ignore",

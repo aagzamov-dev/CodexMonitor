@@ -44,6 +44,24 @@ describe("useGitStatus", () => {
     vi.resetAllMocks();
   });
 
+  it("reuses unchanged results but updates file-level counts even when totals match", async () => {
+    const status = (first: number) => ({
+      ...makeStatus("main", 3),
+      unstagedFiles: [first, 3 - first].map((additions, i) =>
+        ({ path: String(i), status: "?", additions, deletions: 0 })),
+    });
+    vi.mocked(getGitStatus).mockResolvedValueOnce(status(1))
+      .mockResolvedValueOnce(status(1)).mockResolvedValueOnce(status(2));
+    const { result, unmount } = renderHook(() => useGitStatus(workspace));
+    await act(async () => { await Promise.resolve(); });
+    const original = result.current.status;
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.status).toBe(original);
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.status.unstagedFiles[0].additions).toBe(2);
+    unmount();
+  });
+
   it("polls on interval and updates status", async () => {
     const getGitStatusMock = vi.mocked(getGitStatus);
     getGitStatusMock

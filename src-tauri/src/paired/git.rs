@@ -1,15 +1,78 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use flate2::read::GzDecoder;
 use serde_json::{json, Value};
+use std::io::Read;
 
 const CAP: usize = 196608;
+const PATH_OUTPUT_CAP: usize = 512 * 1024;
 
-// Batch untracked counts in one read-only request. Filenames are positional
-// arguments (including whitespace and newlines), never shell source.
-const NEW_STATS: &str = r#"git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z |
+// Bound expanded data separately from the relay frame, including on untrusted hosts.
+const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
+const PACK_LIST: &str = r#"if ! command -v python3 >/dev/null 2>&1; then
+  shift
+  exec "$@"
+fi
+exec python3 -I -B -c '
+import base64, gzip, subprocess, sys
+limit = int(sys.argv[1])
+with subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE) as child:
+    data = child.stdout.read(limit)
+    if len(data) >= limit:
+        child.terminate()
+        sys.exit("Remote Git output exceeds the preview limit")
+    if child.wait():
+        sys.exit(child.returncode)
+if len(data) > 8192:
+    data = b"gzip:" + base64.b64encode(gzip.compress(data, compresslevel=1))
+sys.stdout.buffer.write(data)
+' "$@""#;
+
+// Keep the repository root and count pass in one request. The suffix protects
+// root paths that end in a newline from command substitution's newline removal.
+const NEW_STATS: &str = r#"root=$(git rev-parse --show-toplevel && printf .) || exit 1
+root=${root%.}
+cd "${root%?}" || exit 1
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 -I -B -c "$1" "$2"
+fi
+(git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z || printf '\0') |
 xargs -0 sh -c 'for file do
+  [ -n "$file" ] || exit 1
+  case "$file" in */) continue ;; esac
   git --no-pager diff --no-index --no-ext-diff --no-textconv --numstat -z -- /dev/null "$file" || [ "$?" = 1 ] || exit 1
 done' _"#;
 
-async fn execute(client: &super::Client, request: Value, op: &str) -> Result<String, String> {
+// Match Git's numstat output for additions without starting Git for each path.
+const COUNT_NEW_FILES: &str = include_str!("count_untracked.py");
+
+fn path_output(op: &str) -> bool {
+    matches!(op, "status" | "stats" | "stagedStats" | "newStats")
+}
+
+fn output_cap(op: &str) -> usize {
+    if path_output(op) {
+        PATH_OUTPUT_CAP
+    } else {
+        CAP
+    }
+}
+
+async fn execute(client: &super::Client, mut request: Value, op: &str) -> Result<String, String> {
+    if path_output(op) {
+        let argv = request["command"]
+            .as_array_mut()
+            .ok_or("Missing Git command")?;
+        argv.splice(
+            ..0,
+            [
+                json!("sh"),
+                json!("-c"),
+                json!(PACK_LIST),
+                json!("_"),
+                json!(MAX_LIST_BYTES.to_string()),
+            ],
+        );
+    }
     output(op, client.request("command/exec", request).await?)
 }
 
@@ -36,7 +99,6 @@ pub(super) async fn run(
             | "diff"
             | "stagedDiff"
             | "newDiff"
-            | "newStats"
     ) {
         root = execute(client, request(cwd, "root", None)?, "root").await?;
         root.strip_suffix('\n')
@@ -372,7 +434,15 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
         ],
         "newStats" => {
             let mut req = git_request(cwd, &[], false, false);
-            req["command"] = json!(["sh","-c",NEW_STATS]);
+            req["command"] = json!([
+                "sh",
+                "-c",
+                NEW_STATS,
+                "_",
+                COUNT_NEW_FILES,
+                MAX_LIST_BYTES.to_string()
+            ]);
+            req["outputBytesCap"] = json!(PATH_OUTPUT_CAP);
             return Ok(req);
         }
         "diff" => &[
@@ -414,7 +484,9 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
         "commit" if !value.trim().is_empty() => &["commit", "-m", value],
         _ => return Err("Unsupported remote Git operation".into()),
     };
-    Ok(git_request(cwd, args, write, network))
+    let mut req = git_request(cwd, args, write, network);
+    req["outputBytesCap"] = json!(output_cap(op));
+    Ok(req)
 }
 
 pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
@@ -441,15 +513,194 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
     let output = result["stdout"]
         .as_str()
         .ok_or("Missing remote Git output")?;
-    if output.len() >= CAP {
-        return Err("Remote Git output exceeds the preview limit".into());
+    let limit_error = "Remote Git output exceeds the preview limit";
+    if output.len() >= output_cap(op) {
+        return Err(limit_error.into());
     }
-    Ok(output.to_owned())
+    if !path_output(op) {
+        return Ok(output.to_owned());
+    }
+    let rows = if let Some(encoded) = output.strip_prefix("gzip:") {
+        let invalid = "Incomplete compressed Git response";
+        let bytes = STANDARD.decode(encoded).map_err(|_| invalid)?;
+        let mut data = Vec::new();
+        GzDecoder::new(bytes.as_slice())
+            .take(MAX_LIST_BYTES as u64)
+            .read_to_end(&mut data)
+            .map_err(|_| invalid)?;
+        if data.len() >= MAX_LIST_BYTES {
+            return Err(limit_error.into());
+        }
+        String::from_utf8(data).map_err(|_| "Invalid UTF-8 in Git paths")?
+    } else {
+        output.to_owned()
+    };
+    if !rows.is_empty() && !rows.ends_with('\0') {
+        return Err(limit_error.into());
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compressed_status_requires_a_complete_stream() {
+        let wire = "gzip:H4sIAAAAAAAA/7O3V0hPzUstSixJTdErqShhAADy7syLEQAAAA==";
+        let response = |data: &str| json!({"exitCode":0,"stdout":data});
+        assert_eq!(
+            output("status", response(wire)).unwrap(),
+            "?? generated.txt\0"
+        );
+        assert!(output("status", response(&wire[..wire.len() - 4])).is_err());
+        assert_eq!(output("diff", response(wire)).unwrap(), wire);
+    }
+
+    #[test]
+    fn status_and_stats_accept_ten_thousand_paths_and_reject_truncation() {
+        for op in ["status", "stats", "stagedStats", "newStats"] {
+            let mut rows = if op == "status" {
+                "## main\0".to_string()
+            } else {
+                String::new()
+            };
+            for index in 0..10_000 {
+                let path = format!("generated/nested/artifact-{index:05}.txt");
+                let prefix = match op {
+                    "status" => "?? ",
+                    _ => "1\t0\t",
+                };
+                rows.push_str(prefix);
+                rows.push_str(&path);
+                rows.push('\0');
+            }
+            let req = request("/repo", op, None).unwrap();
+            let cap = req["outputBytesCap"].as_u64().unwrap() as usize;
+            assert!(rows.len() < cap, "{op} must fit within the requested cap");
+            assert!(output(op, json!({"exitCode":0,"stdout":rows})).is_ok());
+            assert!(output(op, json!({"exitCode":0,"stdout":"incomplete"})).is_err());
+            let mut clipped = "a".repeat(cap - 1);
+            clipped.push('\0');
+            assert!(output(op, json!({"exitCode":0,"stdout":clipped})).is_err());
+        }
+        assert_eq!(
+            request("/repo", "diff", Some("a")).unwrap()["outputBytesCap"],
+            CAP
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_stats_match_git_without_changing_the_index() {
+        use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command};
+
+        struct TempRepo(PathBuf);
+        impl Drop for TempRepo {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let repo =
+            TempRepo(std::env::temp_dir().join(format!("paired-git-{}\n", uuid::Uuid::new_v4())));
+        fs::create_dir(&repo.0).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&repo.0)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        fs::write(repo.0.join(".gitignore"), b"ignored\n").unwrap();
+        fs::write(
+            repo.0.join(".gitattributes"),
+            b"forced-text diff\nforced-binary -diff\ncustom diff=custom\nlink -diff\nencoded working-tree-encoding=UTF-16LE\n",
+        )
+        .unwrap();
+        assert!(git(&["config", "diff.other.binary", "auto"])
+            .status
+            .success());
+        assert!(git(&["config", "diff.custom.binary", "true"])
+            .status
+            .success());
+        assert!(git(&["config", "core.bigFileThreshold", "8192"])
+            .status
+            .success());
+        assert!(git(&["add", "--", ".gitignore", ".gitattributes"])
+            .status
+            .success());
+        let index = fs::read(repo.0.join(".git/index")).unwrap();
+        let fixtures: &[(&str, &[u8])] = &[
+            ("-n", b"first\nsecond"),
+            ("space \t\n é", b"newline\r\n"),
+            ("empty", b""),
+            ("binary", b"data\0more data"),
+            ("forced-text", b"data\0more data"),
+            ("forced-binary", b"plain text"),
+            ("custom", b"plain text"),
+            ("encoded", b"a\0\n\0b\0"),
+        ];
+        for (path, content) in fixtures {
+            fs::write(repo.0.join(path), content).unwrap();
+        }
+        fs::write(repo.0.join("ignored"), b"ignore me\n").unwrap();
+        fs::write(
+            repo.0.join("late-nul"),
+            [vec![b'a'; 8_000], vec![0, b'\n']].concat(),
+        )
+        .unwrap();
+        fs::create_dir(repo.0.join("subdir")).unwrap();
+        fs::write(repo.0.join("subdir/over-threshold"), vec![b'a'; 8_193]).unwrap();
+        symlink("nonexistent\nlink target", repo.0.join("link")).unwrap();
+        let mut paths: Vec<_> = fixtures.iter().map(|(path, _)| *path).collect();
+        paths.extend(["late-nul", "link", "subdir/over-threshold"]);
+        paths.sort_unstable();
+        let mut expected = Vec::new();
+        for path in paths {
+            let result = git(&[
+                "diff",
+                "--no-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--numstat",
+                "-z",
+                "--",
+                "/dev/null",
+                path,
+            ]);
+            assert_eq!(result.status.code(), Some(1));
+            expected.extend(result.stdout);
+        }
+        let subdir = repo.0.join("subdir");
+        let req = request(subdir.to_str().unwrap(), "newStats", None).unwrap();
+        let argv = req["command"].as_array().unwrap();
+        let result = Command::new(argv[0].as_str().unwrap())
+            .args(argv[1..].iter().map(|arg| arg.as_str().unwrap()))
+            .current_dir(&subdir)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let normalize = |rows: &[u8]| {
+            let prefix = b"\0/dev/null\0";
+            let mut normalized = Vec::new();
+            let mut rest = rows;
+            while let Some(position) = rest.windows(prefix.len()).position(|part| part == prefix) {
+                normalized.extend_from_slice(&rest[..position]);
+                rest = &rest[position + prefix.len()..];
+            }
+            normalized.extend_from_slice(rest);
+            normalized
+        };
+        assert_eq!(normalize(&result.stdout), normalize(&expected));
+        assert_eq!(fs::read(repo.0.join(".git/index")).unwrap(), index);
+    }
+
     #[test]
     fn restricts_writes_and_preserves_literals() {
         for value in ["../bad", "/tmp/file", "a/../../b", ".", ""] {
