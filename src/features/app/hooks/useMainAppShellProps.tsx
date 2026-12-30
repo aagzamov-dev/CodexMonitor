@@ -21,6 +21,7 @@ type UseMainAppShellPropsArgs = {
     isCompact: boolean;
     desktopTopbarLeftNode: ComponentProps<typeof MainAppShell>["appLayoutProps"]["desktopTopbarLeftNode"];
     hasActiveWorkspace: boolean;
+    reconnecting: boolean;
     backendMode: "local" | "remote";
     remoteThreadConnectionState: "live" | "polling" | "disconnected";
   };
@@ -33,8 +34,12 @@ export function useMainAppShellProps({
   topbar,
 }: UseMainAppShellPropsArgs) {
   const showThreadConnectionIndicator =
-    topbar.hasActiveWorkspace && topbar.backendMode === "remote";
-  const topbarActionsNode = showThreadConnectionIndicator ? (
+    (topbar.hasActiveWorkspace || topbar.reconnecting) && topbar.backendMode === "remote";
+  const topbarActionsNode = showThreadConnectionIndicator && topbar.reconnecting ? (
+    <span className="compact-workspace-live-indicator is-polling" role="status">
+      Reconnecting…
+    </span>
+  ) : showThreadConnectionIndicator ? (
     <span
       className={`compact-workspace-live-indicator ${
         topbar.remoteThreadConnectionState === "live"

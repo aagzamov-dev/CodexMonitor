@@ -16,6 +16,8 @@ type UseMainAppWorkspaceLifecycleArgs = {
   setActiveTab: (tab: "home" | "projects" | "codex" | "git" | "log") => void;
   workspaces: WorkspaceInfo[];
   hasLoaded: boolean;
+  deferWorkspaceRestore: boolean;
+  initialLoadFailed: boolean;
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
   listThreadsForWorkspaces: (workspaces: WorkspaceInfo[]) => Promise<void>;
   refreshWorkspaces: () => Promise<void | WorkspaceInfo[]>;
@@ -33,6 +35,8 @@ export function useMainAppWorkspaceLifecycle({
   setActiveTab,
   workspaces,
   hasLoaded,
+  deferWorkspaceRestore,
+  initialLoadFailed,
   connectWorkspace,
   listThreadsForWorkspaces,
   refreshWorkspaces,
@@ -54,11 +58,15 @@ export function useMainAppWorkspaceLifecycle({
   useWorkspaceRestore({
     workspaces,
     hasLoaded,
+    deferred: deferWorkspaceRestore,
     connectWorkspace,
     listThreadsForWorkspaces,
   });
 
-  useWorkspaceRefreshOnFocus({
+  const connection = useWorkspaceRefreshOnFocus({
+    initialLoadFailed,
+    activeWorkspaceId: activeWorkspace?.id,
+    connectWorkspace,
     workspaces,
     refreshWorkspaces,
     listThreadsForWorkspaces,
@@ -78,4 +86,5 @@ export function useMainAppWorkspaceLifecycle({
     reconnectWorkspace: connectWorkspace,
     refreshThread,
   });
+  return connection;
 }

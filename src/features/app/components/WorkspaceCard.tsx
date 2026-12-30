@@ -1,3 +1,4 @@
+import { ChevronRight, Folder, Plus } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import type { WorkspaceInfo } from "../../../types";
@@ -44,37 +45,29 @@ export function WorkspaceCard({
     <div className="workspace-card">
       <div
         className={`workspace-row ${isActive ? "active" : ""}`}
-        role="button"
-        tabIndex={0}
-        onClick={() => onSelectWorkspace(workspace.id)}
         onContextMenu={(event) => onShowWorkspaceMenu(event, workspace.id)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onSelectWorkspace(workspace.id);
-          }
-        }}
       >
-        <div className="workspace-copy">
-          <div className="workspace-name-row">
-            <div className="workspace-title">
-              <span className="workspace-name">{workspaceName ?? workspace.name}</span>
-              <button
-                className={`workspace-toggle ${isCollapsed ? "" : "expanded"}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleWorkspaceCollapse(workspace.id, !isCollapsed);
-                }}
-                data-tauri-drag-region="false"
-                aria-label={isCollapsed ? "Show agents" : "Hide agents"}
-                aria-expanded={!isCollapsed}
-              >
-                <span className="workspace-toggle-icon">›</span>
-              </button>
-            </div>
-          </div>
-          {summary && <div className="workspace-summary">{summary}</div>}
-        </div>
+        <button
+          className={`workspace-toggle ${isCollapsed ? "" : "expanded"}`}
+          onClick={() => onToggleWorkspaceCollapse(workspace.id, !isCollapsed)}
+          aria-label={isCollapsed ? "Show agents" : "Hide agents"}
+          aria-expanded={!isCollapsed}
+        >
+          <ChevronRight size={14} className="workspace-toggle-icon" aria-hidden />
+        </button>
+        <button
+          className="workspace-copy"
+          onClick={() => onSelectWorkspace(workspace.id)}
+          title={workspace.path}
+          aria-label={workspace.name}
+          aria-current={isActive ? "page" : undefined}
+        >
+          <span className="project-row-title">
+            <Folder size={16} aria-hidden />
+            <span className="workspace-name">{workspaceName ?? workspace.name}</span>
+          </span>
+          {summary && <span className="workspace-summary">{summary}</span>}
+        </button>
         <div className="workspace-actions">
           <button
             className="ghost workspace-add"
@@ -101,10 +94,10 @@ export function WorkspaceCard({
             aria-label="Add agent options"
             aria-expanded={addMenuOpen}
           >
-            +
+            <Plus size={15} aria-hidden />
           </button>
-          {!workspace.connected && (
-            <span
+          {!workspace.connected && (!workspace.codexProject?.discovered || isActive) && (
+            <button
               className="connect"
               title="Connect workspace context to the shared Codex server"
               onClick={(event) => {
@@ -113,7 +106,7 @@ export function WorkspaceCard({
               }}
             >
               connect
-            </span>
+            </button>
           )}
         </div>
       </div>

@@ -96,7 +96,14 @@ function useMainAppGitBranchActions({
   refreshGitLog: () => void;
   currentBranch: string | null;
 }) {
-  const { branches, checkoutBranch, checkoutPullRequest, createBranch } = useGitBranches({
+  const {
+    branches,
+    worktrees: gitWorktrees,
+    refreshBranches,
+    checkoutBranch,
+    checkoutPullRequest,
+    createBranch,
+  } = useGitBranches({
     activeWorkspace,
     onDebug: addDebugEntry,
   });
@@ -136,6 +143,8 @@ function useMainAppGitBranchActions({
 
   return {
     branches,
+    gitWorktrees,
+    refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled: Boolean(activeWorkspace?.connected) && activeWorkspace?.kind !== "worktree",
     handleCheckoutBranch,
@@ -315,6 +324,8 @@ export function useMainAppGitState({
 
   const {
     branches,
+    gitWorktrees,
+    refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled,
     handleCheckoutBranch,
@@ -491,6 +502,8 @@ export function useMainAppGitState({
     scanGitRoots,
     setGitRootScanDepth,
     branches,
+    gitWorktrees,
+    refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled,
     handleCheckoutBranch,

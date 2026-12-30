@@ -68,6 +68,11 @@ fn is_mobile_runtime() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    run_since(std::time::SystemTime::now())
+}
+
+pub fn run_since(started: std::time::SystemTime) {
+    let launch_ms = started.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     #[cfg(target_os = "linux")]
     {
         // Avoid WebKit compositing issues on NVIDIA Linux setups (GBM buffer errors).
@@ -103,6 +108,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     let builder = builder
+        .append_invoke_initialization_script(format!(";window.__MONITOR_LAUNCH_MS__ = {launch_ms};"))
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -219,6 +225,7 @@ pub fn run() {
             codex::generate_run_metadata,
             codex::generate_agent_description,
             codex::resume_thread,
+            codex::release_thread,
             codex::read_thread,
             codex::thread_live_subscribe,
             codex::thread_live_unsubscribe,
@@ -324,6 +331,16 @@ pub fn run() {
                 });
             }
             return;
+        }
+
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Exit = event {
+            // These stdio children belong to this window process, independently
+            // of the optional TCP daemon and its keep-running preference.
+            let state = app_handle.state::<state::AppState>();
+            tauri::async_runtime::block_on(
+                shared::workspaces_core::shutdown_local_sessions(&state.sessions),
+            );
         }
 
         #[cfg(target_os = "macos")]

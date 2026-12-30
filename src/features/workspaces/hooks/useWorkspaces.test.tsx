@@ -67,6 +67,19 @@ const workspaceTwo: WorkspaceInfo = {
   settings: { sidebarCollapsed: false, groupId: null },
 };
 
+it("preserves pending tab restoration until a workspace list succeeds", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(listWorkspaces).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([workspaceOne]);
+  const { result } = renderHook(() => useWorkspaces());
+  await act(async () => {});
+  error.mockRestore();
+  expect(result.current.initialLoadFailed).toBe(true);
+  expect(result.current.hasLoaded).toBe(false);
+  await act(async () => { await result.current.refreshWorkspaces(); });
+  expect(result.current.hasLoaded).toBe(true);
+  expect(result.current.workspaces).toEqual([workspaceOne]);
+});
+
 describe("useWorkspaces.renameWorktree", () => {
   it("optimistically updates and reconciles on success", async () => {
     const listWorkspacesMock = vi.mocked(listWorkspaces);

@@ -4,6 +4,7 @@ import { computeDictationInsertion } from "../../../utils/dictation";
 import type { AppMentionBinding } from "../../apps/utils/appMentions";
 
 type UseComposerDraftEffectsArgs = {
+  hasTabMentions: boolean;
   draftText: string;
   historyKey: string | null;
   prefillDraft: QueuedMessage | null;
@@ -45,6 +46,7 @@ function applyQueuedMessage({
 }
 
 export function useComposerDraftEffects({
+  hasTabMentions,
   draftText,
   historyKey,
   prefillDraft,
@@ -68,8 +70,10 @@ export function useComposerDraftEffects({
   }, [draftText, syncDraftText]);
 
   useEffect(() => {
-    setAppMentionBindings([]);
-  }, [historyKey, setAppMentionBindings]);
+    if (!hasTabMentions) {
+      setAppMentionBindings([]);
+    }
+  }, [hasTabMentions, historyKey, setAppMentionBindings]);
 
   useEffect(() => {
     if (!prefillDraft) {

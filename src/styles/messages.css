@@ -35,6 +35,13 @@
   color: var(--text-muted);
 }
 
+.layout-desktop .messages-empty {
+  padding: 12px 0;
+  border: none;
+  background: transparent;
+  text-align: center;
+}
+
 .messages-loading-indicator {
   display: inline-flex;
   align-items: center;

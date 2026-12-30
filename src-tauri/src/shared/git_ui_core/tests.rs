@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::Repository;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
 
@@ -17,6 +17,107 @@ fn create_temp_repo() -> (PathBuf, Repository) {
     fs::create_dir_all(&root).expect("create temp repo root");
     let repo = Repository::init(&root).expect("init repo");
     (root, repo)
+}
+
+#[test]
+fn list_git_branches_includes_main_and_external_worktrees_from_a_linked_checkout() {
+    let (root, repo) = create_temp_repo();
+    let linked_path = root.with_extension("linked checkout");
+    let detached_path = root.with_extension("detached checkout");
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let commit = repo
+        .commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
+        .unwrap();
+    repo.worktree("feature", &linked_path, None).unwrap();
+    repo.worktree("detached", &detached_path, None).unwrap();
+    Repository::open(&detached_path)
+        .unwrap()
+        .set_head_detached(commit)
+        .unwrap();
+
+    let workspace = WorkspaceEntry {
+        id: "linked".to_string(),
+        name: "linked".to_string(),
+        path: linked_path.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Worktree,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let result = Runtime::new()
+        .unwrap()
+        .block_on(commands::list_git_branches_inner(
+            &workspaces,
+            "linked".to_string(),
+        ))
+        .unwrap();
+    let blocked_checkout = Runtime::new()
+        .unwrap()
+        .block_on(commands::checkout_git_branch_inner(
+            &workspaces,
+            "linked".to_string(),
+            "main".to_string(),
+        ));
+    let branch_after_checkout = Repository::open(&linked_path)
+        .unwrap()
+        .head()
+        .unwrap()
+        .shorthand()
+        .unwrap()
+        .to_string();
+
+    repo.branch("available", &repo.find_commit(commit).unwrap(), false)
+        .unwrap();
+    Runtime::new()
+        .unwrap()
+        .block_on(commands::checkout_git_branch_inner(
+            &workspaces,
+            "linked".to_string(),
+            "available".to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        Repository::open(&linked_path)
+            .unwrap()
+            .head()
+            .unwrap()
+            .shorthand(),
+        Some("available")
+    );
+
+    let path_name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let worktrees = result["worktrees"].as_array().map(|entries| {
+        entries
+            .iter()
+            .map(|entry| {
+                (
+                    path_name(Path::new(entry["path"].as_str().unwrap())),
+                    (entry["branch"].clone(), entry["isCurrent"].clone()),
+                )
+            })
+            .collect::<HashMap<_, _>>()
+    });
+    let expected = HashMap::from([
+        (path_name(&root), (json!("main"), json!(false))),
+        (path_name(&linked_path), (json!("feature"), json!(true))),
+        (path_name(&detached_path), (Value::Null, json!(false))),
+    ]);
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&linked_path).unwrap();
+    fs::remove_dir_all(&detached_path).unwrap();
+
+    assert_eq!(worktrees, Some(expected));
+    let branches = result["branches"].as_array().unwrap();
+    assert!(branches.iter().any(|entry| entry["name"] == "main"));
+    assert!(branches.iter().any(|entry| entry["name"] == "feature"));
+    assert!(blocked_checkout
+        .unwrap_err()
+        .contains("already checked out"));
+    assert_eq!(branch_after_checkout, "feature");
 }
 
 #[test]
@@ -112,6 +213,28 @@ fn validate_normalized_repo_name_accepts_non_empty_normalized_slug() {
         commands::validate_normalized_repo_name("owner/repo.git"),
         Ok("owner/repo".to_string())
     );
+}
+
+#[test]
+fn get_git_status_reports_the_branch_before_the_first_commit() {
+    let (root, repo) = create_temp_repo();
+    repo.set_head("refs/heads/trunk").unwrap();
+    let workspace = WorkspaceEntry {
+        id: "new".to_string(),
+        name: "new".to_string(),
+        path: root.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let status = Runtime::new()
+        .unwrap()
+        .block_on(diff::get_git_status_inner(&workspaces, "new".to_string()))
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(status["branchName"], "trunk");
 }
 
 #[test]

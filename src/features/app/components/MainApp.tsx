@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import successSoundUrl from "@/assets/success-notification.mp3";
 import errorSoundUrl from "@/assets/error-notification.mp3";
 import { MainAppShell } from "@app/components/MainAppShell";
+import { ChatTabStrip } from "@app/components/ChatTabStrip";
 import { useThreads } from "@threads/hooks/useThreads";
 import { usePullRequestComposer } from "@/features/git/hooks/usePullRequestComposer";
 import { useAutoExitEmptyDiff } from "@/features/git/hooks/useAutoExitEmptyDiff";
@@ -59,6 +60,7 @@ import type {
 import { useOpenAppIcons } from "@app/hooks/useOpenAppIcons";
 import { useAccountSwitching } from "@app/hooks/useAccountSwitching";
 import { useNewAgentDraft } from "@app/hooks/useNewAgentDraft";
+import { useDesktopChatTabs, type DesktopChatTab } from "@app/hooks/useDesktopChatTabs";
 import { useSystemNotificationThreadLinks } from "@app/hooks/useSystemNotificationThreadLinks";
 import { useThreadListSortKey } from "@app/hooks/useThreadListSortKey";
 import { useThreadListActions } from "@app/hooks/useThreadListActions";
@@ -165,6 +167,7 @@ export default function MainApp() {
     renameWorktreeUpstream,
     deletingWorktreeIds,
     hasLoaded,
+    initialLoadFailed,
     refreshWorkspaces,
   } = useWorkspaceController({
     appSettings,
@@ -285,7 +288,8 @@ export default function MainApp() {
     reasoningSupported,
     reasoningOptions,
     selectedEffort,
-    setSelectedEffort
+    setSelectedEffort,
+    refreshModels,
   } = useModels({
     activeWorkspace,
     onDebug: addDebugEntry,
@@ -299,6 +303,7 @@ export default function MainApp() {
     selectedCollaborationMode,
     selectedCollaborationModeId,
     setSelectedCollaborationModeId,
+    refreshCollaborationModes,
   } = useCollaborationModes({
     activeWorkspace,
     enabled: appSettings.collaborationModesEnabled,
@@ -424,8 +429,17 @@ export default function MainApp() {
     resolvedModel,
   });
 
+  const connectOnSelect = useCallback((id: string) => {
+    const workspace = workspacesById.get(id);
+    if (workspace && !workspace.connected) return connectWorkspace(workspace);
+  }, [connectWorkspace, workspacesById]);
+
   const {
-    setActiveThreadId,
+    setActiveThreadId: selectThread,
+    releaseThreadForWorkspace,
+    activeWriterElsewhere,
+    activeThreadWritable,
+    activeThreadOpening,
     hasLocalThreadSnapshot,
     activeThreadId,
     activeItems,
@@ -434,6 +448,7 @@ export default function MainApp() {
     threadsByWorkspace,
     threadParentById,
     isSubagentThread,
+    isThreadHidden,
     threadStatusById,
     threadResumeLoadingById,
     threadListLoadingByWorkspace,
@@ -496,6 +511,7 @@ export default function MainApp() {
     refreshAccountRateLimits,
   } = useThreads({
     activeWorkspace,
+    connectOnSelect,
     onWorkspaceConnected: markWorkspaceConnected,
     onDebug: addDebugEntry,
     model: resolvedModel,
@@ -521,7 +537,7 @@ export default function MainApp() {
       backendMode: appSettings.backendMode,
       activeWorkspace,
       activeThreadId,
-      activeThreadHasLocalSnapshot: hasLocalThreadSnapshot(activeThreadId),
+      activeThreadHasLocalSnapshot: activeThreadOpening || hasLocalThreadSnapshot(activeThreadId),
       activeThreadIsProcessing: Boolean(
         activeThreadId && threadStatusById[activeThreadId]?.isProcessing,
       ),
@@ -698,7 +714,6 @@ export default function MainApp() {
       workspaces,
       refreshWorkspaces,
       listThreadsForWorkspaces,
-      resetWorkspaceThreads,
     });
 
   useResponseRequiredNotificationsController({
@@ -727,6 +742,9 @@ export default function MainApp() {
   const {
     newAgentDraftWorkspaceId,
     startingDraftThreadWorkspaceId,
+    pendingDrafts,
+    activeDraftId,
+    isDraftSelected,
     isDraftModeForActiveWorkspace: isNewAgentDraftMode,
     startNewAgentDraft,
     clearDraftState,
@@ -737,6 +755,80 @@ export default function MainApp() {
     activeWorkspaceId,
     activeThreadId,
   });
+  const pendingOpen = useRef<{ id: string; start: number } | null>(null);
+  const setActiveThreadId = useCallback((id: string | null, workspaceId?: string) => {
+    pendingOpen.current = id ? { id, start: performance.now() } : null;
+    selectThread(id, workspaceId);
+  }, [selectThread]);
+
+  // Measure through the first frame with a confirmed writer, including React rendering.
+  useEffect(() => {
+    const request = pendingOpen.current;
+    if (!request || request.id !== activeThreadId || activeDraftId || activeThreadOpening ||
+        (!activeThreadWritable && !activeWriterElsewhere)) return;
+    const frame = requestAnimationFrame(() => {
+      if (pendingOpen.current !== request) return;
+      pendingOpen.current = null;
+      const timestamp = Date.now();
+      const launch = (window as Window & { __MONITOR_LAUNCH_MS__?: number }).__MONITOR_LAUNCH_MS__;
+      const elapsed = request.start === 0 && launch
+        ? timestamp - launch
+        : Math.round(performance.now() - request.start);
+      addDebugEntry({
+        id: `${timestamp}-thread-open`,
+        timestamp,
+        source: "client",
+        label: `thread/open ${activeThreadWritable ? "writable" : "read-only"} ${elapsed} ms${request.start === 0 ? " (restore)" : ""}`,
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeDraftId, activeThreadId, activeThreadOpening, activeThreadWritable, activeWriterElsewhere, addDebugEntry]);
+
+  const desktopChatTabs = useDesktopChatTabs({
+    enabled: !isCompact,
+    hasLoaded,
+    activeWorkspaceId,
+    activeThreadId,
+    activeDraftId,
+    pendingDrafts,
+    threadStatusById,
+    workspacesById,
+    deletingWorktreeIds,
+    threadsByWorkspace,
+    isThreadHidden,
+  });
+  const { convertDraft, restoredTab } = desktopChatTabs;
+  const didRestoreChatTabsRef = useRef(false);
+  const restoringDesktopChat = !isCompact && !!restoredTab?.threadId && (
+    (!didRestoreChatTabsRef.current && !activeWorkspaceId) ||
+    (activeThreadOpening &&
+      activeWorkspaceId === restoredTab.workspaceId &&
+      activeThreadId === restoredTab.threadId)
+  );
+  const startDraftThread = useCallback(async () => {
+    if (!activeDraftId || !activeWorkspaceId) {
+      return null;
+    }
+    const threadId = await startThreadForWorkspace(activeWorkspaceId, { activate: false });
+    if (threadId) {
+      convertDraft(activeDraftId, activeWorkspaceId, threadId);
+      if (
+        isDraftSelected(activeDraftId) &&
+        activeWorkspaceIdRef.current === activeWorkspaceId
+      ) {
+        setActiveThreadId(threadId, activeWorkspaceId);
+      }
+    }
+    return threadId;
+  }, [
+    activeDraftId,
+    activeWorkspaceId,
+    activeWorkspaceIdRef,
+    convertDraft,
+    isDraftSelected,
+    setActiveThreadId,
+    startThreadForWorkspace,
+  ]);
   const { getThreadRows } = useThreadRows(threadParentById);
 
   useTrayRecentThreads({
@@ -1107,6 +1199,7 @@ export default function MainApp() {
       activeWorkspace,
       activeWorkspaceId,
       isNewAgentDraftMode,
+      activeDraftId: isCompact ? null : activeDraftId,
       startingDraftThreadWorkspaceId,
       threadsByWorkspace,
     },
@@ -1138,6 +1231,7 @@ export default function MainApp() {
     actions: {
       connectWorkspace,
       startThreadForWorkspace,
+      startDraftThread: !isCompact && activeDraftId ? startDraftThread : undefined,
       sendUserMessage,
       sendUserMessageToThread,
       seedThreadCodexParams: patchThreadCodexParams,
@@ -1222,12 +1316,14 @@ export default function MainApp() {
   });
   const { baseWorkspaceRef } = worktreeState;
 
-  useMainAppWorkspaceLifecycle({
+  const { reconnecting, recoveryVersion } = useMainAppWorkspaceLifecycle({
+    initialLoadFailed,
     activeTab,
     isTablet,
     setActiveTab,
     workspaces,
     hasLoaded,
+    deferWorkspaceRestore: restoringDesktopChat,
     connectWorkspace,
     listThreadsForWorkspaces,
     refreshWorkspaces,
@@ -1239,8 +1335,22 @@ export default function MainApp() {
     refreshThread,
   });
 
+  const restoredVersion = useRef(0);
+  useEffect(() => {
+    if (recoveryVersion === restoredVersion.current || !activeWorkspace?.connected ||
+        appSettings.backendMode !== "remote") return;
+    restoredVersion.current = recoveryVersion;
+    void refreshModels();
+    void refreshCollaborationModes();
+    if (activeThreadId) {
+      void reconnectLive(activeWorkspace.id, activeThreadId, { reason: "connected-recovery" });
+    }
+  }, [activeThreadId, activeWorkspace, appSettings.backendMode, reconnectLive,
+      recoveryVersion, refreshCollaborationModes, refreshModels]);
+
   const {
     handleAddWorkspace,
+    handleAddWorkspaceFromPath,
     handleAddWorkspaceFromGitUrl,
     handleAddAgent,
     handleAddWorktreeAgent,
@@ -1475,6 +1585,72 @@ export default function MainApp() {
     appSettings,
     onDebug: addDebugEntry,
   });
+  const selectDesktopChatTab = useCallback((tab: DesktopChatTab) => {
+    if (tab.threadId) {
+      sidebarMenuOrchestration.onSelectThread(tab.workspaceId, tab.threadId);
+      return;
+    }
+    clearDraftState();
+    sidebarMenuOrchestration.onSelectWorkspace(tab.workspaceId);
+    if (tab.draftId) {
+      startNewAgentDraft(tab.workspaceId, tab.draftId);
+    }
+  }, [clearDraftState, sidebarMenuOrchestration, startNewAgentDraft]);
+
+  useEffect(() => {
+    if (!hasLoaded || isCompact || didRestoreChatTabsRef.current) {
+      return;
+    }
+    didRestoreChatTabsRef.current = true;
+    if (restoredTab && !activeWorkspaceId) {
+      selectDesktopChatTab(restoredTab);
+      // Measure automatic restoration from native startup, including shell and webview setup.
+      if (pendingOpen.current && pendingOpen.current.id === restoredTab.threadId) {
+        pendingOpen.current.start = 0;
+      }
+    }
+  }, [activeWorkspaceId, hasLoaded, isCompact, restoredTab, selectDesktopChatTab]);
+
+  const closeDesktopChatTab = (tab: DesktopChatTab) => {
+    if (tab.draftId) {
+      composerWorkspaceState.clearTabDraft(tab.draftId);
+    }
+    if (tab.threadId) {
+      releaseThreadForWorkspace(tab.workspaceId, tab.threadId);
+    }
+    const nextTab = desktopChatTabs.closeTab(tab);
+    if (nextTab) {
+      selectDesktopChatTab(nextTab);
+    } else if (nextTab === null) {
+      clearDraftState();
+      sidebarMenuOrchestration.onSelectWorkspace(tab.workspaceId);
+    }
+  };
+  const projects = workspaces.filter((workspace) => workspace.kind !== "worktree");
+  const newChatWorkspace = activeWorkspace ?? (projects.length === 1 ? projects[0] : null);
+  const desktopChatTabsNode = !isCompact && (newChatWorkspace || desktopChatTabs.tabs.length > 0)
+    ? (
+        <ChatTabStrip
+          tabs={desktopChatTabs.tabs.map((tab) => {
+            if (!tab.draftId) {
+              return tab;
+            }
+            const title = composerWorkspaceState.getTabDraftText(tab.draftId).trim().replace(/\s+/g, " ");
+            return title
+              ? { ...tab, title: title.length > 32 ? `${title.slice(0, 32)}…` : title }
+              : tab;
+          })}
+          activeTabId={desktopChatTabs.activeTabId}
+          onSelect={selectDesktopChatTab}
+          onClose={closeDesktopChatTab}
+          onNewChat={
+            newChatWorkspace && !deletingWorktreeIds.has(newChatWorkspace.id)
+              ? () => void handleAddAgent(newChatWorkspace)
+              : null
+          }
+        />
+      )
+    : null;
   useArchiveShortcut({
     isEnabled: isThreadOpen,
     shortcut: appSettings.archiveThreadShortcut,
@@ -1493,7 +1669,10 @@ export default function MainApp() {
   const hasGitRootOverride =
     typeof gitRootOverride === "string" && gitRootOverride.trim().length > 0;
   const showGitInitBanner =
-    Boolean(activeWorkspace) && !hasGitRootOverride && isMissingRepo(gitStatus.error);
+    Boolean(activeWorkspace) &&
+    !hasGitRootOverride &&
+    (isCompact || rightPanelCollapsed || filePanelMode !== "git") &&
+    isMissingRepo(gitStatus.error);
   const displayNodes = useMainAppDisplayNodes({
     showCompactCodexThreadActions,
     handleMobileThreadRefresh,
@@ -1687,6 +1866,7 @@ export default function MainApp() {
     openInitGitRepoPrompt: modalActions.openInitGitRepoPrompt,
     startUncommittedReview,
     handleAddWorkspace,
+    handleAddWorkspaceFromPath,
     openWorkspaceFromUrlPrompt,
     handleAddAgent,
     handleAddWorktreeAgent,
@@ -1846,11 +2026,33 @@ export default function MainApp() {
       activeWorkspace: Boolean(activeWorkspace),
       sidebarNode,
       messagesNode: mainMessagesNode,
-      composerNode,
+      composerNode: !activeThreadWritable && activeThreadId && activeWorkspaceId && !activeDraftId ? (
+        <div className="composer">
+          <div className="thread-writer-notice" role="status">
+            <span>
+              {activeThreadOpening
+                ? "Connecting to Codex…"
+                : activeWriterElsewhere
+                  ? "Open in another app. Close it there to continue here."
+                  : "Couldn’t connect to this chat."}
+            </span>
+            {!activeThreadOpening && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => setActiveThreadId(activeThreadId, activeWorkspaceId)}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        </div>
+      ) : composerNode,
       approvalToastsNode,
       updateToastNode,
       errorToastsNode,
       homeNode,
+      desktopChatTabsNode,
       mainHeaderNode,
       tabletNavNode,
       tabBarNode,
@@ -1873,6 +2075,7 @@ export default function MainApp() {
       desktopTopbarLeftNode,
       hasActiveWorkspace: Boolean(activeWorkspace),
       backendMode: appSettings.backendMode,
+      reconnecting,
       remoteThreadConnectionState: compactThreadConnectionState,
     },
   });

@@ -236,7 +236,7 @@ function SidebarWorkspaceEntry({
               }}
               icon={<Plus aria-hidden />}
             >
-              New agent
+              New chat
             </PopoverMenuItem>
             <PopoverMenuItem
               className="workspace-add-option"
@@ -265,6 +265,7 @@ function SidebarWorkspaceEntry({
         )}
       {isDraftNewAgent && (
         <div
+          aria-label="New chat draft"
           className={`thread-row thread-row-draft${isDraftRowActive ? " active" : ""}`}
           onClick={() => onSelectWorkspace(workspace.id)}
           role="button"
@@ -279,7 +280,7 @@ function SidebarWorkspaceEntry({
           <span className={`thread-status ${draftStatusClass}`} aria-hidden />
           <div className="thread-content">
             <div className="thread-headline">
-              <span className="thread-name">New Agent</span>
+              <span className="thread-name">New chat</span>
             </div>
           </div>
         </div>

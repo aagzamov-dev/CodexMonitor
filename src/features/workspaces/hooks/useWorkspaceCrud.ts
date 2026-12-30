@@ -110,7 +110,6 @@ export function useWorkspaceCrud({
       return entries;
     } catch (err) {
       console.error("Failed to load workspaces", err);
-      setHasLoaded(true);
       return undefined;
     }
   }, [setActiveWorkspaceId, setHasLoaded, setWorkspaces]);
@@ -390,7 +389,7 @@ export function useWorkspaceCrud({
         const updated = await updateWorkspaceSettingsService(workspaceId, nextSettings);
         workspaceSettingsRef.current.set(workspaceId, updated.settings);
         setWorkspaces((prev) =>
-          prev.map((entry) => (entry.id === workspaceId ? updated : entry)),
+          prev.map((entry) => (entry.id === workspaceId ? { ...entry, ...updated } : entry)),
         );
         return updated;
       } catch (error) {

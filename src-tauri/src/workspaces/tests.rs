@@ -60,6 +60,8 @@ fn workspace_with_id_and_kind(
             worktree_setup_script: None,
             worktrees_folder: None,
         },
+        codex_project: None,
+        codex_projectless_thread_ids: Vec::new(),
     }
 }
 

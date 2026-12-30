@@ -434,7 +434,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) struct WorkspaceSession {
     pub(crate) codex_args: Option<String>,
     pub(crate) child: Mutex<Child>,
-    pub(crate) stdin: Mutex<ChildStdin>,
+    pub(crate) stdin: Mutex<Option<ChildStdin>>,
     pub(crate) pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     pub(crate) request_context: Mutex<HashMap<u64, RequestContext>>,
     pub(crate) thread_workspace: Mutex<HashMap<String, String>>,
@@ -486,6 +486,8 @@ impl WorkspaceSession {
         let mut line = serde_json::to_string(&value).map_err(|e| e.to_string())?;
         line.push('\n');
         stdin
+            .as_mut()
+            .ok_or_else(|| "Codex session has closed".to_string())?
             .write_all(line.as_bytes())
             .await
             .map_err(|e| e.to_string())
@@ -501,6 +503,17 @@ impl WorkspaceSession {
         workspace_id: &str,
         method: &str,
         params: Value,
+    ) -> Result<Value, String> {
+        self.send_request_for_workspace_with_timeout(workspace_id, method, params, REQUEST_TIMEOUT)
+            .await
+    }
+
+    pub(crate) async fn send_request_for_workspace_with_timeout(
+        &self,
+        workspace_id: &str,
+        method: &str,
+        params: Value,
+        request_timeout: Duration,
     ) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
@@ -527,7 +540,7 @@ impl WorkspaceSession {
             self.request_context.lock().await.remove(&id);
             return Err(error);
         }
-        match timeout(REQUEST_TIMEOUT, rx).await {
+        match timeout(request_timeout, rx).await {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(_)) => Err("request canceled".to_string()),
             Err(_) => {
@@ -535,7 +548,7 @@ impl WorkspaceSession {
                 self.request_context.lock().await.remove(&id);
                 Err(format!(
                     "request timed out after {} seconds",
-                    REQUEST_TIMEOUT.as_secs()
+                    request_timeout.as_secs()
                 ))
             }
         }
@@ -746,6 +759,29 @@ pub(crate) async fn check_codex_installation(
     })
 }
 
+// Paginated resumes can emit a warning per item outside the page. Forward one
+// sample per turn in a burst instead of waking every webview for each item.
+fn repeated_history_warning(line: &str, previous: &mut Option<(String, std::time::Instant)>) -> bool {
+    const PREFIX: &str = "dropping turn-scoped item for unknown turn id ";
+    if !line.contains(PREFIX) {
+        return false;
+    }
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    let Some(message) = event.pointer("/fields/message").and_then(Value::as_str)
+        .filter(|message| message.starts_with(PREFIX)) else {
+        return false;
+    };
+    if previous.as_ref().is_some_and(|(last, time)| {
+        last == message && time.elapsed() < Duration::from_millis(500)
+    }) {
+        return true;
+    }
+    *previous = Some((message.to_owned(), std::time::Instant::now()));
+    false
+}
+
 pub(crate) async fn spawn_workspace_session<E: EventSink>(
     entry: WorkspaceEntry,
     default_codex_bin: Option<String>,
@@ -754,11 +790,8 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     client_version: String,
     event_sink: E,
 ) -> Result<Arc<WorkspaceSession>, String> {
-    let codex_bin = default_codex_bin;
-    let _ = check_codex_installation(codex_bin.clone()).await?;
-
     let mut command = build_codex_command_with_bin(
-        codex_bin,
+        default_codex_bin,
         codex_args.as_deref(),
         vec!["app-server".to_string()],
     )?;
@@ -770,7 +803,13 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
 
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == ErrorKind::NotFound && Path::new(&entry.path).is_dir() {
+            "Codex CLI not found. Install Codex and ensure `codex` is on your PATH.".to_string()
+        } else {
+            error.to_string()
+        }
+    })?;
     let stdin = child.stdin.take().ok_or("missing stdin")?;
     let stdout = child.stdout.take().ok_or("missing stdout")?;
     let stderr = child.stderr.take().ok_or("missing stderr")?;
@@ -778,7 +817,7 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     let session = Arc::new(WorkspaceSession {
         codex_args,
         child: Mutex::new(child),
-        stdin: Mutex::new(stdin),
+        stdin: Mutex::new(Some(stdin)),
         pending: Mutex::new(HashMap::new()),
         request_context: Mutex::new(HashMap::new()),
         thread_workspace: Mutex::new(HashMap::new()),
@@ -867,7 +906,7 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
                             .as_deref()
                             .and_then(|cwd| resolve_workspace_for_cwd(cwd, &workspace_roots));
                         if let Some(workspace_id) = mapped_workspace {
-                            thread_workspace.insert(entry.thread_id, workspace_id);
+                            thread_workspace.entry(entry.thread_id).or_insert(workspace_id);
                         }
                     }
                     drop(thread_workspace);
@@ -1055,8 +1094,9 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     let event_sink_clone = event_sink.clone();
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
+        let mut previous_warning = None;
         while let Ok(Some(line)) = lines.next_line().await {
-            if line.trim().is_empty() {
+            if line.trim().is_empty() || repeated_history_warning(&line, &mut previous_warning) {
                 continue;
             }
             let payload = AppServerEvent {
@@ -1112,6 +1152,17 @@ mod tests {
     };
     use std::collections::HashMap;
     use serde_json::json;
+
+    #[test]
+    fn history_warning_bursts_are_scoped_to_one_turn() {
+        let mut previous = None;
+        let a = r#"{"fields":{"message":"dropping turn-scoped item for unknown turn id `a`","item_id":"first"}}"#;
+        let b = a.replace("`a`", "`b`");
+        assert!(!super::repeated_history_warning(a, &mut previous));
+        assert!(super::repeated_history_warning(&a.replace("first", "next"), &mut previous));
+        assert!(!super::repeated_history_warning(&b, &mut previous));
+        assert!(!super::repeated_history_warning("shell snapshot timed out", &mut previous));
+    }
 
     #[test]
     fn extract_thread_id_reads_camel_case() {

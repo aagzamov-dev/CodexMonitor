@@ -6,6 +6,7 @@ const INITIAL_THREAD_LIST_MAX_PAGES = 6;
 type WorkspaceRestoreOptions = {
   workspaces: WorkspaceInfo[];
   hasLoaded: boolean;
+  deferred?: boolean;
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
   listThreadsForWorkspaces: (
     workspaces: WorkspaceInfo[],
@@ -16,13 +17,14 @@ type WorkspaceRestoreOptions = {
 export function useWorkspaceRestore({
   workspaces,
   hasLoaded,
+  deferred = false,
   connectWorkspace,
   listThreadsForWorkspaces,
 }: WorkspaceRestoreOptions) {
   const restoredWorkspaces = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!hasLoaded) {
+    if (!hasLoaded || deferred) {
       return;
     }
     const pending = workspaces.filter(
@@ -35,23 +37,41 @@ export function useWorkspaceRestore({
       restoredWorkspaces.current.add(workspace.id);
     });
     void (async () => {
-      const connectedTargets: WorkspaceInfo[] = [];
-      for (const workspace of pending) {
-        const wasConnected = workspace.connected;
+      // thread/list covers the entire Codex home. Only open one session for
+      // discovered projects until the user chooses a particular conversation.
+      const discovered = pending.filter(entry => entry.codexProject?.discovered);
+      const targets = pending.filter(entry => !entry.codexProject?.discovered);
+      const connected: WorkspaceInfo[] = [];
+      for (const workspace of targets) {
         try {
-          if (!wasConnected) {
-            await connectWorkspace(workspace);
-          }
-          connectedTargets.push({ ...workspace, connected: true });
+          if (!workspace.connected) await connectWorkspace(workspace);
+          connected.push({ ...workspace, connected: true });
         } catch {
-          // Silent: connection errors show in debug panel.
+          // Manual connections can be retried from the sidebar.
         }
       }
-      if (connectedTargets.length > 0) {
-        await listThreadsForWorkspaces(connectedTargets, {
-          maxPages: INITIAL_THREAD_LIST_MAX_PAGES,
-        });
+      if (discovered.length && !connected.length) {
+        let requester = workspaces.find(entry => entry.connected);
+        if (!requester) {
+          for (const entry of discovered) {
+            try {
+              await connectWorkspace(entry);
+              requester = { ...entry, connected: true };
+              break;
+            } catch {
+              // A saved folder may be temporarily unavailable.
+            }
+          }
+        }
+        if (!requester) return;
+        connected.push(requester);
+      }
+      if (connected.length) {
+        await listThreadsForWorkspaces([
+          ...connected,
+          ...discovered.filter(entry => entry.id !== connected[0].id),
+        ], { maxPages: INITIAL_THREAD_LIST_MAX_PAGES });
       }
     })();
-  }, [connectWorkspace, hasLoaded, listThreadsForWorkspaces, workspaces]);
+  }, [connectWorkspace, deferred, hasLoaded, listThreadsForWorkspaces, workspaces]);
 }

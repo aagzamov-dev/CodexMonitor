@@ -26,6 +26,7 @@ import type {
   GitHubPullRequestDiff,
   GitHubPullRequestsResponse,
   GitLogResponse,
+  GitWorktreeInfo,
   ReviewTarget,
 } from "../types";
 
@@ -135,6 +136,8 @@ export type AgentSummary = {
   configFile: string;
   resolvedPath: string;
   managedByApp: boolean;
+  standalone?: boolean;
+  model?: string | null;
   fileExists: boolean;
 };
 
@@ -940,8 +943,22 @@ export async function writeAgentMd(workspaceId: string, content: string): Promis
   return fileWrite("workspace", "agents", content, workspaceId);
 }
 
+type GitBranchResponseEntry = {
+  name: string;
+  lastCommit?: number;
+  last_commit?: number;
+};
+
+type GitBranchesPayload = {
+  branches?: GitBranchResponseEntry[];
+  worktrees?: GitWorktreeInfo[];
+};
+
 export async function listGitBranches(workspaceId: string) {
-  return invoke<any>("list_git_branches", { workspaceId });
+  return invoke<(GitBranchesPayload & { result?: GitBranchesPayload }) | GitBranchResponseEntry[]>(
+    "list_git_branches",
+    { workspaceId },
+  );
 }
 
 export async function checkoutGitBranch(workspaceId: string, name: string) {
@@ -1060,8 +1077,19 @@ export async function listMcpServerStatus(
   return invoke<any>("list_mcp_server_status", { workspaceId, cursor, limit });
 }
 
+export async function releaseThread(workspaceId: string, threadId: string) {
+  const response = await invoke<{ error?: { message?: string } }>("release_thread", {
+    workspaceId, threadId,
+  });
+  if (response.error) throw new Error(response.error.message ?? "Could not release conversation");
+}
+
 export async function resumeThread(workspaceId: string, threadId: string) {
-  return invoke<any>("resume_thread", { workspaceId, threadId });
+  return invoke<unknown>("resume_thread", { workspaceId, threadId, recentTurns: true });
+}
+
+export function readThreadHistory(workspaceId: string, threadId: string): Promise<unknown> {
+  return invoke<unknown>("read_thread", { workspaceId, threadId, includeTurns: true });
 }
 
 export async function readThread(workspaceId: string, threadId: string) {

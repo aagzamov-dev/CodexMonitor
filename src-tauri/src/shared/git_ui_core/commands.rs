@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::{BranchType, Repository, Status, StatusOptions};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
@@ -16,6 +17,10 @@ use crate::utils::{git_env_path, normalize_git_path, resolve_git_binary};
 use super::context::workspace_entry_for_id;
 
 async fn run_git_command(repo_root: &Path, args: &[&str]) -> Result<(), String> {
+    git_stdout(repo_root, args).await.map(|_| ())
+}
+
+async fn git_stdout(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let git_bin = resolve_git_binary().map_err(|e| format!("Failed to run git: {e}"))?;
     let output = tokio_command(git_bin)
         .args(args)
@@ -26,7 +31,7 @@ async fn run_git_command(repo_root: &Path, args: &[&str]) -> Result<(), String> 
         .map_err(|e| format!("Failed to run git: {e}"))?;
 
     if output.status.success() {
-        return Ok(());
+        return Ok(output.stdout);
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -722,6 +727,46 @@ pub(super) async fn create_github_repo_inner(
     }))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GitWorktree {
+    path: String,
+    branch: Option<String>,
+    is_current: bool,
+}
+
+async fn list_git_worktrees(
+    repo_root: &Path,
+    current_path: Option<&Path>,
+) -> Result<Vec<GitWorktree>, String> {
+    let output = git_stdout(repo_root, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let output = String::from_utf8_lossy(&output);
+    let fields = output.split('\0').collect::<Vec<_>>();
+    let canonical_current = current_path.and_then(|path| fs::canonicalize(path).ok());
+    Ok(fields
+        .split(|field| field.is_empty())
+        .filter_map(|record| {
+            let path = record.first()?.strip_prefix("worktree ")?;
+            if record.contains(&"bare") {
+                return None;
+            }
+            let branch = record
+                .iter()
+                .find_map(|field| field.strip_prefix("branch refs/heads/"))
+                .map(str::to_owned);
+            let is_current = current_path == Some(Path::new(path))
+                || canonical_current.as_ref().is_some_and(|current| {
+                    fs::canonicalize(path).is_ok_and(|path| path == *current)
+                });
+            Some(GitWorktree {
+                path: path.to_owned(),
+                branch,
+                is_current,
+            })
+        })
+        .collect())
+}
+
 pub(super) async fn list_git_branches_inner(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,
@@ -748,7 +793,24 @@ pub(super) async fn list_git_branches_inner(
         branches.push(BranchInfo { name, last_commit });
     }
     branches.sort_by(|a, b| b.last_commit.cmp(&a.last_commit));
-    Ok(json!({ "branches": branches }))
+    let current_path = repo.workdir().map(Path::to_path_buf);
+    let worktrees = list_git_worktrees(&repo_root, current_path.as_deref())
+        .await
+        .unwrap_or_else(|_| {
+            current_path
+                .map(|path| GitWorktree {
+                    path: path.to_string_lossy().into_owned(),
+                    branch: repo.find_reference("HEAD").ok().and_then(|head| {
+                        head.symbolic_target()?
+                            .strip_prefix("refs/heads/")
+                            .map(str::to_owned)
+                    }),
+                    is_current: true,
+                })
+                .into_iter()
+                .collect()
+        });
+    Ok(json!({ "branches": branches, "worktrees": worktrees }))
 }
 
 pub(super) async fn checkout_git_branch_inner(
@@ -759,7 +821,23 @@ pub(super) async fn checkout_git_branch_inner(
     let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
     let repo_root = resolve_git_root(&entry)?;
     let repo = Repository::open(&repo_root).map_err(|e| e.to_string())?;
-    checkout_branch(&repo, &name).map_err(|e| e.to_string())
+    let current_path = repo.workdir().map(Path::to_path_buf);
+    let worktrees = list_git_worktrees(&repo_root, current_path.as_deref())
+        .await
+        .map_err(|err| format!("Could not verify worktree branches: {err}"))?;
+    if let Some(worktree) = worktrees
+        .into_iter()
+        .find(|worktree| !worktree.is_current && worktree.branch.as_deref() == Some(name.as_str()))
+    {
+        return Err(format!(
+            "Branch '{name}' is already checked out in '{}'.",
+            worktree.path
+        ));
+    }
+    // Git checks linked checkouts before updating both the working tree and HEAD.
+    repo.find_branch(&name, BranchType::Local)
+        .map_err(|e| e.to_string())?;
+    run_git_command(&repo_root, &["switch", "--no-guess", "--", &name]).await
 }
 
 pub(super) async fn create_git_branch_inner(

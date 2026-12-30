@@ -248,6 +248,12 @@ async fn resolve_workspace_path_core(
     Ok(entry.path.clone())
 }
 
+// Codex normally keeps an idle writer after the last unsubscribe. Release
+// Monitor's own threads promptly so the official client can resume them.
+fn thread_session_config() -> Value {
+    json!({ "thread_unload_delay_secs": 0 })
+}
+
 pub(crate) async fn start_thread_core(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
@@ -257,14 +263,130 @@ pub(crate) async fn start_thread_core(
     let workspace_path = resolve_workspace_path_core(workspaces, &workspace_id).await?;
     let params = json!({
         "cwd": workspace_path,
-        "approvalPolicy": "on-request"
+        "approvalPolicy": "on-request",
+        "config": thread_session_config()
     });
     session
         .send_request_for_workspace(&workspace_id, "thread/start", params)
         .await
 }
 
+fn resume_session_config(recent_turns: bool) -> Value {
+    let mut config = thread_session_config();
+    // macOS login-shell snapshots can time out during the first resume after an update.
+    // Scope this override to the Monitor session, leaving the user's shell and CLI intact.
+    if cfg!(target_os = "macos") && recent_turns {
+        config["features"] = json!({ "shell_snapshot": false });
+    }
+    config
+}
+
+fn recent_turns_page() -> Value {
+    json!({ "limit": 1, "itemsView": "full", "sortDirection": "desc" })
+}
+
+// Codex pages newest first. Existing consumers expect chronological thread.turns.
+fn apply_initial_turns_page(response: &mut Value) {
+    let Some(result) = response.get_mut("result").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let page = result.remove("initialTurnsPage");
+    let Some(thread) = result.get_mut("thread").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(Value::Object(mut page)) = page {
+        if let Some(Value::Array(mut turns)) = page.remove("data") {
+            turns.reverse();
+            thread.insert("turns".into(), Value::Array(turns));
+            if page.get("nextCursor").and_then(Value::as_str).is_some() {
+                response["hasEarlierTurns"] = Value::Bool(true);
+            }
+            return;
+        }
+    }
+    // Servers supporting excludeTurns but not initialTurnsPage return only metadata.
+    if thread
+        .get("turns")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        response["hasEarlierTurns"] = Value::Bool(true);
+    }
+}
+
 pub(crate) async fn resume_thread_core(
+    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+    workspace_id: String,
+    thread_id: String,
+    recent_turns: bool,
+) -> Result<Value, String> {
+    let session = get_session_clone(sessions, &workspace_id).await?;
+    let mut params = json!({ "threadId": thread_id, "config": resume_session_config(recent_turns) });
+    if recent_turns {
+        params["excludeTurns"] = json!(true);
+        params["initialTurnsPage"] = recent_turns_page();
+    }
+    let mut response = session
+        .send_request_for_workspace(&workspace_id, "thread/resume", params.clone())
+        .await?;
+    // An unsubscribe can finish just before the server drops the writer.
+    for delay in [40, 100, 200, 400] {
+        let message = response
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !message.contains("is closing; retry thread/resume") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        response = session
+            .send_request_for_workspace(&workspace_id, "thread/resume", params.clone())
+            .await?;
+    }
+    if recent_turns {
+        if response.pointer("/error/code").and_then(Value::as_i64) == Some(-32602) {
+            // Older app servers can reject the optional page arguments.
+            params = json!({ "threadId": thread_id, "config": thread_session_config() });
+            response = session
+                .send_request_for_workspace(&workspace_id, "thread/resume", params)
+                .await?;
+        } else {
+            apply_initial_turns_page(&mut response);
+        }
+    }
+    // An independent Codex process may already own the writable session.
+    if response
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .is_some_and(|message| message.contains("already has an active writer"))
+    {
+        let mut snapshot = read_thread_core(
+            sessions,
+            workspace_id.clone(),
+            thread_id.clone(),
+            !recent_turns,
+        )
+        .await?;
+        if recent_turns && snapshot.pointer("/result/thread").is_some() {
+            let mut page_params = recent_turns_page();
+            page_params["threadId"] = json!(thread_id);
+            let mut page = session
+                .send_request_for_workspace(&workspace_id, "thread/turns/list", page_params)
+                .await?;
+            if page.pointer("/result/data").is_some_and(Value::is_array) {
+                snapshot["result"]["initialTurnsPage"] = page["result"].take();
+                apply_initial_turns_page(&mut snapshot);
+            } else {
+                snapshot = read_thread_core(sessions, workspace_id, thread_id, true).await?;
+            }
+        }
+        snapshot["activeWriterElsewhere"] = Value::Bool(true);
+        return Ok(snapshot);
+    }
+    Ok(response)
+}
+
+pub(crate) async fn release_thread_core(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     workspace_id: String,
     thread_id: String,
@@ -272,7 +394,7 @@ pub(crate) async fn resume_thread_core(
     let session = get_session_clone(sessions, &workspace_id).await?;
     let params = json!({ "threadId": thread_id });
     session
-        .send_request_for_workspace(&workspace_id, "thread/resume", params)
+        .send_request_for_workspace(&workspace_id, "thread/unsubscribe", params)
         .await
 }
 
@@ -280,9 +402,10 @@ pub(crate) async fn read_thread_core(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     workspace_id: String,
     thread_id: String,
+    include_turns: bool,
 ) -> Result<Value, String> {
     let session = get_session_clone(sessions, &workspace_id).await?;
-    let params = json!({ "threadId": thread_id });
+    let params = json!({ "threadId": thread_id, "includeTurns": include_turns });
     session
         .send_request_for_workspace(&workspace_id, "thread/read", params)
         .await
@@ -318,7 +441,7 @@ pub(crate) async fn fork_thread_core(
     thread_id: String,
 ) -> Result<Value, String> {
     let session = get_session_clone(sessions, &workspace_id).await?;
-    let params = json!({ "threadId": thread_id });
+    let params = json!({ "threadId": thread_id, "config": thread_session_config() });
     session
         .send_request_for_workspace(&workspace_id, "thread/fork", params)
         .await
@@ -336,6 +459,9 @@ pub(crate) async fn list_threads_core(
         "cursor": cursor,
         "limit": limit,
         "sortKey": sort_key,
+        // Use Codex's index for the sidebar. Scanning rollout files here blocks
+        // resume requests behind every page of a project refresh.
+        "useStateDbOnly": true,
         // Keep interactive and sub-agent sessions visible across CLI versions so
         // thread/list refreshes do not drop valid historical conversations.
         // Intentionally exclude generic "subAgent" so parentless internal jobs
@@ -596,9 +722,39 @@ pub(crate) async fn model_list_core(
     workspace_id: String,
 ) -> Result<Value, String> {
     let session = get_session_clone(sessions, &workspace_id).await?;
-    session
+    let mut response = session
         .send_request_for_workspace(&workspace_id, "model/list", json!({}))
-        .await
+        .await?;
+    let mut seen = HashSet::new();
+    while let Some(cursor) = response
+        .pointer("/result/nextCursor")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned)
+    {
+        if !seen.insert(cursor.clone()) {
+            return Err("Codex returned a repeated model list cursor".to_owned());
+        }
+        let page = session
+            .send_request_for_workspace(&workspace_id, "model/list", json!({ "cursor": cursor }))
+            .await?;
+        append_model_page(&mut response, page)?;
+    }
+    Ok(response)
+}
+
+fn append_model_page(response: &mut Value, mut page: Value) -> Result<(), String> {
+    let data = response
+        .pointer_mut("/result/data")
+        .and_then(Value::as_array_mut)
+        .ok_or("Invalid initial model list")?;
+    let more = page
+        .pointer_mut("/result/data")
+        .and_then(Value::as_array_mut)
+        .ok_or("Invalid model list page")?;
+    data.append(more);
+    response["result"]["nextCursor"] = page["result"]["nextCursor"].take();
+    Ok(())
 }
 
 pub(crate) async fn experimental_feature_list_core(
@@ -892,6 +1048,57 @@ pub(crate) async fn get_config_model_core(
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn fast_resume_keeps_release_behavior_and_skips_macos_shell_capture() {
+        let config = resume_session_config(true);
+        assert_eq!(config["thread_unload_delay_secs"], 0);
+        if cfg!(target_os = "macos") {
+            assert_eq!(config["features"]["shell_snapshot"], false);
+        }
+        assert_eq!(resume_session_config(false), thread_session_config());
+    }
+
+    #[test]
+    fn recent_turns_are_chronological_and_preserve_writer_metadata() {
+        let mut response = json!({"result": {
+            "thread": {"id": "t", "turns": []},
+            "model": "m",
+            "initialTurnsPage": {"data": [{"id":"b"}, {"id":"a"}], "nextCursor": "older"}
+        }});
+        apply_initial_turns_page(&mut response);
+        assert_eq!(
+            response["result"]["thread"]["turns"],
+            json!([{"id":"a"},{"id":"b"}])
+        );
+        assert_eq!(response["result"]["model"], "m");
+        assert_eq!(response["hasEarlierTurns"], true);
+        assert!(response["result"].get("initialTurnsPage").is_none());
+    }
+
+    #[test]
+    fn complete_responses_do_not_request_another_history_read() {
+        let mut legacy = json!({"result": {"thread":{"turns":[{"id":"a"}]}}});
+        let original = legacy.clone();
+        apply_initial_turns_page(&mut legacy);
+        assert_eq!(legacy, original);
+        let mut short = json!({"result": {"thread":{"turns":[]},
+            "initialTurnsPage":{"data":[{"id":"a"}],"nextCursor":null}}});
+        apply_initial_turns_page(&mut short);
+        assert_eq!(short["result"]["thread"]["turns"][0]["id"], "a");
+        assert_ne!(short["hasEarlierTurns"], true);
+    }
+
+    #[test]
+    fn model_pages_keep_the_original_response_and_stop_at_the_last_page() {
+        let mut catalog = json!({"id": 1, "result": {"data": [{"id":"a"}], "nextCursor":"next"}});
+        let page = json!({"id": 2, "result": {"data": [{"id":"b"}]}});
+        append_model_page(&mut catalog, page).unwrap();
+        assert_eq!(catalog["id"], 1);
+        assert_eq!(catalog["result"]["data"][1]["id"], "b");
+        assert!(catalog["result"]["nextCursor"].is_null());
+        assert!(append_model_page(&mut catalog, json!({"error":"unavailable"})).is_err());
+    }
 
     #[test]
     fn normalize_strips_file_uri_prefix() {

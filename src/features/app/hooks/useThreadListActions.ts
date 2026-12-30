@@ -14,7 +14,6 @@ type UseThreadListActionsOptions = {
     workspaces: WorkspaceInfo[],
     options?: ListThreadsOptions,
   ) => void | Promise<void>;
-  resetWorkspaceThreads: (workspaceId: string) => void;
 };
 
 export function useThreadListActions({
@@ -23,7 +22,6 @@ export function useThreadListActions({
   workspaces,
   refreshWorkspaces,
   listThreadsForWorkspaces,
-  resetWorkspaceThreads,
 }: UseThreadListActionsOptions) {
   const handleSetThreadListSortKey = useCallback(
     (nextSortKey: ThreadListSortKey) => {
@@ -31,9 +29,9 @@ export function useThreadListActions({
         return;
       }
       setThreadListSortKey(nextSortKey);
-      const connectedWorkspaces = workspaces.filter((workspace) => workspace.connected);
-      if (connectedWorkspaces.length > 0) {
-        void listThreadsForWorkspaces(connectedWorkspaces, { sortKey: nextSortKey });
+      if (workspaces.some(workspace => workspace.connected)) {
+        const targets = workspaces.filter(workspace => workspace.connected || workspace.codexProject?.discovered);
+        void listThreadsForWorkspaces(targets, { sortKey: nextSortKey });
       }
     },
     [threadListSortKey, setThreadListSortKey, workspaces, listThreadsForWorkspaces],
@@ -43,13 +41,10 @@ export function useThreadListActions({
     const refreshed = await refreshWorkspaces();
     const source = refreshed ?? workspaces;
     const connectedWorkspaces = source.filter((workspace) => workspace.connected);
-    connectedWorkspaces.forEach((workspace) => {
-      resetWorkspaceThreads(workspace.id);
-    });
     if (connectedWorkspaces.length > 0) {
-      await listThreadsForWorkspaces(connectedWorkspaces);
+      await listThreadsForWorkspaces(source.filter(workspace => workspace.connected || workspace.codexProject?.discovered));
     }
-  }, [refreshWorkspaces, workspaces, resetWorkspaceThreads, listThreadsForWorkspaces]);
+  }, [refreshWorkspaces, workspaces, listThreadsForWorkspaces]);
 
   return {
     handleSetThreadListSortKey,

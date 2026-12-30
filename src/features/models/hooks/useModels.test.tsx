@@ -123,3 +123,18 @@ describe("useModels", () => {
     });
   });
 });
+
+it("ignores a delayed model list from the previous project", async () => {
+  let release!: (value: unknown) => void;
+  vi.mocked(getModelList)
+    .mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
+    .mockResolvedValueOnce({ result: { data: [{ id: "second" }] } });
+  vi.mocked(getConfigModel).mockResolvedValue(null);
+  const { result, rerender } = renderHook(
+    (activeWorkspace) => useModels({ activeWorkspace }),
+    { initialProps: workspace },
+  );
+  rerender({ ...workspace, id: "next" });
+  await act(async () => { release({ result: { data: [{ id: "first" }] } }); });
+  expect(result.current.models.map(model => model.id)).toEqual(["second"]);
+});

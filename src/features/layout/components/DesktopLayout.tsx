@@ -62,6 +62,7 @@ type DesktopLayoutProps = {
   homeNode: ReactNode;
   showHome: boolean;
   showWorkspace: boolean;
+  chatTabsNode?: ReactNode;
   topbarLeftNode: ReactNode;
   topbarActionsNode?: ReactNode;
   centerMode: "chat" | "diff";
@@ -89,6 +90,7 @@ export function DesktopLayout({
   homeNode,
   showHome,
   showWorkspace,
+  chatTabsNode,
   topbarLeftNode,
   topbarActionsNode,
   centerMode,
@@ -150,14 +152,21 @@ export function DesktopLayout({
         onMouseDown={onSidebarResizeStart}
       />
 
-      <section className="main">
+      <section className={`main desktop-main${chatTabsNode ? " has-chat-tabs" : ""}`}>
+        {(showWorkspace || chatTabsNode) && (
+          <div className={`desktop-workspace-chrome${showHome ? " is-home" : ""}`}>
+            {chatTabsNode}
+            {showWorkspace && (
+              <MainTopbar leftNode={topbarLeftNode} actionsNode={topbarActionsNode} />
+            )}
+          </div>
+        )}
         {updateToastNode}
         {errorToastsNode}
         {showHome && homeNode}
 
         {showWorkspace && (
           <>
-            <MainTopbar leftNode={topbarLeftNode} actionsNode={topbarActionsNode} />
             {approvalToastsNode}
             <div className={`content${splitChatDiffView ? " content-split" : ""}`}>
               {splitChatDiffView ? (

@@ -19,6 +19,8 @@ import {
   listThreads,
   listMcpServerStatus,
   readThread,
+  readThreadHistory,
+  resumeThread,
   readGlobalAgentsMd,
   readGlobalCodexConfigToml,
   listWorkspaces,
@@ -315,6 +317,24 @@ describe("tauri invoke wrappers", () => {
       cursor: "cursor-1",
       limit: 25,
       sortKey: "updated_at",
+    });
+  });
+
+  it("opts into a recent page when opening a writer", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({});
+    await resumeThread("ws-10", "thread-1");
+    expect(invoke).toHaveBeenCalledWith("resume_thread", {
+      workspaceId: "ws-10", threadId: "thread-1", recentTurns: true,
+    });
+  });
+
+  it("requests stored turns only for a history preview", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({});
+    await readThreadHistory("ws-10", "thread-1");
+    expect(invoke).toHaveBeenCalledWith("read_thread", {
+      workspaceId: "ws-10",
+      threadId: "thread-1",
+      includeTurns: true,
     });
   });
 

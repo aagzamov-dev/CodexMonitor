@@ -17,6 +17,57 @@ describe("threadReducer", () => {
     expect(next.threadStatusById["thread-1"]?.isProcessing).toBe(false);
   });
 
+  it("registers a background thread without opening it in a new workspace", () => {
+    const next = threadReducer(initialState, {
+      type: "ensureThread",
+      workspaceId: "ws-1",
+      threadId: "thread-1",
+      activate: false,
+    });
+
+    expect(next.threadsByWorkspace["ws-1"]?.[0].id).toBe("thread-1");
+    expect(next.activeThreadIdByWorkspace).not.toHaveProperty("ws-1");
+  });
+
+  it("keeps an explicitly cleared selection when a background thread appears", () => {
+    const base = threadReducer(initialState, {
+      type: "setActiveThreadId",
+      workspaceId: "ws-1",
+      threadId: null,
+    });
+
+    const next = threadReducer(base, {
+      type: "ensureThread",
+      workspaceId: "ws-1",
+      threadId: "thread-1",
+    });
+
+    expect(next.threadsByWorkspace["ws-1"]?.[0].id).toBe("thread-1");
+    expect(next.activeThreadIdByWorkspace["ws-1"]).toBeNull();
+  });
+
+  it("lists restored threads without replacing an active draft", () => {
+    const base = threadReducer(initialState, {
+      type: "setActiveThreadId",
+      workspaceId: "ws-1",
+      threadId: null,
+    });
+    const list = {
+      type: "setThreads",
+      workspaceId: "ws-1",
+      sortKey: "updated_at",
+      threads: [{ id: "thread-1", name: "Existing chat", updatedAt: 1 }],
+    } as const;
+    const next = threadReducer(base, { ...list, threads: [...list.threads] });
+
+    expect(next.threadsByWorkspace["ws-1"]?.[0].id).toBe("thread-1");
+    expect(next.activeThreadIdByWorkspace["ws-1"]).toBeNull();
+    expect(
+      threadReducer(initialState, { ...list, threads: [...list.threads] })
+        .activeThreadIdByWorkspace["ws-1"],
+    ).toBe("thread-1");
+  });
+
   it("renames auto-generated thread on first user message", () => {
     const threads: ThreadSummary[] = [
       { id: "thread-1", name: "New Agent", updatedAt: 1 },
@@ -719,6 +770,23 @@ describe("threadReducer", () => {
       "thread-fresh",
     ]);
     expect(next.activeThreadIdByWorkspace["ws-1"]).toBe("thread-fresh");
+  });
+
+  it("prepends older history without overwriting messages received while loading", () => {
+    const message = (id: string, text: string): ConversationItem => ({
+      id, text, kind: "message", role: "assistant",
+    });
+    const recent = threadReducer(initialState, {
+      type: "setThreadItems", threadId: "chat",
+      items: [message("last", "live"), message("new", "new")],
+    });
+    const restored = threadReducer(recent, {
+      type: "prependThreadHistory", threadId: "chat",
+      items: [message("first", "old"), message("last", "stale")],
+    });
+    expect(restored.itemsByThread.chat).toEqual([
+      message("first", "old"), message("last", "live"), message("new", "new"),
+    ]);
   });
 
   it("trims existing items when maxItemsPerThread is reduced", () => {

@@ -1,0 +1,182 @@
+.desktop-main.has-chat-tabs {
+  --chat-tabs-height: 40px;
+}
+
+.desktop-workspace-chrome {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  position: relative;
+  z-index: 3;
+}
+
+.desktop-workspace-chrome.is-home {
+  grid-column: 1 / -1;
+}
+
+.desktop-main.has-chat-tabs > .home {
+  grid-row: 2 / -1;
+  --home-scroll-offset: 0px;
+}
+
+.desktop-main.has-chat-tabs .content-layer,
+.desktop-main.has-chat-tabs .content-split-resizer {
+  top: calc(var(--main-topbar-height) + var(--chat-tabs-height));
+}
+
+.chat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--chat-tabs-height);
+  padding: 0 12px;
+  min-width: 0;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--cm-border-soft);
+  user-select: none;
+}
+
+.app.sidebar-collapsed .chat-tabs {
+  padding-left: calc(
+    16px + var(--titlebar-inset-left, 0px) + var(--titlebar-collapsed-left-extra, 0px) +
+      var(--titlebar-toggle-size, 28px)
+  );
+}
+
+.app.right-panel-collapsed .chat-tabs,
+.desktop-workspace-chrome.is-home .chat-tabs {
+  padding-right: calc(12px + var(--window-caption-width, 0px) + var(--window-caption-gap, 0px));
+}
+
+.app.sidebar-collapsed .has-chat-tabs .main-topbar {
+  padding-left: var(--main-panel-padding);
+}
+
+.app.right-panel-collapsed .has-chat-tabs .main-topbar {
+  padding-right: var(--main-panel-padding);
+}
+
+.chat-tabs-list {
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chat-tabs-list::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-tabs-list:empty {
+  display: none;
+}
+
+.chat-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 164px;
+  min-width: 0;
+  height: 28px;
+  padding-right: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+
+.chat-tab:hover {
+  background: var(--cm-surface-row);
+  color: var(--text-strong);
+}
+
+.chat-tab.is-active {
+  background: var(--surface-control);
+  border-color: var(--cm-border-default);
+  color: var(--text-strong);
+}
+
+.chat-tabs button {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  transform: none;
+  box-shadow: none;
+  transition: background-color var(--ds-dur-fast), color var(--ds-dur-fast);
+}
+
+.chat-tabs button:is(:hover, :active):not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.chat-tabs button:focus-visible {
+  outline: 1px solid var(--border-accent);
+  outline-offset: -1px;
+}
+
+.chat-tabs .chat-tab-select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 8px;
+  padding-left: 8px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.chat-tab-select svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.chat-tab-select .chat-tab-running {
+  color: var(--text-accent);
+}
+
+.chat-tab-select span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-tab-close,
+.chat-tabs-add {
+  flex: none;
+  justify-content: center;
+}
+
+.chat-tabs .chat-tab-close {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  opacity: 0;
+}
+
+.chat-tab.is-active .chat-tab-close,
+.chat-tab:hover .chat-tab-close,
+.chat-tab:focus-within .chat-tab-close {
+  opacity: 1;
+}
+
+.chat-tabs .chat-tabs-add {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+
+.chat-tabs .chat-tabs-add:hover:not(:disabled),
+.chat-tabs .chat-tab-close:hover {
+  background: var(--surface-control-hover);
+  color: var(--text-strong);
+}

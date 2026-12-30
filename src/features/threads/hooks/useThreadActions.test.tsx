@@ -131,6 +131,7 @@ describe("useThreadActions", () => {
       type: "ensureThread",
       workspaceId: "ws-1",
       threadId: "thread-1",
+      activate: true,
     });
     expect(dispatch).toHaveBeenCalledWith({
       type: "setActiveThreadId",
@@ -144,6 +145,10 @@ describe("useThreadActions", () => {
     vi.mocked(forkThread).mockResolvedValue({
       result: { thread: { id: "thread-fork-1" } },
     });
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      result: { thread: { id: "thread-fork-1", turns: [] } },
+    });
+    vi.mocked(buildItemsFromThread).mockReturnValueOnce([]);
 
     const { result, dispatch, loadedThreadsRef } = renderActions();
 
@@ -208,6 +213,7 @@ describe("useThreadActions", () => {
       type: "ensureThread",
       workspaceId: "ws-1",
       threadId: "thread-2",
+      activate: false,
     });
     expect(dispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "setActiveThreadId" }),
@@ -631,18 +637,12 @@ describe("useThreadActions", () => {
     });
   });
 
-  it("keeps resume loading true until overlapping resumes finish", async () => {
-    let resolveFirst: ((value: unknown) => void) | null = null;
-    let resolveSecond: ((value: unknown) => void) | null = null;
-    const firstPromise = new Promise((resolve) => {
-      resolveFirst = resolve;
+  it("shares the writer request and loading state across overlapping resumes", async () => {
+    let finishResume: (value: unknown) => void = () => {};
+    const pendingResume = new Promise((resolve) => {
+      finishResume = resolve;
     });
-    const secondPromise = new Promise((resolve) => {
-      resolveSecond = resolve;
-    });
-    vi.mocked(resumeThread)
-      .mockReturnValueOnce(firstPromise as Promise<any>)
-      .mockReturnValueOnce(secondPromise as Promise<any>);
+    vi.mocked(resumeThread).mockReturnValueOnce(pendingResume);
     vi.mocked(buildItemsFromThread).mockReturnValue([]);
     vi.mocked(isReviewingFromThread).mockReturnValue(false);
     vi.mocked(getThreadTimestamp).mockReturnValue(0);
@@ -656,15 +656,11 @@ describe("useThreadActions", () => {
       callTwo = result.current.resumeThreadForWorkspace("ws-1", "thread-3", true);
     });
 
+    expect(resumeThread).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith({
       type: "setThreadResumeLoading",
       threadId: "thread-3",
       isLoading: true,
-    });
-
-    await act(async () => {
-      resolveFirst?.({ result: { thread: { id: "thread-3" } } });
-      await firstPromise;
     });
 
     expect(dispatch).not.toHaveBeenCalledWith({
@@ -674,8 +670,8 @@ describe("useThreadActions", () => {
     });
 
     await act(async () => {
-      resolveSecond?.({ result: { thread: { id: "thread-3" } } });
-      await Promise.all([callOne, callTwo]);
+      finishResume({ result: { thread: { id: "thread-3" } } });
+      expect(await Promise.all([callOne, callTwo])).toEqual(["thread-3", "thread-3"]);
     });
 
     const loadingFalseCalls = dispatch.mock.calls.filter(

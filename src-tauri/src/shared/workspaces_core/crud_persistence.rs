@@ -103,6 +103,8 @@ where
         parent_id: entry.parent_id,
         worktree: entry.worktree,
         settings: entry.settings,
+        codex_project: None,
+        codex_projectless_thread_ids: Vec::new(),
     })
 }
 
@@ -258,6 +260,8 @@ where
         parent_id: entry.parent_id,
         worktree: entry.worktree,
         settings: entry.settings,
+        codex_project: None,
+        codex_projectless_thread_ids: Vec::new(),
     })
 }
 
@@ -423,6 +427,8 @@ where
         parent_id: entry.parent_id,
         worktree: entry.worktree,
         settings: entry.settings,
+        codex_project: None,
+        codex_projectless_thread_ids: Vec::new(),
     })
 }
 
@@ -615,6 +621,8 @@ where
         parent_id: entry_snapshot.parent_id,
         worktree: entry_snapshot.worktree,
         settings: entry_snapshot.settings,
+        codex_project: None,
+        codex_projectless_thread_ids: Vec::new(),
     })
 }
 

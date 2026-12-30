@@ -62,7 +62,9 @@ mod files {
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::HashSet;
 use std::env;
 use std::fs::File;
 use std::io::Read;
@@ -78,7 +80,6 @@ use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
 use backend::app_server::{spawn_workspace_session, WorkspaceSession};
 use backend::events::{AppServerEvent, EventSink, TerminalExit, TerminalOutput};
 use shared::codex_core::CodexLoginCancelState;
-use shared::process_core::kill_child_process_tree;
 use shared::prompts_core::{self, CustomPromptEntry};
 use shared::{
     agents_config_core, codex_aux_core, codex_core, files_core, git_core, git_ui_core,
@@ -198,49 +199,14 @@ impl DaemonState {
         })
     }
 
-    async fn sync_workspaces_from_storage(&self) {
-        let stored = match read_workspaces(&self.storage_path) {
-            Ok(stored) => stored,
-            Err(err) => {
-                eprintln!(
-                    "daemon: failed to read workspaces from {}: {err}",
-                    self.storage_path.display()
-                );
-                return;
-            }
-        };
-        let workspace_ids: HashSet<String> = stored.keys().cloned().collect();
-        {
-            let mut workspaces = self.workspaces.lock().await;
-            *workspaces = stored;
-        }
-
-        let stale_sessions: Vec<(String, Arc<WorkspaceSession>)> = {
-            let mut sessions = self.sessions.lock().await;
-            sessions
-                .keys()
-                .filter(|id| !workspace_ids.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>()
-                .into_iter()
-                .filter_map(|workspace_id| {
-                    sessions
-                        .remove(&workspace_id)
-                        .map(|session| (workspace_id, session))
-                })
-                .collect()
-        };
-
-        for (workspace_id, session) in stale_sessions {
-            let mut child = session.child.lock().await;
-            kill_child_process_tree(&mut child).await;
-            eprintln!("daemon: pruned stale session for removed workspace {workspace_id}");
-        }
-    }
-
     async fn list_workspaces(&self) -> Vec<WorkspaceInfo> {
-        self.sync_workspaces_from_storage().await;
-        workspaces_core::list_workspaces_core(&self.workspaces, &self.sessions).await
+        shared::project_discovery::list_workspaces(
+            &self.workspaces,
+            &self.sessions,
+            Some(&self.storage_path),
+            &self.app_settings,
+        )
+        .await
     }
 
     async fn is_workspace_path_dir(&self, path: String) -> bool {
@@ -688,16 +654,26 @@ impl DaemonState {
         &self,
         workspace_id: String,
         thread_id: String,
+        recent_turns: bool,
     ) -> Result<Value, String> {
-        codex_core::resume_thread_core(&self.sessions, workspace_id, thread_id).await
+        codex_core::resume_thread_core(&self.sessions, workspace_id, thread_id, recent_turns).await
+    }
+
+    async fn release_thread(
+        &self,
+        workspace_id: String,
+        thread_id: String,
+    ) -> Result<Value, String> {
+        codex_core::release_thread_core(&self.sessions, workspace_id, thread_id).await
     }
 
     async fn read_thread(
         &self,
         workspace_id: String,
         thread_id: String,
+        include_turns: bool,
     ) -> Result<Value, String> {
-        codex_core::read_thread_core(&self.sessions, workspace_id, thread_id).await
+        codex_core::read_thread_core(&self.sessions, workspace_id, thread_id, include_turns).await
     }
 
     async fn thread_live_subscribe(
@@ -1671,7 +1647,7 @@ mod tests {
         Arc::new(WorkspaceSession {
             codex_args: None,
             child: Mutex::new(child),
-            stdin: Mutex::new(stdin),
+            stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             request_context: Mutex::new(HashMap::new()),
             thread_workspace: Mutex::new(HashMap::new()),
@@ -1799,6 +1775,9 @@ mod tests {
         run_async_test(async {
             let tmp = make_temp_dir("list-workspaces-sync");
             let state = test_state(&tmp);
+            // Exercise the offline fallback without launching the developer's Codex.
+            state.app_settings.lock().await.codex_bin =
+                Some(tmp.join("missing-codex").to_string_lossy().into_owned());
 
             let persisted = vec![WorkspaceEntry {
                 id: "ws-sync".to_string(),

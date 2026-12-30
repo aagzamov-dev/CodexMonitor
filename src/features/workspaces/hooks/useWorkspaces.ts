@@ -69,12 +69,14 @@ export type UseWorkspacesResult = {
   renameWorktreeUpstream: (workspaceId: string, oldBranch: string, newBranch: string) => Promise<void>;
   deletingWorktreeIds: Set<string>;
   hasLoaded: boolean;
+  initialLoadFailed: boolean;
   refreshWorkspaces: () => Promise<WorkspaceInfo[] | undefined>;
 };
 
 export function useWorkspaces(options: UseWorkspacesOptions = {}): UseWorkspacesResult {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [initialLoadFailed, setInitialLoadFailed] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const workspaceSettingsRef = useRef<Map<string, WorkspaceSettings>>(new Map());
   const { onDebug, appSettings, onUpdateAppSettings } = options;
@@ -99,8 +101,12 @@ export function useWorkspaces(options: UseWorkspacesOptions = {}): UseWorkspaces
   });
 
   useEffect(() => {
-    void refreshWorkspaces();
-  }, [refreshWorkspaces]);
+    let cancelled = false;
+    void refreshWorkspaces().then(entries => {
+      if (!cancelled) setInitialLoadFailed(!entries);
+    });
+    return () => { cancelled = true; };
+  }, [refreshWorkspaces, appSettings?.backendMode, appSettings?.remoteBackendHost]);
 
   useEffect(() => {
     const next = new Map<string, WorkspaceSettings>();
@@ -195,6 +201,7 @@ export function useWorkspaces(options: UseWorkspacesOptions = {}): UseWorkspaces
     renameWorktreeUpstream,
     deletingWorktreeIds,
     hasLoaded,
+    initialLoadFailed,
     refreshWorkspaces,
   };
 }

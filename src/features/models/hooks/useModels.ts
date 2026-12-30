@@ -48,7 +48,7 @@ export function useModels({
   const [selectedModelId, setSelectedModelIdState] = useState<string | null>(null);
   const [selectedEffort, setSelectedEffortState] = useState<string | null>(null);
   const lastFetchedWorkspaceId = useRef<string | null>(null);
-  const inFlight = useRef(false);
+  const inFlight = useRef<symbol | null>(null);
   const hasUserSelectedModel = useRef(false);
   const hasUserSelectedEffort = useRef(false);
   const lastWorkspaceId = useRef<string | null>(null);
@@ -67,6 +67,8 @@ export function useModels({
   }, [selectionKey]);
 
   useEffect(() => {
+    inFlight.current = null;
+    lastFetchedWorkspaceId.current = null;
     if (workspaceId === lastWorkspaceId.current) {
       return;
     }
@@ -74,7 +76,8 @@ export function useModels({
     hasUserSelectedEffort.current = false;
     lastWorkspaceId.current = workspaceId;
     setConfigModel(null);
-  }, [workspaceId]);
+    setModels([]);
+  }, [workspaceId, isConnected]);
 
   useEffect(() => {
     if (selectedEffort === null) {
@@ -151,7 +154,8 @@ export function useModels({
     if (inFlight.current) {
       return;
     }
-    inFlight.current = true;
+    const request = Symbol();
+    inFlight.current = request;
     onDebug?.({
       id: `${Date.now()}-client-model-list`,
       timestamp: Date.now(),
@@ -164,6 +168,7 @@ export function useModels({
         getModelList(workspaceId),
         getConfigModel(workspaceId),
       ]);
+      if (inFlight.current !== request) return;
       const configModelFromConfig =
         configModelResult.status === "fulfilled"
           ? configModelResult.value
@@ -201,6 +206,7 @@ export function useModels({
         label: "model/list response",
         payload: response,
       });
+      if (modelListResult.status === "rejected" && lastFetchedWorkspaceId.current === workspaceId) return;
       setConfigModel(configModelFromConfig);
       const dataFromServer: ModelOption[] = parseModelListResponse(response);
       const data = (() => {
@@ -252,7 +258,7 @@ export function useModels({
         }
       }
     } finally {
-      inFlight.current = false;
+      if (inFlight.current === request) inFlight.current = null;
     }
   }, [
     isConnected,

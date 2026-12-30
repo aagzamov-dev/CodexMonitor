@@ -6,6 +6,10 @@
     <string>Codex Monitor</string>
     <key>CFBundleName</key>
     <string>Codex Monitor</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Codex Monitor needs access to open projects on your Desktop and resume their chats.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Codex Monitor needs access to open projects in Documents and resume their chats.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow access to the microphone for dictation.</string>
   </dict>

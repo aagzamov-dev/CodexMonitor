@@ -171,6 +171,24 @@ export function reduceThreadItems(state: ThreadState, action: ThreadAction): Thr
         threadsByWorkspace: nextThreadsByWorkspace,
       };
     }
+    case "prependThreadHistory": {
+      // The active turn can advance while the full snapshot is in flight.
+      const live = state.itemsByThread[action.threadId] ?? [];
+      const byId = new Map(live.map(item => [item.id, item]));
+      const items = action.items.map(item => {
+        const current = byId.get(item.id);
+        byId.delete(item.id);
+        return current ?? item;
+      });
+      items.push(...byId.values());
+      return {
+        ...state,
+        itemsByThread: {
+          ...state.itemsByThread,
+          [action.threadId]: prepareThreadItems(items, { maxItemsPerThread: state.maxItemsPerThread }),
+        },
+      };
+    }
     case "setThreadItems":
       return {
         ...state,

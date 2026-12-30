@@ -3,12 +3,15 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "@/types";
 import type { useAppServerEvents } from "@app/hooks/useAppServerEvents";
+import { useThreadListActions } from "@app/hooks/useThreadListActions";
 import { useThreadRows } from "@app/hooks/useThreadRows";
 import {
   archiveThread,
   interruptTurn,
   listThreads,
   readThread,
+  readThreadHistory,
+  releaseThread,
   resumeThread,
   sendUserMessage as sendUserMessageService,
   setThreadName,
@@ -41,6 +44,8 @@ vi.mock("@services/tauri", () => ({
   listThreads: vi.fn(),
   resumeThread: vi.fn(),
   readThread: vi.fn(),
+  readThreadHistory: vi.fn(),
+  releaseThread: vi.fn().mockResolvedValue(undefined),
   archiveThread: vi.fn(),
   setThreadName: vi.fn(),
   getAccountRateLimits: vi.fn(),
@@ -69,7 +74,446 @@ describe("useThreads UX integration", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     nowSpy.mockRestore();
+  });
+
+  function savedThread(text: string) {
+    return { result: { thread: { id: "saved", turns: [{ items: [
+      { id: "reply", type: "agentMessage", text },
+    ] }] } } };
+  }
+
+  function fullSavedThread() {
+    const { result: { thread } } = savedThread("Stale latest reply");
+    thread.turns.unshift({ items: [{ id: "older", type: "agentMessage", text: "Older reply" }] });
+    return { result: { thread } };
+  }
+
+  it("shows saved history before the writer is ready and then shows the resumed history", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishResume: (value: unknown) => void = () => {};
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(savedThread("Saved reply"));
+    vi.mocked(resumeThread).mockImplementationOnce(() =>
+      new Promise(resolve => { finishResume = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(readThreadHistory).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(readThreadHistory).toHaveBeenCalledWith("ws-1", "saved");
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Saved reply" }),
+    ]);
+    expect(result.current.activeThreadWritable).toBe(false);
+    expect(result.current.activeThreadOpening).toBe(true);
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(resumeThread).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishResume(savedThread("Latest reply")));
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+    expect(result.current.activeThreadWritable).toBe(true);
+    expect(result.current.activeThreadOpening).toBe(false);
+  });
+
+  it("ignores a read that finishes after writer resume", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishResume: (value: unknown) => void = () => {};
+    let finishRead: (value: unknown) => void = () => {};
+    vi.mocked(readThreadHistory).mockImplementationOnce(() =>
+      new Promise(resolve => { finishRead = resolve; }),
+    );
+    vi.mocked(resumeThread).mockImplementationOnce(() =>
+      new Promise(resolve => { finishResume = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+    await act(async () => finishResume(savedThread("Latest reply")));
+    expect(result.current.activeThreadWritable).toBe(true);
+    await act(async () => finishRead(savedThread("Older reply")));
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+  });
+
+  it.each([false, true])("uses the fast resume snapshot with another writer = %s", async (activeWriterElsewhere) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      ...savedThread("Latest reply"),
+      activeWriterElsewhere,
+    });
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(result.current.activeWriterElsewhere).toBe(activeWriterElsewhere);
+    expect(result.current.activeThreadWritable).toBe(!activeWriterElsewhere);
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+    expect(readThreadHistory).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("makes a partial resume ready before restoring history, read-only = %s", async (activeWriterElsewhere) => {
+    let finishRead: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      ...savedThread("Latest reply"), hasEarlierTurns: true, activeWriterElsewhere,
+    });
+    vi.mocked(readThreadHistory).mockImplementationOnce(() =>
+      new Promise(resolve => { finishRead = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeThreadOpening).toBe(false);
+    expect(result.current.activeThreadWritable).toBe(!activeWriterElsewhere);
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+
+    await act(async () => finishRead(fullSavedThread()));
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+  });
+
+  it.each([false, true])("reuses the fallback read for a partial resume, fallback settled = %s", async (fallbackSettled) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishResume: (value: unknown) => void = () => {};
+    let finishRead: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockImplementationOnce(() =>
+      new Promise(resolve => { finishResume = resolve; }),
+    );
+    vi.mocked(readThreadHistory).mockImplementationOnce(() =>
+      new Promise(resolve => { finishRead = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    if (fallbackSettled) await act(async () => finishRead(fullSavedThread()));
+    await act(async () => finishResume({ ...savedThread("Latest reply"), hasEarlierTurns: true }));
+    if (!fallbackSettled) await act(async () => finishRead(fullSavedThread()));
+
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+  });
+
+  it("retries restoring earlier history after a forced refresh when the first read fails", async () => {
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce(savedThread("Old local reply"))
+      .mockResolvedValueOnce({ ...savedThread("Latest reply"), hasEarlierTurns: true });
+    vi.mocked(readThreadHistory)
+      .mockRejectedValueOnce(new Error("Could not load history"))
+      .mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => { await result.current.refreshThread("ws-1", "saved"); });
+
+    expect(readThreadHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+  });
+
+  it("restores earlier history behind live items received before the first resume", async () => {
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      ...savedThread("Latest reply"), hasEarlierTurns: true,
+    });
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    act(() => {
+      handlers?.onAgentMessageCompleted?.({
+        workspaceId: "ws-1",
+        threadId: "saved",
+        itemId: "reply",
+        text: "Live reply",
+      });
+    });
+    await act(async () => result.current.setActiveThreadId("saved"));
+
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Live reply" }),
+    ]);
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+  });
+
+  it("discards an earlier-history read that resolves after closing and reopening the tab", async () => {
+    let finishRead: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce({ ...savedThread("Partial reply"), hasEarlierTurns: true })
+      .mockResolvedValueOnce(savedThread("Reopened reply"));
+    vi.mocked(readThreadHistory).mockImplementationOnce(() =>
+      new Promise(resolve => { finishRead = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    act(() => {
+      result.current.releaseThreadForWorkspace("ws-1", "saved");
+      result.current.setActiveThreadId(null);
+    });
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => finishRead(fullSavedThread()));
+
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Reopened reply" }),
+    ]);
+  });
+
+  it("restores earlier history when reopening a running conversation that kept its writer", async () => {
+    let finishCanceledRead: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      ...savedThread("Latest reply"), hasEarlierTurns: true,
+    });
+    vi.mocked(readThreadHistory)
+      .mockImplementationOnce(() => new Promise(resolve => { finishCanceledRead = resolve; }))
+      .mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    act(() => handlers?.onTurnStarted?.("ws-1", "saved", "turn-1"));
+    act(() => {
+      result.current.releaseThreadForWorkspace("ws-1", "saved");
+      result.current.setActiveThreadId(null);
+    });
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => finishCanceledRead(savedThread("Canceled reply")));
+
+    expect(releaseThread).not.toHaveBeenCalled();
+    expect(resumeThread).toHaveBeenCalledTimes(1);
+    expect(readThreadHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Latest reply" }),
+    ]);
+  });
+
+  it("keeps saved history available and exposes a retry after writer resume fails", async () => {
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(savedThread("Saved reply"));
+    vi.mocked(resumeThread)
+      .mockRejectedValueOnce(new Error("Cannot resume"))
+      .mockResolvedValueOnce(savedThread("Latest reply"));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "reply", text: "Saved reply" }),
+    ]);
+    expect(result.current.activeThreadWritable).toBe(false);
+    expect(result.current.activeThreadOpening).toBe(false);
+    await act(async () => { await result.current.refreshThread("ws-1", "saved"); });
+    expect(result.current.activeThreadWritable).toBe(true);
+  });
+
+  it("releases a writer when the tab closes during its first resume", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishResume: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockImplementationOnce(() =>
+      new Promise(resolve => { finishResume = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    act(() => {
+      result.current.releaseThreadForWorkspace("ws-1", "saved");
+      result.current.setActiveThreadId(null);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(readThreadHistory).not.toHaveBeenCalled();
+    expect(releaseThread).not.toHaveBeenCalled();
+    await act(async () => finishResume(savedThread("Latest reply")));
+    expect(releaseThread).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+  });
+
+  it("resumes a closed writer even when its old messages are still visible", async () => {
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce(savedThread("First reply"))
+      .mockResolvedValueOnce(savedThread("Current reply"));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    act(() => handlers?.onThreadClosed?.("ws-1", "saved"));
+    expect(result.current.activeThreadWritable).toBe(false);
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(resumeThread).toHaveBeenCalledTimes(2);
+    expect(result.current.activeThreadWritable).toBe(true);
+  });
+
+  it("releases a background tab after refreshing the project list", async () => {
+    vi.mocked(resumeThread).mockResolvedValueOnce(savedThread("First reply"));
+    vi.mocked(listThreads).mockResolvedValueOnce({
+      result: { data: [{ id: "saved", cwd: workspace.path, preview: "First" }] },
+    });
+    const { result } = renderHook(() => {
+      const threads = useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() });
+      const sidebar = useThreadListActions({
+        threadListSortKey: "updated_at",
+        setThreadListSortKey: vi.fn(),
+        workspaces: [workspace],
+        refreshWorkspaces: async () => [workspace],
+        listThreadsForWorkspaces: threads.listThreadsForWorkspaces,
+      });
+      return { ...threads, ...sidebar };
+    });
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeThreadWritable).toBe(true);
+    act(() => result.current.setActiveThreadId(null));
+    await act(async () => result.current.handleRefreshAllWorkspaceThreads());
+    act(() => result.current.releaseThreadForWorkspace("ws-1", "saved"));
+    expect(releaseThread).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+  });
+
+  it("releases an idle conversation and resumes the original ID again on reopen", async () => {
+    vi.mocked(resumeThread).mockResolvedValue({
+      result: { thread: { id: "saved", turns: [{ items: [
+        { id: "reply", type: "agentMessage", text: "From Codex" },
+      ] }] } },
+    });
+    const { result, rerender } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    act(() => result.current.setActiveThreadId("saved"));
+    await waitFor(() => expect(result.current.activeItems.length).toBe(1));
+    act(() => result.current.resetWorkspaceThreads("ws-1"));
+    rerender();
+    expect(result.current.activeThreadWritable).toBe(true);
+    act(() => {
+      result.current.releaseThreadForWorkspace("ws-1", "saved");
+      result.current.setActiveThreadId(null);
+    });
+    await waitFor(() => expect(releaseThread).toHaveBeenCalledWith("ws-1", "saved"));
+    act(() => result.current.setActiveThreadId("saved"));
+    await waitFor(() => expect(resumeThread).toHaveBeenCalledTimes(2));
+    expect(resumeThread).toHaveBeenLastCalledWith("ws-1", "saved");
+    expect(startThread).not.toHaveBeenCalled();
+    expect(archiveThread).not.toHaveBeenCalled();
+  });
+
+  it("does not reopen a tab closed while connecting to a discovered project", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finish = () => {};
+    const connection = new Promise<void>(resolve => { finish = resolve; });
+    const { result } = renderHook(() => useThreads({
+      activeWorkspace: workspace, onWorkspaceConnected: vi.fn(), connectOnSelect: () => connection,
+    }));
+    act(() => result.current.setActiveThreadId("pending"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(readThreadHistory).not.toHaveBeenCalled();
+    await act(async () => {
+      result.current.releaseThreadForWorkspace("ws-1", "pending");
+      result.current.setActiveThreadId(null);
+      finish();
+      await connection;
+    });
+    expect(resumeThread).not.toHaveBeenCalled();
+    expect(readThreadHistory).not.toHaveBeenCalled();
+  });
+
+  it("keeps a running conversation attached until the turn finishes", async () => {
+    vi.mocked(resumeThread).mockResolvedValue({ result: { thread: { id: "thread-1", turns: [] } } });
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("thread-1"));
+    act(() => handlers?.onTurnStarted?.("ws-1", "thread-1", "turn-1"));
+    act(() => result.current.releaseThreadForWorkspace("ws-1", "thread-1"));
+    expect(releaseThread).not.toHaveBeenCalled();
+    act(() => handlers?.onTurnCompleted?.("ws-1", "thread-1", "turn-1"));
+    await waitFor(() => expect(releaseThread).toHaveBeenCalledWith("ws-1", "thread-1"));
+  });
+
+  it("shows the original history while another app owns the writer and retries the same ID", async () => {
+    const resultData = { thread: { id: "busy", turns: [{ items: [
+      { id: "reply", type: "agentMessage", text: "From Codex" },
+    ] }] } };
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce({ result: resultData, activeWriterElsewhere: true })
+      .mockResolvedValueOnce({ result: resultData });
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("busy"));
+    expect(result.current.activeItems.length).toBe(1);
+    expect(result.current.activeWriterElsewhere).toBe(true);
+    await act(async () => { await result.current.refreshThread("ws-1", "busy"); });
+    expect(result.current.activeWriterElsewhere).toBe(false);
+    expect(resumeThread).toHaveBeenLastCalledWith("ws-1", "busy");
+    expect(startThread).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the latest reply when returning to a previously read-only tab", async () => {
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce({ ...savedThread("Before handoff"), activeWriterElsewhere: true })
+      .mockResolvedValueOnce({ ...savedThread("After handoff"), hasEarlierTurns: true });
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeWriterElsewhere).toBe(true);
+    act(() => result.current.setActiveThreadId(null));
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeThreadWritable).toBe(true);
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ text: "Older reply" }),
+      expect.objectContaining({ text: "After handoff" }),
+    ]);
+  });
+
+  it("releases a writer acquired by a retry after the tab was closed", async () => {
+    const saved = { result: { thread: { id: "retry", turns: [] } } };
+    let finish = () => {};
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce({ ...saved, activeWriterElsewhere: true })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(saved); }));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("retry"));
+    act(() => { void result.current.refreshThread("ws-1", "retry"); });
+    act(() => {
+      result.current.releaseThreadForWorkspace("ws-1", "retry");
+      result.current.setActiveThreadId(null);
+    });
+    expect(releaseThread).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(releaseThread).toHaveBeenCalledWith("ws-1", "retry");
   });
 
   it("resumes selected threads when no local items exist", async () => {
@@ -542,7 +986,7 @@ describe("useThreads UX integration", () => {
     );
   });
 
-  it("does not resume selected threads that already have local items", async () => {
+  it("confirms the writer once when only local events have populated the chat", async () => {
     vi.mocked(resumeThread).mockResolvedValue({
       result: {
         thread: {
@@ -596,8 +1040,10 @@ describe("useThreads UX integration", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(vi.mocked(resumeThread)).not.toHaveBeenCalled();
-    expect(ensureWorkspaceRuntimeCodexArgs).not.toHaveBeenCalled();
+    expect(result.current.activeThreadWritable).toBe(true);
+    await act(async () => result.current.setActiveThreadId("thread-3"));
+    expect(resumeThread).toHaveBeenCalledExactlyOnceWith("ws-1", "thread-3");
+    expect(ensureWorkspaceRuntimeCodexArgs).toHaveBeenCalledTimes(1);
 
     const activeItems = result.current.activeItems;
     const hasLocal = activeItems.some(

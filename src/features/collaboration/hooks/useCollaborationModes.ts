@@ -42,7 +42,7 @@ export function useCollaborationModes({
   const [selectedModeId, setSelectedModeId] = useState<string | null>(null);
   const lastFetchedWorkspaceId = useRef<string | null>(null);
   const previousWorkspaceId = useRef<string | null>(null);
-  const inFlight = useRef(false);
+  const inFlight = useRef<symbol | null>(null);
   const selectedModeIdRef = useRef<string | null>(null);
   const lastSelectionKey = useRef<string | null>(null);
   const lastEnabled = useRef(enabled);
@@ -91,7 +91,8 @@ export function useCollaborationModes({
     if (inFlight.current) {
       return;
     }
-    inFlight.current = true;
+    const request = Symbol();
+    inFlight.current = request;
     onDebug?.({
       id: `${Date.now()}-client-collaboration-mode-list`,
       timestamp: Date.now(),
@@ -101,6 +102,7 @@ export function useCollaborationModes({
     });
     try {
       const response = await getCollaborationModes(workspaceId);
+      if (inFlight.current !== request) return;
       onDebug?.({
         id: `${Date.now()}-server-collaboration-mode-list`,
         timestamp: Date.now(),
@@ -179,7 +181,7 @@ export function useCollaborationModes({
         payload: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      inFlight.current = false;
+      if (inFlight.current === request) inFlight.current = null;
     }
   }, [enabled, extractModeList, isConnected, onDebug, workspaceId]);
 
@@ -215,12 +217,13 @@ export function useCollaborationModes({
   }, [enabled, modes, preferredModeId, selectionKey]);
 
   useEffect(() => {
+    inFlight.current = null;
     if (previousWorkspaceId.current !== workspaceId) {
       previousWorkspaceId.current = workspaceId;
       setModes([]);
       lastFetchedWorkspaceId.current = null;
     }
-  }, [workspaceId]);
+  }, [workspaceId, isConnected, enabled]);
 
   useEffect(() => {
     if (!enabled) {

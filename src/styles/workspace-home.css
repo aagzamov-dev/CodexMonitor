@@ -545,3 +545,30 @@
     font-size: 28px;
   }
 }
+
+.layout-desktop .workspace-home {
+  padding: 24px;
+  gap: 16px;
+}
+
+.layout-desktop .workspace-home-hero {
+  gap: 12px;
+}
+
+.layout-desktop .workspace-home-title {
+  font-size: 20px;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.layout-desktop .workspace-home-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.layout-desktop .workspace-home .composer {
+  border-radius: 12px;
+  box-shadow: none;
+}

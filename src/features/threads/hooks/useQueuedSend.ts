@@ -19,6 +19,7 @@ type UseQueuedSendOptions = {
   appsEnabled: boolean;
   activeWorkspace: WorkspaceInfo | null;
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
+  startDraftThread?: () => Promise<string | null>;
   startThreadForWorkspace: (
     workspaceId: string,
     options?: { activate?: boolean },
@@ -27,7 +28,7 @@ type UseQueuedSendOptions = {
     text: string,
     images?: string[],
     appMentions?: AppMention[],
-    options?: { sendIntent?: ComposerSendIntent },
+    options?: { sendIntent?: ComposerSendIntent; startDraftThread?: () => Promise<string | null> },
   ) => Promise<SendMessageResult>;
   sendUserMessageToThread: (
     workspace: WorkspaceInfo,
@@ -116,6 +117,7 @@ export function useQueuedSend({
   appsEnabled,
   activeWorkspace,
   connectWorkspace,
+  startDraftThread,
   startThreadForWorkspace,
   sendUserMessage,
   sendUserMessageToThread,
@@ -216,7 +218,9 @@ export function useQueuedSend({
         return;
       }
       if (command === "new" && activeWorkspace) {
-        const threadId = await startThreadForWorkspace(activeWorkspace.id);
+        const threadId = startDraftThread
+          ? await startDraftThread()
+          : await startThreadForWorkspace(activeWorkspace.id);
         const rest = trimmed.replace(/^\/new\b/i, "").trim();
         if (threadId && rest) {
           await sendUserMessageToThread(activeWorkspace, threadId, rest, []);
@@ -234,6 +238,7 @@ export function useQueuedSend({
       startMcp,
       startFast,
       startStatus,
+      startDraftThread,
       startThreadForWorkspace,
     ],
   );
@@ -282,14 +287,12 @@ export function useQueuedSend({
         clearActiveImages();
         return;
       }
-      const sendResult =
-        nextMentions.length > 0
-          ? await sendUserMessage(trimmed, nextImages, nextMentions, {
-            sendIntent: effectiveIntent,
-          })
-          : await sendUserMessage(trimmed, nextImages, undefined, {
-          sendIntent: effectiveIntent,
-          });
+      const sendResult = await sendUserMessage(
+        trimmed,
+        nextImages,
+        nextMentions.length ? nextMentions : undefined,
+        { sendIntent: effectiveIntent, ...(startDraftThread && { startDraftThread }) },
+      );
       if (
         sendResult.status === "steer_failed" &&
         activeThreadId &&
@@ -313,6 +316,7 @@ export function useQueuedSend({
       isReviewing,
       steerEnabled,
       runSlashCommand,
+      startDraftThread,
       sendUserMessage,
     ],
   );

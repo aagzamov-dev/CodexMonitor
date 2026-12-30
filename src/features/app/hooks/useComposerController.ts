@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import type {
   AppMention,
   ComposerSendIntent,
@@ -7,10 +7,13 @@ import type {
   SendMessageResult,
   WorkspaceInfo,
 } from "../../../types";
+import type { AppMentionBinding } from "../../apps/utils/appMentions";
+import { useTabDrafts } from "../../composer/hooks/useTabDrafts";
 import { useComposerImages } from "../../composer/hooks/useComposerImages";
 import { useQueuedSend } from "../../threads/hooks/useQueuedSend";
 
 export function useComposerController({
+  activeDraftId,
   activeThreadId,
   activeTurnId,
   activeWorkspaceId,
@@ -22,6 +25,7 @@ export function useComposerController({
   followUpMessageBehavior,
   appsEnabled,
   connectWorkspace,
+  startDraftThread,
   startThreadForWorkspace,
   sendUserMessage,
   sendUserMessageToThread,
@@ -34,6 +38,7 @@ export function useComposerController({
   startFast,
   startStatus,
 }: {
+  activeDraftId: string | null;
   activeThreadId: string | null;
   activeTurnId: string | null;
   activeWorkspaceId: string | null;
@@ -45,6 +50,7 @@ export function useComposerController({
   followUpMessageBehavior: FollowUpMessageBehavior;
   appsEnabled: boolean;
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
+  startDraftThread?: () => Promise<string | null>;
   startThreadForWorkspace: (
     workspaceId: string,
     options?: { activate?: boolean },
@@ -53,7 +59,7 @@ export function useComposerController({
     text: string,
     images?: string[],
     appMentions?: AppMention[],
-    options?: { sendIntent?: ComposerSendIntent },
+    options?: { sendIntent?: ComposerSendIntent; startDraftThread?: () => Promise<string | null> },
   ) => Promise<{ status: "sent" | "blocked" | "steer_failed" }>;
   sendUserMessageToThread: (
     workspace: WorkspaceInfo,
@@ -70,9 +76,19 @@ export function useComposerController({
   startFast: (text: string) => Promise<void>;
   startStatus: (text: string) => Promise<void>;
 }) {
-  const [composerDraftsByThread, setComposerDraftsByThread] = useState<
-    Record<string, string>
-  >({});
+  const [composerDraftsByThread, setComposerDraftsByThread] = useTabDrafts(
+    "codexmonitor.tabText",
+    (value): value is string => typeof value === "string",
+  );
+  const [mentions, setMentions] = useTabDrafts(
+    "codexmonitor.tabMentions",
+    (value): value is AppMentionBinding[] =>
+      Array.isArray(value) && value.every((item) =>
+        typeof item?.slug === "string" &&
+        typeof item.mention?.name === "string" &&
+        typeof item.mention?.path === "string",
+      ),
+  );
   const [prefillDraft, setPrefillDraft] = useState<QueuedMessage | null>(null);
   const [composerInsert, setComposerInsert] = useState<QueuedMessage | null>(
     null,
@@ -86,7 +102,7 @@ export function useComposerController({
     clearActiveImages,
     setImagesForThread,
     removeImagesForThread,
-  } = useComposerImages({ activeThreadId, activeWorkspaceId });
+  } = useComposerImages({ activeThreadId, activeDraftId, activeWorkspaceId });
 
   const {
     activeQueue,
@@ -104,6 +120,7 @@ export function useComposerController({
     appsEnabled,
     activeWorkspace,
     connectWorkspace,
+    startDraftThread,
     startThreadForWorkspace,
     sendUserMessage,
     sendUserMessageToThread,
@@ -118,23 +135,25 @@ export function useComposerController({
     clearActiveImages,
   });
 
-  const activeDraft = useMemo(
-    () =>
-      activeThreadId ? composerDraftsByThread[activeThreadId] ?? "" : "",
-    [activeThreadId, composerDraftsByThread],
-  );
+  const draftKey = activeThreadId ?? (activeDraftId ? `draft:${activeDraftId}` : null);
+  const setBindings = useCallback((bindings: AppMentionBinding[]) => {
+    if (draftKey) {
+      setMentions((previous) => ({ ...previous, [draftKey]: bindings }));
+    }
+  }, [draftKey, setMentions]);
+  const tabMentions = activeDraftId && draftKey
+    ? { bindings: mentions[draftKey] ?? [], setBindings }
+    : undefined;
+  const activeDraft = draftKey ? composerDraftsByThread[draftKey] ?? "" : "";
+  const getTabDraftText = (id: string) => composerDraftsByThread[`draft:${id}`] ?? "";
 
   const handleDraftChange = useCallback(
     (next: string) => {
-      if (!activeThreadId) {
-        return;
+      if (draftKey) {
+        setComposerDraftsByThread((prev) => ({ ...prev, [draftKey]: next }));
       }
-      setComposerDraftsByThread((prev) => ({
-        ...prev,
-        [activeThreadId]: next,
-      }));
     },
-    [activeThreadId],
+    [draftKey, setComposerDraftsByThread],
   );
 
   const handleSendPrompt = useCallback(
@@ -177,9 +196,22 @@ export function useComposerController({
       const { [threadId]: _, ...rest } = prev;
       return rest;
     });
-  }, []);
+  }, [setComposerDraftsByThread]);
+
+  const clearTabDraft = useCallback((id: string) => {
+    clearDraftForThread(`draft:${id}`);
+    removeImagesForThread(`draft:${id}`);
+    setMentions((previous) => {
+      const { [`draft:${id}`]: _, ...rest } = previous;
+      return rest;
+    });
+  }, [clearDraftForThread, removeImagesForThread, setMentions]);
 
   return {
+    activeDraftId,
+    tabMentions,
+    getTabDraftText,
+    clearTabDraft,
     activeImages,
     attachImages,
     pickImages,

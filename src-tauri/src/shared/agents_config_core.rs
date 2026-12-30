@@ -31,6 +31,9 @@ pub(crate) struct AgentSummaryDto {
     pub config_file: String,
     pub resolved_path: String,
     pub managed_by_app: bool,
+    #[serde(default)]
+    pub standalone: bool,
+    pub model: Option<String>,
     pub file_exists: bool,
 }
 
@@ -426,11 +429,8 @@ fn read_max_depth(document: &Document) -> u32 {
 
 fn collect_agents(codex_home: &Path, document: &Document) -> Vec<AgentSummaryDto> {
     let mut result = Vec::new();
-    let Some(agents_table) = document.get("agents").and_then(Item::as_table_like) else {
-        return result;
-    };
-
-    for (name, item) in agents_table.iter() {
+    let registered = document.get("agents").and_then(Item::as_table_like);
+    for (name, item) in registered.into_iter().flat_map(|table| table.iter()) {
         if is_reserved_agents_key(name) || !item.is_table_like() {
             continue;
         }
@@ -453,10 +453,62 @@ fn collect_agents(codex_home: &Path, document: &Document) -> Vec<AgentSummaryDto
             config_file,
             resolved_path,
             managed_by_app,
+            standalone: false,
+            model: None,
             file_exists,
         });
     }
 
+    // Codex also loads named profiles directly from CODEX_HOME/agents.
+    // These files have no config.toml entry for the role editor to update.
+    let Ok(files) = std::fs::read_dir(codex_home.join(MANAGED_AGENTS_DIR)) else {
+        return result;
+    };
+    for file in files.flatten() {
+        let relative = Path::new(MANAGED_AGENTS_DIR).join(file.file_name());
+        if relative.extension() != Some(OsStr::new("toml"))
+            || !file.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let Ok(path) = resolve_safe_managed_abs_path_for_read(codex_home, &relative) else {
+            continue;
+        };
+        if result
+            .iter()
+            .any(|agent| Path::new(&agent.resolved_path) == path)
+        {
+            continue;
+        }
+        let Some(profile) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.parse::<Document>().ok())
+        else {
+            continue;
+        };
+        let field = |key: &str| normalize_optional_string(profile.get(key).and_then(Item::as_str));
+        let (Some(name), Some(description), Some(_)) = (
+            field("name"),
+            field("description"),
+            field("developer_instructions"),
+        ) else {
+            continue;
+        };
+        if result.iter().any(|agent| agent.name == name) {
+            continue;
+        }
+        result.push(AgentSummaryDto {
+            name,
+            description: Some(description),
+            developer_instructions: None,
+            config_file: relative.to_string_lossy().into_owned(),
+            resolved_path: path.to_string_lossy().into_owned(),
+            managed_by_app: false,
+            standalone: true,
+            model: field("model"),
+            file_exists: true,
+        });
+    }
     result
 }
 
@@ -982,6 +1034,47 @@ mod tests {
     fn validate_max_depth_enforces_upper_bound() {
         assert!(validate_max_depth(4).is_ok());
         assert!(validate_max_depth(5).is_err());
+    }
+
+    #[test]
+    fn accepts_agent_summaries_from_older_daemons() {
+        let agent: AgentSummaryDto = serde_json::from_value(serde_json::json!({
+            "name": "planner",
+            "configFile": "agents/planner.toml",
+            "resolvedPath": "/agents/planner.toml",
+            "managedByApp": true,
+            "fileExists": true
+        }))
+        .unwrap();
+        assert!(!agent.standalone);
+        assert!(agent.model.is_none());
+    }
+
+    #[test]
+    fn discovers_standalone_agents_without_duplicating_registered_roles() {
+        let home = temp_dir("standalone-agents");
+        let dir = home.join("agents");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("planner.toml"),
+            r#"name = "planner"
+description = "Plan changes"
+developer_instructions = "Make a plan"
+model = "test-model""#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.toml"), "???").unwrap();
+        let agents = collect_agents(&home, &Document::new());
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].name, "planner");
+        assert!(!agents[0].managed_by_app);
+        let registered = "[agents.planner]\ndescription = 'Registered'"
+            .parse()
+            .unwrap();
+        let agents = collect_agents(&home, &registered);
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].description.as_deref(), Some("Registered"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

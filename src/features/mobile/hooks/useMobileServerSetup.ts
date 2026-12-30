@@ -213,6 +213,7 @@ export function useMobileServerSetup({
 
   const handleMobileConnectSuccess = useCallback(async () => {
     if (!isMobileRuntime) {
+      await refreshWorkspaces();
       return;
     }
     setStatusError(false);

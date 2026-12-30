@@ -76,11 +76,10 @@ export function reduceThreadLifecycle(
             lastDurationMs: null,
           },
         },
-        activeThreadIdByWorkspace: {
-          ...state.activeThreadIdByWorkspace,
-          [action.workspaceId]:
-            state.activeThreadIdByWorkspace[action.workspaceId] ?? action.threadId,
-        },
+        activeThreadIdByWorkspace:
+          action.activate === false || state.activeThreadIdByWorkspace[action.workspaceId] !== undefined
+            ? state.activeThreadIdByWorkspace
+            : { ...state.activeThreadIdByWorkspace, [action.workspaceId]: action.threadId },
       };
     }
     case "hideThread": {
@@ -365,23 +364,25 @@ export function reduceThreadLifecycle(
       const visibleThreads = action.threads.filter((thread) => !hidden[thread.id]);
       const preserveAnchors = action.preserveAnchors === true;
       if (!preserveAnchors) {
-        const currentActiveThreadId =
-          state.activeThreadIdByWorkspace[action.workspaceId] ?? null;
-        const activeThreadStillVisible = currentActiveThreadId
-          ? visibleThreads.some((thread) => thread.id === currentActiveThreadId)
-          : false;
+        const currentActiveThreadId = state.activeThreadIdByWorkspace[action.workspaceId];
+        const activeThreadStillVisible = visibleThreads.some(
+          (thread) => thread.id === currentActiveThreadId,
+        );
+        let nextActiveThreadId = currentActiveThreadId;
+        // A null selection is set when showing a draft or the workspace home.
+        if (currentActiveThreadId !== null && !activeThreadStillVisible) {
+          nextActiveThreadId = visibleThreads[0]?.id ?? (currentActiveThreadId ? null : undefined);
+        }
         return {
           ...state,
           threadsByWorkspace: {
             ...state.threadsByWorkspace,
             [action.workspaceId]: visibleThreads,
           },
-          activeThreadIdByWorkspace: {
-            ...state.activeThreadIdByWorkspace,
-            [action.workspaceId]: activeThreadStillVisible
-              ? currentActiveThreadId
-              : (visibleThreads[0]?.id ?? null),
-          },
+          activeThreadIdByWorkspace:
+            nextActiveThreadId !== undefined && nextActiveThreadId !== currentActiveThreadId
+              ? { ...state.activeThreadIdByWorkspace, [action.workspaceId]: nextActiveThreadId }
+              : state.activeThreadIdByWorkspace,
           threadSortKeyByWorkspace: {
             ...state.threadSortKeyByWorkspace,
             [action.workspaceId]: action.sortKey,

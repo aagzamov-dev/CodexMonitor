@@ -51,7 +51,7 @@ export type ThreadState = {
 export type ThreadAction =
   | { type: "setActiveThreadId"; workspaceId: string; threadId: string | null }
   | { type: "setMaxItemsPerThread"; maxItemsPerThread: number | null }
-  | { type: "ensureThread"; workspaceId: string; threadId: string }
+  | { type: "ensureThread"; workspaceId: string; threadId: string; activate?: boolean }
   | { type: "hideThread"; workspaceId: string; threadId: string }
   | { type: "removeThread"; workspaceId: string; threadId: string }
   | { type: "setThreadParent"; threadId: string; parentId: string }
@@ -106,6 +106,7 @@ export type ThreadAction =
       hasCustomName?: boolean;
     }
   | { type: "setThreadItems"; threadId: string; items: ConversationItem[] }
+  | { type: "prependThreadHistory"; threadId: string; items: ConversationItem[] }
   | {
       type: "appendReasoningSummary";
       threadId: string;

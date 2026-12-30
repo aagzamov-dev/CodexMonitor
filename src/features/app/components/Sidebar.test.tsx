@@ -70,6 +70,55 @@ const baseProps = {
 };
 
 describe("Sidebar", () => {
+  const project = {
+    id: "root",
+    name: "Project",
+    path: "/tmp/project",
+    connected: true,
+    settings: { sidebarCollapsed: false },
+  };
+
+  it("keeps project and worktree selection separate from expanding and starting chats", () => {
+    const tree = {
+      ...project,
+      id: "branch",
+      name: "Feature",
+      path: "/tmp/feature",
+      kind: "worktree" as const,
+      parentId: project.id,
+      worktree: { branch: "feature/test" },
+    };
+    const onAddAgent = vi.fn();
+    const onSelectWorkspace = vi.fn();
+    render(
+      <Sidebar
+        {...baseProps}
+        workspaces={[project, tree]}
+        groupedWorkspaces={[{ id: null, name: "Projects", workspaces: [project] }]}
+        activeWorkspaceId={tree.id}
+        onSelectWorkspace={onSelectWorkspace}
+        onAddAgent={onAddAgent}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(onAddAgent).toHaveBeenCalledWith(tree);
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide agents" })[0]);
+    expect(onSelectWorkspace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Feature · feature/test", current: "page" }));
+    expect(onSelectWorkspace).toHaveBeenCalledWith(tree.id);
+    fireEvent.click(screen.getByRole("button", { name: "Project" }));
+    expect(onSelectWorkspace).toHaveBeenLastCalledWith(project.id);
+  });
+
+  it("lets the user choose a project for a new chat from home", () => {
+    const second = { ...project, id: "two", name: "Second", path: "/tmp/second" };
+    const onAddAgent = vi.fn();
+    render(<Sidebar {...baseProps} workspaces={[project, second]} onAddAgent={onAddAgent} />);
+    fireEvent.change(screen.getByLabelText("New chat in project"), { target: { value: second.id } });
+    expect(onAddAgent).toHaveBeenCalledWith(second);
+  });
+
   it("toggles the search bar from the header icon", () => {
     render(<Sidebar {...baseProps} />);
 
@@ -653,7 +702,7 @@ describe("Sidebar", () => {
     expect(icon?.getAttribute("class") ?? "").toContain("spinning");
   });
 
-  it("shows a top New Agent draft row and selects workspace when clicked", () => {
+  it("shows a top New chat draft row and selects workspace when clicked", () => {
     const onSelectWorkspace = vi.fn();
     const props = {
       ...baseProps,
@@ -689,7 +738,7 @@ describe("Sidebar", () => {
 
     render(<Sidebar {...props} />);
 
-    const draftRow = screen.getByRole("button", { name: /new agent/i });
+    const draftRow = screen.getByRole("button", { name: "New chat draft" });
     expect(draftRow).toBeTruthy();
     expect(draftRow.className).toContain("thread-row-draft");
     expect(draftRow.className).toContain("active");

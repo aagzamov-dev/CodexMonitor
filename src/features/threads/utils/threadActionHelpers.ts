@@ -9,7 +9,6 @@ import {
   getThreadCreatedTimestamp,
   getThreadTimestamp,
   isReviewingFromThread,
-  mergeThreadItems,
   previewThreadName,
 } from "@utils/threadItems";
 import { asString, normalizeRootPath } from "./threadNormalize";
@@ -28,6 +27,8 @@ function isWithinWorkspaceRoot(path: string, workspaceRoot: string) {
 }
 
 export type WorkspacePathLookup = {
+  projectIds: Map<string, string>;
+  assignments: Map<string, string | null>;
   workspaceIdsByPath: Record<string, string[]>;
   workspacePathsSorted: string[];
 };
@@ -67,19 +68,42 @@ export function buildWorkspacePathLookup(
 ): WorkspacePathLookup {
   const workspaceIdsByPath: Record<string, string[]> = {};
   const workspacePathsSorted: string[] = [];
-  workspaces.forEach((workspace) => {
-    const workspacePath = normalizeRootPath(workspace.path);
-    if (!workspacePath) {
-      return;
+  const projectIds = new Map<string, string>();
+  const assignments = new Map<string, string | null>();
+  for (const workspace of workspaces) {
+    const project = workspace.codexProject;
+    for (const id of project?.ids ?? []) projectIds.set(id, workspace.id);
+    for (const id of project?.threadIds ?? []) assignments.set(id, workspace.id);
+    for (const root of [workspace.path, ...(project?.rootPaths ?? [])]) {
+      const path = normalizeRootPath(root);
+      if (!path) continue;
+      if (!workspaceIdsByPath[path]) {
+        workspaceIdsByPath[path] = [];
+        workspacePathsSorted.push(path);
+      }
+      if (!workspaceIdsByPath[path].includes(workspace.id)) {
+        workspaceIdsByPath[path].push(workspace.id);
+      }
     }
-    if (!workspaceIdsByPath[workspacePath]) {
-      workspaceIdsByPath[workspacePath] = [];
-      workspacePathsSorted.push(workspacePath);
-    }
-    workspaceIdsByPath[workspacePath].push(workspace.id);
-  });
+  }
+  for (const workspace of workspaces) {
+    for (const id of workspace.codexProjectlessThreadIds ?? []) assignments.set(id, null);
+  }
   workspacePathsSorted.sort((a, b) => b.length - a.length);
-  return { workspaceIdsByPath, workspacePathsSorted };
+  return { workspaceIdsByPath, workspacePathsSorted, projectIds, assignments };
+}
+
+export function resolveThreadWorkspace(
+  thread: ThreadRecord,
+  lookup: WorkspacePathLookup,
+  allowed: Set<string>,
+) {
+  const projectId = asString(thread.projectId ?? thread.project_id);
+  const assigned = lookup.projectIds.get(projectId) ?? lookup.assignments.get(asString(thread.id));
+  if (assigned !== undefined) {
+    return assigned && allowed.has(assigned) ? assigned : null;
+  }
+  return resolveWorkspaceIdForThreadPath(asString(thread.cwd), lookup, allowed);
 }
 
 export function resolveWorkspaceIdForThreadPath(
@@ -136,7 +160,6 @@ export function buildResumeHydrationPlan({
   threadId: string;
   workspaceId: string;
 }): ResumeHydrationPlan {
-  const items = buildItemsFromThread(thread);
   if (localItems.length > 0 && !replaceLocal) {
     return {
       keepLocalProcessing: false,
@@ -152,6 +175,8 @@ export function buildResumeHydrationPlan({
     };
   }
 
+  const items = buildItemsFromThread(thread);
+  const mergedItems = items.length > 0 ? items : localItems;
   const resumedTurnState = getResumedTurnState(thread);
   const keepLocalProcessing =
     (localStatus?.isProcessing ?? false) &&
@@ -162,31 +187,18 @@ export function buildResumeHydrationPlan({
     : resumedTurnState.activeTurnId;
   const shouldMarkProcessing = keepLocalProcessing || Boolean(resumedActiveTurnId);
   const processingTimestamp = resumedTurnState.activeTurnStartedAtMs ?? Date.now();
-  const hasOverlap =
-    items.length > 0 &&
-    localItems.length > 0 &&
-    items.some((item) => localItems.some((local) => local.id === item.id));
-  const mergedItems =
-    items.length > 0
-      ? replaceLocal
-        ? items
-        : localItems.length > 0 && !hasOverlap
-          ? localItems
-          : mergeThreadItems(items, localItems)
-      : localItems;
   const preview = asString(thread.preview ?? "");
   const customName = getCustomName(workspaceId, threadId);
-  const threadName =
-    !customName && preview ? previewThreadName(preview, "New Agent") : null;
-  const lastAgentMessage = [...mergedItems]
-    .reverse()
-    .find(
-      (item) => item.kind === "message" && item.role === "assistant",
-    ) as ConversationItem | undefined;
-  const lastMessageText =
-    lastAgentMessage && lastAgentMessage.kind === "message"
-      ? lastAgentMessage.text
-      : preview;
+  const title = asString(thread.name ?? "").trim() || preview;
+  const threadName = !customName && title ? previewThreadName(title, "New Agent") : null;
+  let lastMessageText = preview;
+  for (let index = mergedItems.length - 1; index >= 0; index -= 1) {
+    const item = mergedItems[index];
+    if (item.kind === "message" && item.role === "assistant") {
+      lastMessageText = item.text;
+      break;
+    }
+  }
 
   return {
     keepLocalProcessing,

@@ -122,6 +122,7 @@ type UseMainAppLayoutSurfacesArgs = {
   openInitGitRepoPrompt: GitDiffPanelProps["onInitGitRepo"];
   startUncommittedReview: (workspaceId: string | null) => void;
   handleAddWorkspace: () => void;
+  handleAddWorkspaceFromPath: (path: string) => Promise<void>;
   openWorkspaceFromUrlPrompt: () => void;
   handleAddAgent: SidebarProps["onAddAgent"];
   handleAddWorktreeAgent: SidebarProps["onAddWorktreeAgent"];
@@ -471,7 +472,9 @@ function buildPrimarySurface({
           onSend: handleComposerSendWithDraftStart,
           onStop: interruptTurn,
           canStop: composerWorkspaceState.canInterrupt,
-          disabled: composerWorkspaceState.isReviewing,
+          disabled: composerWorkspaceState.isReviewing ||
+            Boolean(composerWorkspaceState.activeDraftId && composerWorkspaceState.isProcessing),
+          tabMentions: composerWorkspaceState.tabMentions,
           onFileAutocompleteActiveChange: composerWorkspaceState.setFileAutocompleteActive,
           contextUsage: activeTokenUsage,
           queuedMessages: composerWorkspaceState.activeQueue,
@@ -481,6 +484,7 @@ function buildPrimarySurface({
           followUpMessageBehavior: appSettings.followUpMessageBehavior,
           composerFollowUpHintEnabled: appSettings.composerFollowUpHintEnabled,
           isProcessing: composerWorkspaceState.isProcessing,
+          draftId: composerWorkspaceState.activeDraftId,
           draftText: composerWorkspaceState.activeDraft,
           onDraftChange: composerWorkspaceState.handleDraftChange,
           attachedImages: composerWorkspaceState.activeImages,
@@ -620,7 +624,7 @@ function buildPrimarySurface({
           openAppIconById,
           selectedOpenAppId: appSettings.selectedOpenAppId,
           onSelectOpenAppId: handleSelectOpenAppId,
-          branchName: gitState.gitStatus.branchName || "unknown",
+          branchName: gitState.gitStatus.branchName,
           branches: gitState.branches,
           onCheckoutBranch: gitState.handleCheckoutBranch,
           onCreateBranch: gitState.handleCreateBranch,
@@ -671,6 +675,10 @@ function buildPrimarySurface({
 }
 
 function buildGitSurface({
+  workspaces,
+  sidebarHandlers,
+  handleAddWorkspaceFromPath,
+  handleAddWorktreeAgent,
   appSettings,
   activeWorkspace,
   gitState,
@@ -725,6 +733,23 @@ function buildGitSurface({
       canRevealGeneralPrompts: Boolean(activeWorkspace),
     },
     gitDiffPanelProps: {
+      repository: activeWorkspace ? {
+        branches: gitState.branches,
+        worktrees: gitState.gitWorktrees,
+        onRefresh: gitState.refreshBranches,
+        onCheckout: activeWorkspace.kind !== "worktree" ? gitState.handleCheckoutBranch : undefined,
+        onAddWorktree: activeWorkspace.kind !== "worktree" && !activeWorkspace.settings.gitRoot
+          ? () => handleAddWorktreeAgent(activeWorkspace)
+          : undefined,
+        onOpenWorktree: (path) => {
+          const workspace = workspaces.find((item) => item.path === path);
+          if (workspace) {
+            sidebarHandlers.onSelectWorkspace(workspace.id);
+          } else {
+            void handleAddWorkspaceFromPath(path);
+          }
+        },
+      } : undefined,
       workspaceId: activeWorkspace?.id ?? null,
       workspacePath: activeWorkspace?.path ?? null,
       mode: gitState.gitPanelMode,
@@ -1006,6 +1031,7 @@ export function useMainAppLayoutSurfaces({
   openInitGitRepoPrompt,
   startUncommittedReview,
   handleAddWorkspace,
+  handleAddWorkspaceFromPath,
   openWorkspaceFromUrlPrompt,
   handleAddAgent,
   handleAddWorktreeAgent,
@@ -1168,6 +1194,7 @@ export function useMainAppLayoutSurfaces({
     openInitGitRepoPrompt,
     startUncommittedReview,
     handleAddWorkspace,
+    handleAddWorkspaceFromPath,
     openWorkspaceFromUrlPrompt,
     handleAddAgent,
     handleAddWorktreeAgent,

@@ -54,6 +54,17 @@ describe("Messages", () => {
     exportMarkdownFileMock.mockReset();
   });
 
+  it("renders the tail first and fills earlier history after opening", async () => {
+    const items = Array.from({ length: 80 }, (_, i): ConversationItem => ({
+      id: String(i), kind: "message", role: "user", text: "Message " + i,
+    }));
+    render(<Messages items={items} threadId="long" isThinking={false}
+      openTargets={[]} selectedOpenAppId="" />);
+    expect(screen.getByText("Message 79")).toBeTruthy();
+    expect(screen.queryByText("Message 0")).toBeNull();
+    expect(await screen.findByText("Message 0")).toBeTruthy();
+  });
+
   it("renders image grid above message text and opens lightbox", () => {
     const items: ConversationItem[] = [
       {

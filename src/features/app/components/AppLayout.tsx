@@ -24,6 +24,7 @@ type AppLayoutProps = {
   homeNode: ReactNode;
   mainHeaderNode: ReactNode;
   desktopTopbarLeftNode: ReactNode;
+  desktopChatTabsNode?: ReactNode;
   topbarActionsNode?: ReactNode;
   tabletNavNode: ReactNode;
   tabBarNode: ReactNode;
@@ -63,6 +64,7 @@ export const AppLayout = memo(function AppLayout({
   homeNode,
   mainHeaderNode,
   desktopTopbarLeftNode,
+  desktopChatTabsNode,
   topbarActionsNode,
   tabletNavNode,
   tabBarNode,
@@ -139,6 +141,7 @@ export const AppLayout = memo(function AppLayout({
       homeNode={homeNode}
       showHome={showHome}
       showWorkspace={activeWorkspace && !showHome}
+      chatTabsNode={desktopChatTabsNode}
       topbarLeftNode={desktopTopbarLeftNode}
       topbarActionsNode={topbarActionsNode}
       centerMode={centerMode}

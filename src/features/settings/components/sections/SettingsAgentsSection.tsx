@@ -611,6 +611,19 @@ export function SettingsAgentsSection({
       )}
 
       {settings?.agents.map((agent) => {
+        if (agent.standalone) {
+          return (
+            <div className="settings-field settings-agent-card" key={agent.name}>
+              <div className="settings-toggle-title">{agent.name}</div>
+              <div className="settings-help">{agent.description}</div>
+              <div className="settings-help settings-help-inline">
+                {agent.model && <code>{agent.model}</code>}
+                <code>{agent.configFile}</code>
+                <span>Read-only</span>
+              </div>
+            </div>
+          );
+        }
         const isEditing = editingName === agent.name;
         const isPendingDelete = pendingDeleteAgentName === agent.name;
         const isUpdating = updatingAgentName === agent.name;

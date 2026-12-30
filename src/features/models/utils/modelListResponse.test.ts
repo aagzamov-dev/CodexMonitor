@@ -58,3 +58,7 @@ describe("parseModelListResponse", () => {
     expect(models[1].displayName).toBe("gpt-5.2-codex");
   });
 });
+
+it("omits hidden models sent by the server", () => {
+  expect(parseModelListResponse({ data: [{ id: "preview", hidden: true }] })).toEqual([]);
+});

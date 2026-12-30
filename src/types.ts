@@ -48,6 +48,13 @@ export type WorktreeInfo = {
 };
 
 export type WorkspaceInfo = {
+  codexProject?: {
+    ids: string[];
+    rootPaths: string[];
+    threadIds: string[];
+    discovered: boolean;
+  };
+  codexProjectlessThreadIds?: string[];
   id: string;
   name: string;
   path: string;
@@ -669,6 +676,12 @@ export type CustomPromptOption = {
 export type BranchInfo = {
   name: string;
   lastCommit: number;
+};
+
+export type GitWorktreeInfo = {
+  path: string;
+  branch: string | null;
+  isCurrent: boolean;
 };
 
 export type DebugEntry = {

@@ -1126,7 +1126,7 @@ describe("SettingsView Codex section", () => {
     });
   });
 
-  it("renders mobile daemon controls in local backend mode for TCP provider", async () => {
+  it.each(["local", "remote"] as const)("renders desktop server controls in %s mode", async (backendMode) => {
     cleanup();
     render(
       <SettingsView
@@ -1145,7 +1145,7 @@ describe("SettingsView Codex section", () => {
         onToggleTransparency={vi.fn()}
         appSettings={{
           ...baseSettings,
-          backendMode: "local",
+          backendMode,
           remoteBackendProvider: "tcp",
         }}
         openAppIconById={{}}
@@ -1168,6 +1168,7 @@ describe("SettingsView Codex section", () => {
       expect(screen.getByRole("button", { name: "Start daemon" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Stop daemon" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+      expect(Boolean(screen.queryByRole("button", { name: "Connect & test" }))).toBe(backendMode === "remote");
       expect(screen.getByLabelText("Remote backend host")).toBeTruthy();
       expect(screen.getByLabelText("Remote backend token")).toBeTruthy();
     });

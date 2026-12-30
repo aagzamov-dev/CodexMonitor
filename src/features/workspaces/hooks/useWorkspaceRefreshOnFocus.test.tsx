@@ -3,7 +3,44 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspaceRefreshOnFocus } from "./useWorkspaceRefreshOnFocus";
 
+const remote = vi.hoisted(() => ({ disconnect: () => {} }));
+vi.mock("@services/events", () => ({
+  subscribeRemoteBackendDisconnected: (listener: () => void) => {
+    remote.disconnect = listener;
+    return () => { remote.disconnect = () => {}; };
+  },
+}));
+
 describe("useWorkspaceRefreshOnFocus", () => {
+  it("backs off after a dropped daemon and restores the active workspace just once", async () => {
+    const workspace = {
+      id: "project", name: "Project", path: "/project", connected: false,
+      settings: { sidebarCollapsed: false },
+    };
+    const refresh = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce([workspace]);
+    const connect = vi.fn().mockResolvedValue(undefined);
+    const list = vi.fn().mockResolvedValue(undefined);
+    const { result, unmount } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [{ ...workspace, connected: true }],
+      backendMode: "remote",
+      refreshWorkspaces: refresh,
+      connectWorkspace: connect,
+      activeWorkspaceId: workspace.id,
+      listThreadsForWorkspaces: list,
+    }));
+    act(() => { remote.disconnect(); remote.disconnect(); });
+    expect(result.current.reconnecting).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith([{ ...workspace, connected: true }], { preserveState: true });
+    expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
   let visibilityState: DocumentVisibilityState;
 
   beforeEach(() => {

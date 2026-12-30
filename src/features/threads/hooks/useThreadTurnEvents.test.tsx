@@ -133,6 +133,23 @@ describe("useThreadTurnEvents", () => {
     expect(safeMessageActivity).toHaveBeenCalled();
   });
 
+  it("uses the Codex name when a named fork starts", () => {
+    const { result, dispatch } = makeOptions();
+    act(() => {
+      result.current.onThreadStarted("ws-1", {
+        id: "fork",
+        name: "Named fork",
+        preview: "Shared prompt",
+      });
+    });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "setThreadName",
+      workspaceId: "ws-1",
+      threadId: "fork",
+      name: "Named fork",
+    });
+  });
+
   it("does not override custom thread names on thread started", () => {
     const { result, dispatch, getCustomName } = makeOptions();
     getCustomName.mockReturnValue("Custom name");

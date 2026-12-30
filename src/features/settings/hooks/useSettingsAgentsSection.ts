@@ -99,6 +99,7 @@ export const useSettingsAgentsSection = ({
   const sourceWorkspaceName = projects[0]?.name ?? null;
   const sourceWorkspaceConnected = projects[0]?.connected ?? false;
   const {
+    refresh: refreshModelOptions,
     models: modelOptions,
     isLoading: modelOptionsLoading,
     error: modelOptionsError,
@@ -352,6 +353,7 @@ export const useSettingsAgentsSection = ({
     writingConfigAgentName,
     error,
     onRefresh: () => {
+      void refreshModelOptions();
       void refresh();
     },
     onSetMultiAgentEnabled,

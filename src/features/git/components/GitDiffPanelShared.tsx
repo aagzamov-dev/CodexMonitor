@@ -1,5 +1,6 @@
 import type { GitLogEntry } from "../../../types";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import ChevronRight from "lucide-react/dist/esm/icons/chevron-right";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import Minus from "lucide-react/dist/esm/icons/minus";
 import Plus from "lucide-react/dist/esm/icons/plus";
@@ -306,6 +307,7 @@ export function DiffSection({
   onFileClick,
   onShowFileMenu,
 }: DiffSectionProps) {
+  const [expanded, setExpanded] = useState(true);
   const filePaths = files.map((file) => file.path);
   const canStageAll =
     section === "unstaged" &&
@@ -325,10 +327,17 @@ export function DiffSection({
   return (
     <div className="diff-section">
       <div className="diff-section-title diff-section-title--row">
-        <div className="diff-section-heading">
+        <button
+          type="button"
+          className="diff-section-heading"
+          aria-label={title}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronRight size={14} aria-hidden />
           <span className="diff-section-label">{title}</span>
           <span className="diff-section-count">{files.length}</span>
-        </div>
+        </button>
         {showSectionActions && (
           <div className="diff-section-actions" role="group" aria-label={`${title} actions`}>
             {canApplyWorktree && (
@@ -418,7 +427,7 @@ export function DiffSection({
         )}
       </div>
       <div className="diff-section-list">
-        {files.map((file) => {
+        {expanded && files.map((file) => {
           const isSelected = selectedFiles.size > 1 && selectedFiles.has(file.path);
           const isActive = selectedPath === file.path;
           return (

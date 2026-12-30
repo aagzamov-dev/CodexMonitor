@@ -72,12 +72,18 @@ export function useSidebarLayoutActions({
       resetPullRequestSelection();
       clearDraftStateIfDifferentWorkspace(workspaceId);
       selectWorkspace(workspaceId);
+      const workspace = workspacesById.get(workspaceId);
+      if (workspace?.codexProject?.discovered && !workspace.connected) {
+        void connectWorkspace(workspace).catch(() => {});
+      }
       setActiveThreadId(null, workspaceId);
     },
     [
       exitDiffView,
       resetPullRequestSelection,
       clearDraftStateIfDifferentWorkspace,
+      connectWorkspace,
+      workspacesById,
       selectWorkspace,
       setActiveThreadId,
     ],
@@ -99,11 +105,14 @@ export function useSidebarLayoutActions({
       if (!target) {
         return;
       }
+      if (!collapsed && target.codexProject?.discovered && !target.connected) {
+        void connectWorkspace(target).catch(() => {});
+      }
       void updateWorkspaceSettings(workspaceId, {
         sidebarCollapsed: collapsed,
       });
     },
-    [updateWorkspaceSettings, workspacesById],
+    [connectWorkspace, updateWorkspaceSettings, workspacesById],
   );
 
   const onSelectThread = useCallback(

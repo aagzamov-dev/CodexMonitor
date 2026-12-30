@@ -42,10 +42,12 @@ import {
   resolveRootPath,
 } from "./GitDiffPanel.utils";
 import { useDiffFileSelection } from "../hooks/useDiffFileSelection";
+import { GitRepositorySections, type GitRepositoryActions } from "./GitRepositorySections";
 import type { GitPanelMode } from "../types";
 import type { PerFileDiffGroup } from "../utils/perFileThreadDiffs";
 
 type GitDiffPanelProps = {
+  repository?: GitRepositoryActions;
   workspaceId?: string | null;
   workspacePath?: string | null;
   mode: GitPanelMode;
@@ -147,6 +149,7 @@ type GitDiffPanelProps = {
 };
 
 export function GitDiffPanel({
+  repository,
   workspaceId = null,
   workspacePath = null,
   mode,
@@ -549,8 +552,10 @@ export function GitDiffPanel({
       ? `${logSyncLabel} · ${fileStatus}`
       : fileStatus;
   const hasGitRoot = Boolean(gitRoot && gitRoot.trim());
+  const missingRepo = isMissingRepo(error);
+  const viewMode = missingRepo && mode !== "perFile" ? "diff" : mode;
   const showGitRootPanel =
-    isMissingRepo(error) ||
+    missingRepo ||
     gitRootScanLoading ||
     gitRootScanHasScanned ||
     Boolean(gitRootScanError) ||
@@ -569,7 +574,7 @@ export function GitDiffPanel({
       message: string | null | undefined;
       action?: SidebarErrorAction;
     }> =
-      mode === "diff" || mode === "perFile"
+      viewMode === "diff" || viewMode === "perFile"
         ? [
             { key: "push", message: pushErrorMessage, action: pushErrorAction ?? undefined },
             { key: "pull", message: pullError },
@@ -577,13 +582,13 @@ export function GitDiffPanel({
             { key: "commit", message: commitError },
             { key: "sync", message: syncError },
             { key: "commitMessage", message: commitMessageError },
-            { key: "git", message: error },
+            { key: "git", message: missingRepo ? null : error },
             { key: "worktreeApply", message: worktreeApplyError },
             { key: "gitRootScan", message: gitRootScanError },
           ]
-        : mode === "log"
+        : viewMode === "log"
           ? [{ key: "log", message: logError }]
-          : mode === "issues"
+          : viewMode === "issues"
             ? [{ key: "issues", message: issuesError }]
             : [{ key: "pullRequests", message: pullRequestsError }];
 
@@ -600,6 +605,7 @@ export function GitDiffPanel({
     error,
     fetchError,
     gitRootScanError,
+    missingRepo,
     issuesError,
     logError,
     pullRequestsError,
@@ -609,7 +615,7 @@ export function GitDiffPanel({
     syncError,
     worktreeApplyError,
     errorScope,
-    mode,
+    viewMode,
   ]);
 
   const sidebarError = useMemo(
@@ -650,54 +656,59 @@ export function GitDiffPanel({
             </span>
             <select
               className="git-panel-select-input"
-              value={mode}
+              value={viewMode}
               onChange={(event) => onModeChange(event.target.value as GitDiffPanelProps["mode"])}
               aria-label="Git panel view"
             >
-              <option value="diff">Diff</option>
+              <option value="diff">Changes</option>
               <option value="perFile">Agent edits</option>
-              <option value="log">Log</option>
-              <option value="issues">Issues</option>
-              <option value="prs">PRs</option>
+              <option value="log" disabled={missingRepo}>Log</option>
+              <option value="issues" disabled={missingRepo}>Issues</option>
+              <option value="prs" disabled={missingRepo}>PRs</option>
             </select>
           </div>
         </div>
       }
     >
-      <div className="git-panel-overview">
-        <div className="git-panel-overview-status">
-          <GitPanelModeStatus
+      {!missingRepo && (
+        <div className="git-panel-overview">
+          <div className="git-panel-overview-status">
+            <GitPanelModeStatus
+              mode={mode}
+              diffStatusLabel={diffStatusLabel}
+              perFileDiffStatusLabel={perFileDiffStatusLabel}
+              logCountLabel={logCountLabel}
+              logSyncLabel={logSyncLabel}
+              logUpstreamLabel={logUpstreamLabel}
+              issuesLoading={issuesLoading}
+              issuesTotal={issuesTotal}
+              pullRequestsLoading={pullRequestsLoading}
+              pullRequestsTotal={pullRequestsTotal}
+            />
+          </div>
+
+          <GitBranchRow
             mode={mode}
-            diffStatusLabel={diffStatusLabel}
-            perFileDiffStatusLabel={perFileDiffStatusLabel}
-            logCountLabel={logCountLabel}
-            logSyncLabel={logSyncLabel}
-            logUpstreamLabel={logUpstreamLabel}
-            issuesLoading={issuesLoading}
-            issuesTotal={issuesTotal}
-            pullRequestsLoading={pullRequestsLoading}
-            pullRequestsTotal={pullRequestsTotal}
+            branchName={branchName}
+            onFetch={onFetch}
+            fetchLoading={fetchLoading}
+          />
+
+          <GitRootCurrentPath
+            mode={mode}
+            hasGitRoot={hasGitRoot}
+            gitRoot={gitRoot}
+            onScanGitRoots={onScanGitRoots}
+            gitRootScanLoading={gitRootScanLoading}
           />
         </div>
+      )}
 
-        <GitBranchRow
-          mode={mode}
-          branchName={branchName}
-          onFetch={onFetch}
-          fetchLoading={fetchLoading}
-        />
-
-        <GitRootCurrentPath
-          mode={mode}
-          hasGitRoot={hasGitRoot}
-          gitRoot={gitRoot}
-          onScanGitRoots={onScanGitRoots}
-          gitRootScanLoading={gitRootScanLoading}
-        />
-      </div>
-
-      {mode === "diff" ? (
+      {viewMode === "diff" ? (
         <GitDiffModeContent
+          references={repository && !error && branchName ? (
+            <GitRepositorySections key={workspaceId} {...repository} branchName={branchName} />
+          ) : null}
           error={error}
           showGitRootPanel={showGitRootPanel}
           onScanGitRoots={onScanGitRoots}

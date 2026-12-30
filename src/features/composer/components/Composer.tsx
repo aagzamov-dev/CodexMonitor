@@ -86,6 +86,11 @@ type ComposerProps = {
   onEditQueued?: (item: QueuedMessage) => void;
   onDeleteQueued?: (id: string) => void;
   sendLabel?: string;
+  draftId?: string | null;
+  tabMentions?: {
+    bindings: AppMentionBinding[];
+    setBindings: (bindings: AppMentionBinding[]) => void;
+  };
   draftText?: string;
   onDraftChange?: (text: string) => void;
   historyKey?: string | null;
@@ -195,6 +200,7 @@ export const Composer = memo(function Composer({
   onEditQueued,
   onDeleteQueued,
   sendLabel = "Send",
+  tabMentions,
   draftText = "",
   onDraftChange,
   historyKey = null,
@@ -246,7 +252,9 @@ export const Composer = memo(function Composer({
 }: ComposerProps) {
   const [text, setText] = useState(draftText);
   const [selectionStart, setSelectionStart] = useState<number | null>(null);
-  const [appMentionBindings, setAppMentionBindings] = useState<AppMentionBinding[]>([]);
+  const [localBindings, setLocalBindings] = useState<AppMentionBinding[]>([]);
+  const appMentionBindings = tabMentions?.bindings ?? localBindings;
+  const setAppMentionBindings = tabMentions?.setBindings ?? setLocalBindings;
   const internalRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = externalTextareaRef ?? internalRef;
   const editorSettings = editorSettingsProp ?? DEFAULT_EDITOR_SETTINGS;
@@ -339,16 +347,12 @@ export const Composer = memo(function Composer({
           path: item.mentionPath,
         },
       };
-      setAppMentionBindings((prev) => {
-        const filtered = prev.filter(
-          (binding) =>
-            !(
-              binding.slug === nextBinding.slug &&
-              binding.mention.path === nextBinding.mention.path
-            ),
-        );
-        return [...filtered, nextBinding];
-      });
+      const filtered = appMentionBindings.filter(
+        (binding) =>
+          binding.slug !== nextBinding.slug ||
+          binding.mention.path !== nextBinding.mention.path,
+      );
+      setAppMentionBindings([...filtered, nextBinding]);
     },
   });
   useEffect(() => {
@@ -411,6 +415,7 @@ export const Composer = memo(function Composer({
     setAppMentionBindings([]);
   }, [
     appMentionBindings,
+    setAppMentionBindings,
     attachedImages,
     disabled,
     onSend,
@@ -421,6 +426,7 @@ export const Composer = memo(function Composer({
   ]);
 
   useComposerDraftEffects({
+    hasTabMentions: Boolean(tabMentions),
     draftText,
     historyKey,
     prefillDraft,

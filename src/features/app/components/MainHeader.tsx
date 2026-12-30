@@ -191,9 +191,11 @@ export function MainHeader({
           <span className="workspace-title">
             {parentName ? parentName : workspace.name}
           </span>
-          <span className="workspace-separator" aria-hidden>
-            ›
-          </span>
+          {(branchName || disableBranchMenu) && (
+            <span className="workspace-separator" aria-hidden>
+              ›
+            </span>
+          )}
           {disableBranchMenu ? (
             <div className="workspace-branch-static-row" ref={infoRef}>
               <MenuTrigger
@@ -336,7 +338,7 @@ export function MainHeader({
                 </PopoverSurface>
               )}
             </div>
-          ) : (
+          ) : branchName ? (
             <div className="workspace-branch-menu" ref={menuRef}>
               <MenuTrigger
                 isOpen={menuOpen}
@@ -473,7 +475,7 @@ export function MainHeader({
                 </PopoverSurface>
               )}
             </div>
-          )}
+          ) : null}
         </div>
       </div>
       <div className="main-header-actions">

@@ -729,7 +729,8 @@
 
 .workspace-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border-radius: 0;
@@ -789,7 +790,17 @@
 
 .workspace-copy {
   min-width: 0;
-  padding-right: 6px;
+  background: transparent;
+  text-align: left;
+  padding: 4px 0;
+  color: inherit;
+}
+
+.workspace-copy:hover:not(:disabled),
+.worktree-copy:hover:not(:disabled),
+.workspace-toggle:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
 }
 
 .workspace-actions {
@@ -821,6 +832,7 @@
 
 
 .connect {
+  background: transparent;
   font-size: 12px;
   color: var(--text-muted);
   align-self: center;
@@ -832,6 +844,7 @@
 }
 
 .workspace-add {
+  padding: 0;
   width: 22px;
   height: 22px;
   border-radius: 999px;
@@ -862,14 +875,8 @@
   opacity: 1;
 }
 
-.workspace-name-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .workspace-summary {
+  display: block;
   margin-top: 5px;
   font-size: 10px;
   line-height: 1.2;
@@ -879,9 +886,9 @@
   text-overflow: ellipsis;
 }
 
-.workspace-title {
+.project-row-title {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
   min-width: 0;
 }
@@ -1560,7 +1567,15 @@
 }
 
 .worktree-copy {
+  padding: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
   min-width: 0;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 6px;
 }
 
 .worktree-label {
@@ -1574,6 +1589,7 @@
 }
 
 .worktree-meta {
+  grid-column: 2;
   margin-top: 4px;
   font-size: 10px;
   line-height: 1.2;
@@ -1988,4 +2004,230 @@
 .app.sidebar-collapsed .sidebar-resizer {
   opacity: 0;
   pointer-events: none;
+}
+
+.project-navigation {
+  display: none;
+}
+
+.layout-desktop .sidebar {
+  --sidebar-padding: 12px;
+  gap: 4px;
+  padding-bottom: 12px;
+  background: color-mix(in srgb, var(--surface-sidebar-opaque) 78%, var(--surface-sidebar));
+}
+
+.layout-desktop .project-navigation {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.project-home,
+.project-new-chat {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: 6px;
+  height: 32px;
+  color: var(--text-strong);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.project-new-chat {
+  padding: 0 12px;
+  background: var(--surface-control);
+  color: var(--text-emphasis);
+  font-weight: 500;
+}
+
+.project-new-chat .lucide-chevron-down {
+  margin-left: auto;
+}
+
+.project-new-chat select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.project-new-chat:focus-within {
+  outline: 2px solid var(--border-accent);
+}
+
+.layout-desktop .sidebar button:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.project-new-chat:hover,
+.project-home:hover {
+  background: var(--surface-control-hover);
+}
+
+.layout-desktop .sidebar-header {
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.layout-desktop .sidebar-title-group,
+.layout-desktop .sidebar-header-actions {
+  gap: 2px;
+}
+
+.layout-desktop .sidebar-title-button {
+  order: -1;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.layout-desktop .sidebar-header :is(.sidebar-title-add, .sidebar-search-toggle, .sidebar-refresh-toggle, .sidebar-sort-toggle) {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.layout-desktop .sidebar-body {
+  margin-right: -8px;
+  padding-right: 8px;
+}
+
+.layout-desktop :is(.workspace-card, .workspace-group-content, .workspace-card-content-inner, .thread-list, .worktree-card, .worktree-list) {
+  gap: 2px;
+}
+
+.layout-desktop .workspace-group-list:not(.collapsed) {
+  margin-top: 4px;
+}
+
+.layout-desktop .workspace-card-content-inner {
+  padding: 0 0 0 12px;
+  margin-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.layout-desktop .workspace-summary,
+.layout-desktop .workspace-row::before,
+.layout-desktop .thread-row::before {
+  display: none;
+}
+
+.layout-desktop :is(.workspace-row, .worktree-row, .thread-row) {
+  min-height: 32px;
+  padding: 4px;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  transition: background-color 120ms ease;
+}
+
+.layout-desktop .thread-row {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 8px 4px calc(8px + var(--thread-indent, 0px));
+}
+
+.layout-desktop :is(.workspace-row, .worktree-row, .thread-row):hover {
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.layout-desktop :is(.workspace-row, .worktree-row, .thread-row).active {
+  background: var(--surface-active);
+  color: var(--text-strong);
+}
+
+.layout-desktop .workspace-copy svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.layout-desktop .workspace-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.layout-desktop .workspace-actions {
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+}
+
+.layout-desktop .workspace-add {
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  opacity: 1;
+}
+
+.layout-desktop .workspace-add:hover {
+  background: var(--surface-control);
+}
+
+.layout-desktop .worktree-section {
+  margin-top: 4px;
+  gap: 4px;
+}
+
+.layout-desktop .worktree-header,
+.layout-desktop .worktree-label {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.layout-desktop .worktree-card-content-inner {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.layout-desktop .sidebar-bottom-rail {
+  padding: 12px 4px 0;
+}
+
+.layout-desktop .sidebar-usage-kicker {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+}
+
+.layout-desktop .sidebar-labeled-button {
+  border-radius: 6px;
+  gap: 4px;
+  padding-inline: 6px;
+}
+
+.layout-desktop .sidebar-account-trigger-content {
+  gap: 4px;
+}
+
+.layout-desktop .sidebar-account-avatar {
+  background: transparent;
+}
+
+.layout-desktop .thread-status.ready {
+  box-shadow: none;
+}
+
+.layout-desktop .thread-row-draft .thread-status {
+  background: transparent;
+  border: 1px solid var(--text-muted);
+}
+
+.layout-desktop .workspace-card:has(.thread-row.active, .worktree-row.active) > .workspace-row.active {
+  background: transparent;
 }

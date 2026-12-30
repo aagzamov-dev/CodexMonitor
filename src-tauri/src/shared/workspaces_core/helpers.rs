@@ -1,12 +1,18 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::backend::app_server::WorkspaceSession;
-use crate::types::{WorkspaceEntry, WorkspaceInfo};
+use crate::codex::home::resolve_default_codex_home;
+use crate::storage::{persisted_workspace_ids, read_workspaces};
+use crate::types::{is_discovered_workspace_id, WorkspaceEntry, WorkspaceInfo};
 use crate::utils::normalize_windows_namespace_path;
+
+use super::codex_projects::{fetch_codex_projects, LiveProject, SavedCodexProjects};
+use super::connect::kill_session_by_id;
 
 pub(crate) const WORKTREE_SETUP_MARKERS_DIR: &str = "worktree-setup";
 pub(crate) const WORKTREE_SETUP_MARKER_EXT: &str = "ran";
@@ -89,23 +95,144 @@ pub(crate) fn workspace_path_to_string(path: &PathBuf) -> String {
 pub(crate) async fn list_workspaces_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+    storage_path: Option<&PathBuf>,
+    cold_projects: Option<Vec<Value>>,
 ) -> Vec<WorkspaceInfo> {
-    let workspaces = workspaces.lock().await;
-    let sessions = sessions.lock().await;
-    let mut result = Vec::new();
-    for entry in workspaces.values() {
-        result.push(WorkspaceInfo {
-            id: entry.id.clone(),
-            name: entry.name.clone(),
-            path: entry.path.clone(),
-            connected: sessions.contains_key(&entry.id),
-            kind: entry.kind.clone(),
-            parent_id: entry.parent_id.clone(),
-            worktree: entry.worktree.clone(),
-            settings: entry.settings.clone(),
-        });
+    let session = sessions.lock().await.values().next().cloned();
+    let live_projects = if let Some(session) = session {
+        fetch_codex_projects(&session).await.or(cold_projects)
+    } else {
+        cold_projects
+    };
+    list_workspaces_from_codex_home(
+        workspaces,
+        sessions,
+        storage_path,
+        resolve_default_codex_home().as_deref(),
+        live_projects,
+    )
+    .await
+}
+
+async fn list_workspaces_from_codex_home(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+    storage_path: Option<&PathBuf>,
+    codex_home: Option<&Path>,
+    live_projects: Option<Vec<Value>>,
+) -> Vec<WorkspaceInfo> {
+    let saved_projects = SavedCodexProjects::load(codex_home).await;
+    let live_projects = live_projects.and_then(|projects| {
+        serde_json::from_value::<Vec<LiveProject>>(Value::Array(projects)).ok()
+    });
+    let unreadable = saved_projects.is_err();
+    let saved_projects = match (saved_projects, live_projects) {
+        (Ok(saved_projects), Some(projects)) => Some(
+            saved_projects
+                .unwrap_or_default()
+                .with_live_projects(projects, codex_home),
+        ),
+        (Ok(saved_projects), None) => saved_projects,
+        // Without the saved ID mappings, live projects could temporarily receive new IDs.
+        (Err(()), _) => None,
+    };
+    let (entries, mut metadata, projectless, stale_sessions) = {
+        let mut workspaces = workspaces.lock().await;
+        let sessions = sessions.lock().await;
+        // An unreadable desktop state should not disconnect ongoing work.
+        let previous_discovered = if saved_projects.is_none() {
+            workspaces
+                .values()
+                .filter(|entry| {
+                    is_discovered_workspace_id(&entry.id)
+                        && (unreadable || sessions.contains_key(&entry.id))
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(path) = storage_path {
+            match read_workspaces(path) {
+                Ok(stored) => *workspaces = stored,
+                Err(err) => eprintln!("failed to read workspaces from {}: {err}", path.display()),
+            }
+        }
+        let persisted_ids = persisted_workspace_ids(workspaces.values());
+        workspaces.retain(|id, _| persisted_ids.contains(id));
+        let saved_projects_missing = saved_projects.is_none();
+        let (metadata, projectless) = saved_projects
+            .map(|saved| saved.merge(codex_home, &mut workspaces))
+            .unwrap_or_default();
+        for entry in previous_discovered {
+            workspaces.entry(entry.id.clone()).or_insert(entry);
+        }
+        let entries: Vec<_> = workspaces
+            .values()
+            .filter(|entry| {
+                !is_discovered_workspace_id(&entry.id)
+                    || metadata.contains_key(&entry.id)
+                    || unreadable
+                    || (saved_projects_missing && sessions.contains_key(&entry.id))
+            })
+            .cloned()
+            .collect();
+        let stale_sessions = sessions
+            .keys()
+            .filter(|id| {
+                (storage_path.is_some() || is_discovered_workspace_id(id))
+                    && !workspaces.contains_key(*id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        (entries, metadata, projectless, stale_sessions)
+    };
+
+    for id in stale_sessions {
+        kill_session_by_id(sessions, &id).await;
     }
-    sort_workspaces(&mut result);
+
+    let sessions = sessions.lock().await;
+    let mut result: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let (project_order, codex_project) = match metadata.remove(&entry.id) {
+                Some((order, project)) if project.discovered => (Some(order), Some(project)),
+                Some((_, project)) => (None, Some(project)),
+                None => (None, None),
+            };
+            let connected = sessions.contains_key(&entry.id);
+            (
+                WorkspaceInfo {
+                    id: entry.id,
+                    name: entry.name,
+                    path: entry.path,
+                    connected,
+                    kind: entry.kind,
+                    parent_id: entry.parent_id,
+                    worktree: entry.worktree,
+                    settings: entry.settings,
+                    codex_project,
+                    codex_projectless_thread_ids: Vec::new(),
+                },
+                project_order,
+            )
+        })
+        .collect();
+    drop(sessions);
+    result.sort_by(|(a, a_project_order), (b, b_project_order)| {
+        let a_order = a.settings.sort_order.unwrap_or(u32::MAX);
+        let b_order = b.settings.sort_order.unwrap_or(u32::MAX);
+        a_order
+            .cmp(&b_order)
+            .then_with(|| a_project_order.cmp(b_project_order))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut result: Vec<_> = result.into_iter().map(|(workspace, _)| workspace).collect();
+    if let Some(first) = result.first_mut() {
+        first.codex_projectless_thread_ids = projectless;
+    }
     result
 }
 
@@ -138,22 +265,11 @@ pub(super) async fn resolve_workspace_root(
     Ok(PathBuf::from(entry.path))
 }
 
-pub(super) fn sort_workspaces(workspaces: &mut [WorkspaceInfo]) {
-    workspaces.sort_by(|a, b| {
-        let a_order = a.settings.sort_order.unwrap_or(u32::MAX);
-        let b_order = b.settings.sort_order.unwrap_or(u32::MAX);
-        if a_order != b_order {
-            return a_order.cmp(&b_order);
-        }
-        a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id))
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        copy_agents_md_from_parent_to_worktree, normalize_workspace_path_input,
-        workspace_path_to_string, AGENTS_MD_FILE_NAME,
+        copy_agents_md_from_parent_to_worktree, list_workspaces_from_codex_home,
+        normalize_workspace_path_input, workspace_path_to_string, AGENTS_MD_FILE_NAME,
     };
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -165,6 +281,160 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codex-monitor-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("failed to create temp dir");
         dir
+    }
+
+    #[test]
+    fn lists_codex_projects_with_stable_connectable_ids() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let home = make_temp_dir();
+            let repo = home.join("repo");
+            let state_file = home.join(".codex-global-state.json");
+            let write_project = |name: &str| {
+                let state = serde_json::json!({
+                    "local-projects": {
+                        "saved-id": {"id": "saved-id", "name": name, "rootPaths": [&repo]}
+                    }
+                });
+                std::fs::write(&state_file, state.to_string()).unwrap();
+            };
+            let workspaces = tokio::sync::Mutex::new(std::collections::HashMap::new());
+            let sessions = tokio::sync::Mutex::new(std::collections::HashMap::new());
+            write_project("Official project");
+            let listed =
+                list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), None)
+                    .await;
+            assert_eq!(listed.len(), 1);
+            let project = &listed[0];
+            assert_eq!(project.name, "Official project");
+            assert_eq!(project.path, repo.to_string_lossy());
+            assert!(!project.connected);
+            assert!(project.settings.sidebar_collapsed);
+            assert!(workspaces.lock().await.contains_key(&project.id));
+
+            write_project("Renamed project");
+            let listed =
+                list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), None)
+                    .await;
+            assert_eq!(listed[0].id, project.id);
+            assert_eq!(listed[0].name, "Renamed project");
+            std::fs::write(&state_file, "{").unwrap();
+            let during_write =
+                list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), None)
+                    .await;
+            assert_eq!(during_write[0].id, project.id);
+            let _ = std::fs::remove_dir_all(home);
+        });
+    }
+
+    #[test]
+    fn discovers_and_deduplicates_projects_without_persisting_untouched_entries() {
+        use crate::storage::{read_workspaces, write_workspaces};
+        use crate::types::{WorkspaceEntry, WorkspaceKind, WorkspaceSettings};
+        use serde_json::json;
+        use std::collections::HashMap;
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let home = make_temp_dir();
+            let primary = home.join("primary");
+            let secondary = home.join("secondary");
+            let saved = home.join(".codex-global-state.json");
+            let stored = home.join("workspaces.json");
+            let host = format!("local:{}", home.display());
+            let source = json!({
+                "local-projects": {
+                    "legacy": {"id": "legacy", "name": "Shared project", "rootPaths": [&primary, &secondary]},
+                    "other": {"id": "other", "name": "A discovered project", "rootPaths": [home.join("other")]},
+                    "last": {"id": "last", "name": "Z discovered project", "rootPaths": [home.join("last")]},
+                },
+                "project-order": ["last", "legacy", "other"],
+                "thread-project-assignments": {
+                    "assigned": {"projectKind": "local", "projectId": "legacy"},
+                    "unassigned": {"projectKind": "local", "projectId": "legacy"},
+                },
+                "projectless-thread-ids": ["unassigned"],
+                "app-server-project-id-by-legacy-project-id-by-host": {(host): {"legacy": "canonical"}},
+            }).to_string();
+            std::fs::write(&saved, &source).unwrap();
+            let manual = WorkspaceEntry {
+                id: "manual".to_string(),
+                name: "Monitor name".to_string(),
+                path: secondary.to_string_lossy().into_owned(),
+                kind: WorkspaceKind::Main,
+                parent_id: None,
+                worktree: None,
+                settings: WorkspaceSettings { group_id: Some("group".to_string()), ..Default::default() },
+            };
+            write_workspaces(&stored, std::slice::from_ref(&manual)).unwrap();
+            let workspaces = tokio::sync::Mutex::new(HashMap::new());
+            let sessions = tokio::sync::Mutex::new(HashMap::new());
+
+            let listed = list_workspaces_from_codex_home(&workspaces, &sessions, Some(&stored), Some(&home), None).await;
+            assert_eq!(listed.iter().map(|workspace| workspace.name.as_str()).collect::<Vec<_>>(), ["Monitor name", "Z discovered project", "A discovered project"]);
+            let shared = &listed[0];
+            assert_eq!(shared.id, manual.id);
+            assert_eq!(shared.settings, manual.settings);
+            assert_eq!(shared.codex_projectless_thread_ids, ["unassigned"]);
+            let project = shared.codex_project.as_ref().unwrap();
+            assert!(!project.discovered);
+            assert_eq!(project.ids, ["canonical", "legacy"]);
+            assert_eq!(project.root_paths, [primary.to_string_lossy(), secondary.to_string_lossy()]);
+            assert_eq!(project.thread_ids, ["assigned"]);
+
+            let customized_id = &listed[1].id;
+            {
+                let mut entries = workspaces.lock().await;
+                entries.get_mut(customized_id).unwrap().settings.sidebar_collapsed = false;
+                write_workspaces(&stored, &entries.values().cloned().collect::<Vec<_>>()).unwrap();
+            }
+            let on_disk = read_workspaces(&stored).unwrap();
+            assert_eq!(on_disk.len(), 2);
+            assert!(on_disk.contains_key(&manual.id));
+            assert!(!on_disk[customized_id].settings.sidebar_collapsed);
+            let listed_again = list_workspaces_from_codex_home(&workspaces, &sessions, Some(&stored), Some(&home), None).await;
+            assert_eq!(listed_again.len(), 3);
+            assert!(!listed_again[1].settings.sidebar_collapsed);
+            assert!(listed_again[1].codex_project.as_ref().unwrap().discovered);
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), source);
+            let _ = std::fs::remove_dir_all(home);
+        });
+    }
+
+    #[test]
+    fn trusts_live_projects_and_preserves_ids_for_migrated_projects() {
+        use serde_json::json;
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let home = make_temp_dir();
+            let host = format!("local:{}", home.display());
+            let repo = home.join("repo");
+            let state = json!({
+                "local-projects": {
+                    "legacy": {"id": "legacy", "name": "Old name", "rootPaths": [&repo]},
+                    "deleted": {"id": "deleted", "name": "Deleted", "rootPaths": [home.join("deleted")]},
+                },
+                "app-server-project-id-by-legacy-project-id-by-host": {(host): {"legacy": "canonical"}},
+            });
+            std::fs::write(home.join(".codex-global-state.json"), state.to_string()).unwrap();
+            let workspaces = tokio::sync::Mutex::new(std::collections::HashMap::new());
+            let sessions = tokio::sync::Mutex::new(std::collections::HashMap::new());
+            let legacy = list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), None).await;
+            let legacy_id = &legacy.iter().find(|row| row.name == "Old name").unwrap().id;
+
+            let live = vec![
+                json!({"id":"canonical", "name":"Renamed", "roots":[{"path": &repo}]}),
+                json!({"id":"new", "name":"Added", "roots":[{"path": home.join("new")}]}),
+            ];
+            let listed = list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), Some(live)).await;
+            assert_eq!(listed.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Renamed", "Added"]);
+            assert_eq!(&listed[0].id, legacy_id);
+            assert_eq!(listed[0].codex_project.as_ref().unwrap().ids, ["canonical", "legacy"]);
+            assert_eq!(listed[1].codex_project.as_ref().unwrap().ids, ["new"]);
+
+            let empty = list_workspaces_from_codex_home(&workspaces, &sessions, None, Some(&home), Some(Vec::new())).await;
+            assert!(empty.is_empty());
+            assert!(workspaces.lock().await.is_empty());
+            let _ = std::fs::remove_dir_all(home);
+        });
     }
 
     #[test]

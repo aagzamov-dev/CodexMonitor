@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   MagicSparkleIcon,
   MagicSparkleLoaderIcon,
@@ -15,6 +15,7 @@ import {
 } from "./GitDiffPanel.utils";
 
 type GitDiffModeContentProps = {
+  references?: ReactNode;
   error: string | null | undefined;
   showGitRootPanel: boolean;
   onScanGitRoots?: () => void;
@@ -77,6 +78,7 @@ type GitDiffModeContentProps = {
 };
 
 export function GitDiffModeContent({
+  references,
   error,
   showGitRootPanel,
   onScanGitRoots,
@@ -136,7 +138,7 @@ export function GitDiffModeContent({
   const gitRootTitle = gitRootNotFound
     ? "Git root folder not found."
     : missingRepo
-      ? "This workspace isn't a Git repository yet."
+      ? "No Git repository"
       : "Choose a repo for this workspace.";
   const generateCommitMessageTooltip = "Generate commit message";
   const showWorktreeApplyInUnstaged = showApplyWorktree && unstagedFiles.length > 0;
@@ -244,7 +246,8 @@ export function GitDiffModeContent({
           )}
         </div>
       )}
-      {showGenerateCommitMessage && (
+      {references}
+      {!missingRepo && showGenerateCommitMessage && (
         <div className="commit-message-section">
           <div className="commit-message-input-wrapper">
             <textarea
@@ -287,7 +290,7 @@ export function GitDiffModeContent({
           />
         </div>
       )}
-      {(commitsAhead > 0 || commitsBehind > 0) && !stagedFiles.length && (
+      {!missingRepo && (commitsAhead > 0 || commitsBehind > 0) && !stagedFiles.length && (
         <div className="push-section">
           <div className="push-sync-buttons">
             {commitsBehind > 0 && (
@@ -352,11 +355,11 @@ export function GitDiffModeContent({
         !unstagedFiles.length &&
         commitsAhead === 0 &&
         commitsBehind === 0 && <div className="diff-empty">No changes detected.</div>}
-      {(stagedFiles.length > 0 || unstagedFiles.length > 0) && (
+      {!missingRepo && (stagedFiles.length > 0 || unstagedFiles.length > 0) && (
         <>
           {stagedFiles.length > 0 && (
             <DiffSection
-              title="Staged"
+              title="Staged Changes"
               files={stagedFiles}
               section="staged"
               selectedFiles={selectedFiles}
@@ -376,7 +379,7 @@ export function GitDiffModeContent({
           )}
           {unstagedFiles.length > 0 && (
             <DiffSection
-              title="Unstaged"
+              title="Changes"
               files={unstagedFiles}
               section="unstaged"
               selectedFiles={selectedFiles}

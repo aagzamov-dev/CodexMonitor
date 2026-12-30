@@ -9,7 +9,7 @@ import type {
 } from "../../../types";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
-import { FolderOpen } from "lucide-react";
+import { ChevronDown, FolderOpen, SquarePen } from "lucide-react";
 import { SidebarBottomRail } from "./SidebarBottomRail";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarSearchBar } from "./SidebarSearchBar";
@@ -810,6 +810,10 @@ export const Sidebar = memo(function Sidebar({
     return projects;
   }, [cloneChildIds, groupedWorkspacesForRender]);
 
+  const chatWorkspace = activeWorkspaceId
+    ? workspaces.find((workspace) => workspace.id === activeWorkspaceId)
+    : workspaces.length === 1 ? workspaces[0] : null;
+
   const handleToggleExpanded = useCallback((workspaceId: string) => {
     setExpandedWorkspaces((prev) => {
       const next = new Set(prev);
@@ -873,6 +877,44 @@ export const Sidebar = memo(function Sidebar({
       onDrop={onWorkspaceDrop}
     >
       <div className="sidebar-drag-strip" />
+      <div className="project-navigation">
+        <button className="project-home" onClick={onSelectHome} title="Home">
+          <img src="/app-icon.png" width={22} height={22} alt="" />
+          Codex Monitor
+        </button>
+        {chatWorkspace ? (
+          <button
+            className="project-new-chat"
+            onClick={() => onAddAgent(chatWorkspace)}
+            disabled={deletingWorktreeIds.has(chatWorkspace.id)}
+            title={`New chat in ${chatWorkspace.name}`}
+          >
+            <SquarePen size={16} aria-hidden />
+            New chat
+          </button>
+        ) : workspaces.length > 0 ? (
+          <label className="project-new-chat">
+            <SquarePen size={16} aria-hidden />
+            New chat
+            <ChevronDown size={14} aria-hidden />
+            <select
+              aria-label="New chat in project"
+              value=""
+              onChange={(event) => {
+                const workspace = workspaces.find((item) => item.id === event.target.value);
+                if (workspace) onAddAgent(workspace);
+              }}
+            >
+              <option value="" disabled>Choose a project</option>
+              {workspaces.map((item) => (
+                <option key={item.id} value={item.id} disabled={deletingWorktreeIds.has(item.id)}>
+                  {item.name} · {item.path}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </div>
       <SidebarHeader
         onSelectHome={onSelectHome}
         onAddWorkspace={onAddWorkspace}

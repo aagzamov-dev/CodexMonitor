@@ -31,6 +31,7 @@ type UseMainAppComposerWorkspaceStateArgs = {
   workspace: {
     activeWorkspace: WorkspaceInfo | null;
     activeWorkspaceId: string | null;
+    activeDraftId: string | null;
     isNewAgentDraftMode: boolean;
     startingDraftThreadWorkspaceId: string | null;
     threadsByWorkspace: Record<string, ThreadSummary[]>;
@@ -70,6 +71,7 @@ type UseMainAppComposerWorkspaceStateArgs = {
     addWorktreeAgent: Parameters<typeof useWorkspaceHome>[0]["addWorktreeAgent"];
     connectWorkspace: Parameters<typeof useComposerController>[0]["connectWorkspace"] &
       Parameters<typeof useWorkspaceHome>[0]["connectWorkspace"];
+    startDraftThread?: () => Promise<string | null>;
     startThreadForWorkspace: Parameters<typeof useComposerController>[0]["startThreadForWorkspace"] &
       Parameters<typeof useWorkspaceHome>[0]["startThreadForWorkspace"];
     sendUserMessage: Parameters<typeof useComposerController>[0]["sendUserMessage"];
@@ -112,6 +114,7 @@ export function useMainAppComposerWorkspaceState({
   const {
     activeWorkspace,
     activeWorkspaceId,
+    activeDraftId,
     isNewAgentDraftMode,
     startingDraftThreadWorkspaceId,
     threadsByWorkspace,
@@ -134,6 +137,7 @@ export function useMainAppComposerWorkspaceState({
   const {
     addWorktreeAgent,
     connectWorkspace,
+    startDraftThread,
     startThreadForWorkspace,
     sendUserMessage,
     sendUserMessageToThread,
@@ -223,6 +227,7 @@ export function useMainAppComposerWorkspaceState({
         : null;
 
   const composerState = useComposerController({
+    activeDraftId,
     activeThreadId,
     activeTurnId,
     activeWorkspaceId,
@@ -234,6 +239,7 @@ export function useMainAppComposerWorkspaceState({
     followUpMessageBehavior: settings.followUpMessageBehavior,
     appsEnabled: settings.experimentalAppsEnabled,
     connectWorkspace,
+    startDraftThread,
     startThreadForWorkspace,
     sendUserMessage,
     sendUserMessageToThread,
@@ -264,7 +270,7 @@ export function useMainAppComposerWorkspaceState({
 
   const canInsertComposerText = showWorkspaceHome
     ? Boolean(activeWorkspace)
-    : Boolean(activeThreadId);
+    : Boolean(activeThreadId || activeDraftId);
   const handleInsertComposerText = useComposerInsert({
     isEnabled: canInsertComposerText,
     draftText: showWorkspaceHome ? workspaceHomeState.draft : composerState.activeDraft,

@@ -63,6 +63,17 @@ describe("SettingsAgentsSection", () => {
     cleanup();
   });
 
+  it("shows standalone Codex profiles without role editing actions", () => {
+    const props = baseProps();
+    const profile = props.settings?.agents[0];
+    if (!profile) throw new Error("Missing agent fixture");
+    Object.assign(profile, { standalone: true, managedByApp: false, model: "test-model" });
+    render(<SettingsAgentsSection {...props} />);
+    expect(screen.getByText("test-model")).toBeTruthy();
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
   it("enables create generation only when name is present", () => {
     const props = baseProps();
     render(<SettingsAgentsSection {...props} />);

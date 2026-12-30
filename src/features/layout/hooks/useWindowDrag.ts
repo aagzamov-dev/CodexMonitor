@@ -88,6 +88,7 @@ export function useWindowDrag(targetId: string) {
     const dragZoneSelectors = [
       `#${targetId}`,
       ".main-topbar",
+      ".chat-tabs",
       ".sidebar-drag-strip",
       ".right-panel-drag-strip",
     ] as const;

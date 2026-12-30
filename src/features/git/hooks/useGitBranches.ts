@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BranchInfo, DebugEntry, WorkspaceInfo } from "../../../types";
+import type { BranchInfo, DebugEntry, GitWorktreeInfo, WorkspaceInfo } from "../../../types";
 import {
   checkoutGitHubPullRequest,
   checkoutGitBranch,
@@ -12,74 +12,110 @@ type UseGitBranchesOptions = {
   onDebug?: (entry: DebugEntry) => void;
 };
 
+type GitRepositoryScope = {
+  workspaceId: string | null;
+  gitRoot: string | null;
+};
+
+type GitBranchesState = {
+  repository: GitRepositoryScope | null;
+  branches: BranchInfo[];
+  worktrees: GitWorktreeInfo[];
+  error: string | null;
+};
+
+const emptyState: GitBranchesState = {
+  repository: null,
+  branches: [],
+  worktrees: [],
+  error: null,
+};
+
 export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptions) {
-  const [branches, setBranches] = useState<BranchInfo[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const lastFetchedWorkspaceId = useRef<string | null>(null);
-  const inFlight = useRef(false);
+  const [state, setState] = useState(emptyState);
+  const requestIdRef = useRef(0);
+  const activeRepositoryRef = useRef<GitRepositoryScope | null>(null);
+  const onDebugRef = useRef(onDebug);
 
   const workspaceId = activeWorkspace?.id ?? null;
-  const isConnected = Boolean(activeWorkspace?.connected);
+  const gitRoot = activeWorkspace?.settings.gitRoot ?? null;
+  const repository = useMemo(() => ({ workspaceId, gitRoot }), [workspaceId, gitRoot]);
+
+  useEffect(() => {
+    onDebugRef.current = onDebug;
+  }, [onDebug]);
 
   const refreshBranches = useCallback(async () => {
-    if (!workspaceId || !isConnected) {
-      setBranches([]);
+    if (!repository.workspaceId || activeRepositoryRef.current !== repository) {
       return;
     }
-    if (inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    onDebug?.({
+    const requestId = ++requestIdRef.current;
+    onDebugRef.current?.({
       id: `${Date.now()}-client-branches-list`,
       timestamp: Date.now(),
       source: "client",
       label: "git/branches/list",
-      payload: { workspaceId },
+      payload: { workspaceId: repository.workspaceId },
     });
     try {
-      const response = await listGitBranches(workspaceId);
-      onDebug?.({
+      const response = await listGitBranches(repository.workspaceId);
+      if (requestIdRef.current !== requestId) {
+        return;
+      }
+      onDebugRef.current?.({
         id: `${Date.now()}-server-branches-list`,
         timestamp: Date.now(),
         source: "server",
         label: "git/branches/list response",
         payload: response,
       });
-      const data = response?.branches ?? response?.result?.branches ?? response ?? [];
-      const normalized: BranchInfo[] = Array.isArray(data)
-        ? data.map((item: any) => ({
-            name: String(item?.name ?? ""),
-            lastCommit: Number(item?.lastCommit ?? item?.last_commit ?? 0),
-          }))
+      const entries = Array.isArray(response)
+        ? response
+        : response?.branches ?? response?.result?.branches;
+      const worktrees = Array.isArray(response)
+        ? []
+        : response?.worktrees ?? response?.result?.worktrees;
+      const branches = Array.isArray(entries)
+        ? entries
+            .map((item) => ({
+              name: String(item?.name ?? ""),
+              lastCommit: Number(item?.lastCommit ?? item?.last_commit ?? 0),
+            }))
+            .filter((branch) => branch.name)
         : [];
-      setBranches(normalized.filter((branch) => branch.name));
-      lastFetchedWorkspaceId.current = workspaceId;
-      setError(null);
+      setState({
+        repository,
+        branches,
+        worktrees: Array.isArray(worktrees) ? worktrees : [],
+        error: null,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      onDebug?.({
+      if (requestIdRef.current !== requestId) {
+        return;
+      }
+      const error = err instanceof Error ? err.message : String(err);
+      setState((previous) => ({ ...previous, repository, error }));
+      onDebugRef.current?.({
         id: `${Date.now()}-client-branches-list-error`,
         timestamp: Date.now(),
         source: "error",
         label: "git/branches/list error",
-        payload: err instanceof Error ? err.message : String(err),
+        payload: error,
       });
-    } finally {
-      inFlight.current = false;
     }
-  }, [isConnected, onDebug, workspaceId]);
+  }, [repository]);
 
   useEffect(() => {
-    if (!workspaceId || !isConnected) {
-      return;
-    }
-    if (lastFetchedWorkspaceId.current === workspaceId && branches.length > 0) {
-      return;
-    }
-    refreshBranches();
-  }, [branches.length, isConnected, refreshBranches, workspaceId]);
+    activeRepositoryRef.current = repository;
+    setState(emptyState);
+    void refreshBranches();
+    return () => {
+      activeRepositoryRef.current = null;
+      requestIdRef.current += 1;
+    };
+  }, [repository, refreshBranches]);
 
+  const { branches, worktrees, error } = state.repository === repository ? state : emptyState;
   const recentBranches = useMemo(
     () => branches.slice().sort((a, b) => b.lastCommit - a.lastCommit),
     [branches],
@@ -141,6 +177,7 @@ export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptio
 
   return {
     branches: recentBranches,
+    worktrees,
     error,
     refreshBranches,
     checkoutBranch,

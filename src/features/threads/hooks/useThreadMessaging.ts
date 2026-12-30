@@ -367,7 +367,7 @@ export function useThreadMessaging({
       text: string,
       images: string[] = [],
       appMentions: AppMention[] = [],
-      options?: { sendIntent?: ComposerSendIntent },
+      options?: { sendIntent?: ComposerSendIntent; startDraftThread?: () => Promise<string | null> },
     ): Promise<SendMessageResult> => {
       if (!activeWorkspace) {
         return { status: "blocked" };
@@ -393,7 +393,7 @@ export function useThreadMessaging({
         return { status: "blocked" };
       }
       const finalText = promptExpansion?.expanded ?? messageText;
-      const threadId = await ensureThreadForActiveWorkspace();
+      const threadId = await (options?.startDraftThread ?? ensureThreadForActiveWorkspace)();
       if (!threadId) {
         return { status: "blocked" };
       }

@@ -21,7 +21,6 @@ describe("useThreadListActions", () => {
     const fresh = [workspace("one", true), workspace("two", false), workspace("three", true)];
     const refreshWorkspaces = vi.fn(async () => fresh);
     const listThreadsForWorkspaces = vi.fn(async () => {});
-    const resetWorkspaceThreads = vi.fn();
 
     const { result } = renderHook(() =>
       useThreadListActions({
@@ -30,7 +29,6 @@ describe("useThreadListActions", () => {
         workspaces: stale,
         refreshWorkspaces,
         listThreadsForWorkspaces,
-        resetWorkspaceThreads,
       }),
     );
 
@@ -39,9 +37,6 @@ describe("useThreadListActions", () => {
     });
 
     expect(refreshWorkspaces).toHaveBeenCalledTimes(1);
-    expect(resetWorkspaceThreads).toHaveBeenCalledTimes(2);
-    expect(resetWorkspaceThreads).toHaveBeenNthCalledWith(1, "one");
-    expect(resetWorkspaceThreads).toHaveBeenNthCalledWith(2, "three");
     expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1);
     expect(listThreadsForWorkspaces).toHaveBeenCalledWith([fresh[0], fresh[2]]);
   });
@@ -50,7 +45,6 @@ describe("useThreadListActions", () => {
     const current = [workspace("one", true), workspace("two", false)];
     const refreshWorkspaces = vi.fn(async () => undefined);
     const listThreadsForWorkspaces = vi.fn(async () => {});
-    const resetWorkspaceThreads = vi.fn();
 
     const { result } = renderHook(() =>
       useThreadListActions({
@@ -59,7 +53,6 @@ describe("useThreadListActions", () => {
         workspaces: current,
         refreshWorkspaces,
         listThreadsForWorkspaces,
-        resetWorkspaceThreads,
       }),
     );
 
@@ -68,8 +61,6 @@ describe("useThreadListActions", () => {
     });
 
     expect(refreshWorkspaces).toHaveBeenCalledTimes(1);
-    expect(resetWorkspaceThreads).toHaveBeenCalledTimes(1);
-    expect(resetWorkspaceThreads).toHaveBeenCalledWith("one");
     expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1);
     expect(listThreadsForWorkspaces).toHaveBeenCalledWith([current[0]]);
   });

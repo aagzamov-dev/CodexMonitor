@@ -531,12 +531,9 @@ export const useSettingsServerSection = ({
   };
 
   useEffect(() => {
-    if (!mobilePlatform) {
-      return;
-    }
     setMobileConnectStatusText(null);
     setMobileConnectStatusError(false);
-  }, [mobilePlatform, remoteHostDraft, remoteTokenDraft]);
+  }, [appSettings.backendMode, remoteHostDraft, remoteTokenDraft]);
 
   const handleRefreshTailscaleStatus = useCallback(() => {
     void (async () => {

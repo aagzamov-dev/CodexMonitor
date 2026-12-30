@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceInfo } from "../../../types";
 
 const STARTING_DRAFT_CLEAR_MS = 1500;
 const STARTING_DRAFT_FALLBACK_MS = 4000;
+
+type DraftSelection = { workspaceId: string; draftId: string };
+type StartingDraft = { workspaceId: string; draftId: string | null };
 
 type UseNewAgentDraftOptions = {
   activeWorkspace: WorkspaceInfo | null;
@@ -17,12 +20,10 @@ export function useNewAgentDraft({
 }: UseNewAgentDraftOptions) {
   const clearStartingTimeoutRef = useRef<number | null>(null);
   const draftStartChainByWorkspaceRef = useRef<Record<string, Promise<void>>>({});
-  const [newAgentDraftWorkspaceId, setNewAgentDraftWorkspaceId] = useState<string | null>(
-    null,
-  );
-  const [startingDraftThreadWorkspaceId, setStartingDraftThreadWorkspaceId] = useState<
-    string | null
-  >(null);
+  const [selectedDraft, setSelectedDraft] = useState<DraftSelection | null>(null);
+  const selectedDraftRef = useRef<DraftSelection | null>(null);
+  const [pendingDrafts, setPendingDrafts] = useState<ReadonlySet<string>>(new Set());
+  const [startingDraft, setStartingDraft] = useState<StartingDraft | null>(null);
 
   const clearStartingTimeout = useCallback(() => {
     if (clearStartingTimeoutRef.current !== null) {
@@ -33,8 +34,9 @@ export function useNewAgentDraft({
 
   const clearDraftState = useCallback(() => {
     clearStartingTimeout();
-    setNewAgentDraftWorkspaceId(null);
-    setStartingDraftThreadWorkspaceId(null);
+    selectedDraftRef.current = null;
+    setSelectedDraft(null);
+    setStartingDraft(null);
   }, [clearStartingTimeout]);
 
   useEffect(() => () => clearStartingTimeout(), [clearStartingTimeout]);
@@ -44,13 +46,14 @@ export function useNewAgentDraft({
       clearDraftState();
       return;
     }
-    if (activeThreadId && newAgentDraftWorkspaceId === activeWorkspaceId) {
-      setNewAgentDraftWorkspaceId(null);
+    if (activeThreadId && selectedDraft?.workspaceId === activeWorkspaceId) {
+      selectedDraftRef.current = null;
+      setSelectedDraft(null);
       clearStartingTimeout();
       clearStartingTimeoutRef.current = window.setTimeout(() => {
         clearStartingTimeoutRef.current = null;
-        setStartingDraftThreadWorkspaceId((current) =>
-          current === activeWorkspaceId ? null : current,
+        setStartingDraft((current) =>
+          current?.workspaceId === activeWorkspaceId ? null : current,
         );
       }, STARTING_DRAFT_CLEAR_MS);
     }
@@ -59,38 +62,52 @@ export function useNewAgentDraft({
     activeWorkspaceId,
     clearDraftState,
     clearStartingTimeout,
-    newAgentDraftWorkspaceId,
+    selectedDraft,
   ]);
 
-  const isDraftModeForActiveWorkspace = useMemo(
-    () =>
-      Boolean(
-        activeWorkspaceId &&
-          !activeThreadId &&
-          newAgentDraftWorkspaceId === activeWorkspaceId,
-      ),
-    [activeThreadId, activeWorkspaceId, newAgentDraftWorkspaceId],
-  );
+  const activeDraftId = !activeThreadId && selectedDraft && selectedDraft.workspaceId === activeWorkspaceId
+    ? selectedDraft.draftId
+    : null;
 
-  const startNewAgentDraft = useCallback((workspaceId: string) => {
+  const startNewAgentDraft = useCallback((workspaceId: string, draftId: string = crypto.randomUUID()) => {
     clearStartingTimeout();
-    setNewAgentDraftWorkspaceId(workspaceId);
-    setStartingDraftThreadWorkspaceId(null);
+    const draft = { workspaceId, draftId };
+    selectedDraftRef.current = draft;
+    setSelectedDraft(draft);
+    setStartingDraft(null);
   }, [clearStartingTimeout]);
+
+  const isDraftSelected = useCallback(
+    (draftId: string) => selectedDraftRef.current?.draftId === draftId,
+    [],
+  );
 
   const clearDraftStateIfDifferentWorkspace = useCallback(
     (workspaceId: string) => {
-      if (workspaceId !== newAgentDraftWorkspaceId) {
+      if (workspaceId !== selectedDraftRef.current?.workspaceId) {
         clearDraftState();
       }
     },
-    [clearDraftState, newAgentDraftWorkspaceId],
+    [clearDraftState],
   );
 
   const runWithDraftStart = useCallback(
     async (runner: () => Promise<void>) => {
       const shouldMarkStarting = Boolean(activeWorkspace && !activeThreadId);
       const draftWorkspaceId = activeWorkspace?.id ?? null;
+      if (activeDraftId && draftWorkspaceId) {
+        setPendingDrafts((previous) => new Set(previous).add(activeDraftId));
+        try {
+          await runner();
+        } finally {
+          setPendingDrafts((previous) => {
+            const next = new Set(previous);
+            next.delete(activeDraftId);
+            return next;
+          });
+        }
+        return;
+      }
       if (shouldMarkStarting && draftWorkspaceId) {
         const previous = draftStartChainByWorkspaceRef.current[draftWorkspaceId] ?? Promise.resolve();
         const current = previous
@@ -98,20 +115,21 @@ export function useNewAgentDraft({
             // Keep the chain alive even if a previous send fails.
           })
           .then(async () => {
-            setStartingDraftThreadWorkspaceId(draftWorkspaceId);
+            const starting = { workspaceId: draftWorkspaceId, draftId: activeDraftId };
+            setStartingDraft(starting);
             try {
               await runner();
               clearStartingTimeout();
               clearStartingTimeoutRef.current = window.setTimeout(() => {
                 clearStartingTimeoutRef.current = null;
-                setStartingDraftThreadWorkspaceId((value) =>
-                  value === draftWorkspaceId ? null : value,
+                setStartingDraft((value) =>
+                  value === starting ? null : value,
                 );
               }, STARTING_DRAFT_FALLBACK_MS);
             } catch (error) {
               clearStartingTimeout();
-              setStartingDraftThreadWorkspaceId((value) =>
-                value === draftWorkspaceId ? null : value,
+              setStartingDraft((value) =>
+                value === starting ? null : value,
               );
               throw error;
             }
@@ -128,13 +146,18 @@ export function useNewAgentDraft({
 
       await runner();
     },
-    [activeThreadId, activeWorkspace, clearStartingTimeout],
+    [activeDraftId, activeThreadId, activeWorkspace, clearStartingTimeout],
   );
 
   return {
-    newAgentDraftWorkspaceId,
-    startingDraftThreadWorkspaceId,
-    isDraftModeForActiveWorkspace,
+    newAgentDraftWorkspaceId: selectedDraft?.workspaceId ?? null,
+    startingDraftThreadWorkspaceId: activeDraftId
+      ? pendingDrafts.has(activeDraftId) ? activeWorkspaceId : null
+      : startingDraft?.workspaceId ?? null,
+    pendingDrafts,
+    isDraftModeForActiveWorkspace: activeDraftId !== null,
+    activeDraftId,
+    isDraftSelected,
     startNewAgentDraft,
     clearDraftState,
     clearDraftStateIfDifferentWorkspace,

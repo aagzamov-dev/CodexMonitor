@@ -68,6 +68,21 @@ const baseProps = {
 };
 
 describe("GitDiffPanel", () => {
+  it("collapses unstaged changes independently of staged files", () => {
+    const file = { path: "a.ts", status: "M", additions: 1, deletions: 0 };
+    const { container } = render(
+      <GitDiffPanel {...baseProps} stagedFiles={[file]} unstagedFiles={[{ ...file, path: "b.ts" }]} />,
+    );
+    const panel = within(container);
+    const toggle = panel.getByRole("button", { name: "Changes" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.getByText("a")).toBeTruthy();
+    expect(panel.queryByText("b")).toBeNull();
+    fireEvent.click(toggle);
+    expect(panel.getByText("b")).toBeTruthy();
+  });
+
   it("shows an initialize git button when the repo is missing", () => {
     const onInitGitRepo = vi.fn();
     const { container } = render(
@@ -78,9 +93,53 @@ describe("GitDiffPanel", () => {
       />,
     );
 
+    expect(within(container).queryByText("not a git repository")).toBeNull();
+    expect(within(container).queryByRole("button", { name: "Fetch remote" })).toBeNull();
     const initButton = within(container).getByRole("button", { name: "Initialize Git" });
     fireEvent.click(initButton);
     expect(onInitGitRepo).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes active, available and occupied branches and opens linked worktrees", async () => {
+    const checkout = vi.fn().mockResolvedValue(undefined);
+    const open = vi.fn();
+    const refresh = vi.fn();
+    const { container } = render(
+      <GitDiffPanel {...baseProps} repository={{
+        branches: ["main", "feature", "topic"].map(name => ({ name, lastCommit: 1 })),
+        worktrees: [
+          { path: "/code/project", branch: "main", isCurrent: true },
+          { path: "/code/linked", branch: "topic", isCurrent: false },
+        ],
+        onCheckout: checkout,
+        onOpenWorktree: open,
+        onRefresh: refresh,
+      }} />,
+    );
+    const panel = within(container);
+    fireEvent.click(panel.getByRole("button", { name: "Branches" }));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(panel.getByRole("button", { name: "Current branch main" }).hasAttribute("disabled")).toBe(true);
+    expect(panel.getByRole("button", { name: "Checked out in linked" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(panel.getByRole("button", { name: "Check out feature" }));
+    await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature"));
+    fireEvent.click(panel.getByRole("button", { name: "Worktrees" }));
+    fireEvent.click(panel.getByRole("button", { name: "Open worktree linked" }));
+    expect(open).toHaveBeenCalledWith("/code/linked");
+  });
+
+  it("shows repository controls even when the branch is named unknown", () => {
+    const { container } = render(
+      <GitDiffPanel {...baseProps} branchName="unknown" repository={{
+        branches: [], worktrees: [], onRefresh: vi.fn(), onOpenWorktree: vi.fn(),
+      }} />,
+    );
+    expect(within(container).getByRole("button", { name: "Worktrees" })).toBeTruthy();
+  });
+
+  it("keeps unexpected Git errors visible", () => {
+    const { container } = render(<GitDiffPanel {...baseProps} error="Permission denied" />);
+    expect(within(container).getByText("Permission denied")).toBeTruthy();
   });
 
   it("does not show initialize git when the git root path is invalid", () => {

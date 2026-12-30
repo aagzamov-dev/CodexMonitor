@@ -343,6 +343,13 @@ pub(super) async fn get_git_status_inner(
         .head()
         .ok()
         .and_then(|head| head.shorthand().map(|s| s.to_string()))
+        .or_else(|| {
+            repo.find_reference("HEAD").ok().and_then(|head| {
+                head.symbolic_target()?
+                    .strip_prefix("refs/heads/")
+                    .map(str::to_owned)
+            })
+        })
         .unwrap_or_else(|| "unknown".to_string());
 
     let mut status_options = StatusOptions::new();

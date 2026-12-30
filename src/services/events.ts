@@ -86,6 +86,8 @@ function createEventHub<T>(eventName: string) {
   return { subscribe };
 }
 
+export const subscribeRemoteBackendDisconnected =
+  createEventHub<void>("remote-backend-disconnected").subscribe;
 const appServerHub = createEventHub<AppServerEvent>("app-server-event");
 const dictationDownloadHub = createEventHub<DictationModelStatus>("dictation-download");
 const dictationEventHub = createEventHub<DictationEvent>("dictation-event");

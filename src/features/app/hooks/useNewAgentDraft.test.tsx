@@ -86,3 +86,20 @@ describe("useNewAgentDraft", () => {
     expect(runner).toHaveBeenCalledTimes(2);
   });
 });
+
+it("locks only the sending draft until its thread starts, including after reselection", async () => {
+  const { result } = renderHook(() => useNewAgentDraft({
+    activeWorkspace: workspace, activeWorkspaceId: workspace.id, activeThreadId: null,
+  }));
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  act(() => result.current.startNewAgentDraft(workspace.id, "a"));
+  act(() => { void result.current.runWithDraftStart(() => pending); });
+  expect(result.current.startingDraftThreadWorkspaceId).toBe(workspace.id);
+  act(() => result.current.startNewAgentDraft(workspace.id, "b"));
+  expect(result.current.startingDraftThreadWorkspaceId).toBeNull();
+  act(() => result.current.startNewAgentDraft(workspace.id, "a"));
+  expect(result.current.startingDraftThreadWorkspaceId).toBe(workspace.id);
+  await act(async () => finish());
+  expect(result.current.startingDraftThreadWorkspaceId).toBeNull();
+});

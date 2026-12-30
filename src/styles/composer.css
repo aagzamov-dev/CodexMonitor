@@ -1015,3 +1015,16 @@
     font-size: 12px;
   }
 }
+
+.thread-writer-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.thread-writer-notice button {
+  flex-shrink: 0;
+}

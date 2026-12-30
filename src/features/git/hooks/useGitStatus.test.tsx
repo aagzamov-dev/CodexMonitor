@@ -41,7 +41,7 @@ describe("useGitStatus", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it("polls on interval and updates status", async () => {
@@ -76,10 +76,46 @@ describe("useGitStatus", () => {
     unmount();
   });
 
-  it("refresh triggers a new fetch", async () => {
+  it("lets a slow status request finish before polling again", async () => {
     const getGitStatusMock = vi.mocked(getGitStatus);
+    let resolveStatus!: (status: ReturnType<typeof makeStatus>) => void;
+    const pendingStatus = new Promise<ReturnType<typeof makeStatus>>((resolve) => {
+      resolveStatus = resolve;
+    });
     getGitStatusMock
-      .mockResolvedValueOnce(makeStatus("main", 1, 0))
+      .mockReturnValueOnce(pendingStatus)
+      .mockResolvedValue(makeStatus("next", 3, 4));
+
+    const { result } = renderHook(() => useGitStatus(workspace));
+
+    await act(async () => {
+      vi.advanceTimersByTime(6000);
+    });
+
+    expect(getGitStatusMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveStatus(makeStatus("slow", 2, 1));
+    });
+
+    expect(result.current.status.branchName).toBe("slow");
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+
+    expect(getGitStatusMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status.branchName).toBe("next");
+  });
+
+  it("manual refresh supersedes an in-flight poll", async () => {
+    const getGitStatusMock = vi.mocked(getGitStatus);
+    let resolvePoll!: (status: ReturnType<typeof makeStatus>) => void;
+    const pendingPoll = new Promise<ReturnType<typeof makeStatus>>((resolve) => {
+      resolvePoll = resolve;
+    });
+    getGitStatusMock
+      .mockReturnValueOnce(pendingPoll)
       .mockResolvedValueOnce(makeStatus("manual", 5, 6));
 
     const { result, unmount } = renderHook(
@@ -87,18 +123,18 @@ describe("useGitStatus", () => {
       { initialProps: { active: workspace } },
     );
     await act(async () => {
-      await Promise.resolve();
-    });
-
-    expect(result.current.status.branchName).toBe("main");
-
-    await act(async () => {
       await result.current.refresh();
     });
 
     expect(getGitStatusMock).toHaveBeenCalledTimes(2);
     expect(result.current.status.branchName).toBe("manual");
     expect(result.current.status.totalAdditions).toBe(5);
+
+    await act(async () => {
+      resolvePoll(makeStatus("older", 1, 0));
+    });
+
+    expect(result.current.status.branchName).toBe("manual");
 
     unmount();
   });
@@ -153,6 +189,58 @@ describe("useGitStatus", () => {
 
     expect(result.current.status.branchName).toBe("secondary");
 
+    unmount();
+  });
+
+  it("ignores a refresh captured before switching workspaces", async () => {
+    const getGitStatusMock = vi.mocked(getGitStatus);
+    let resolveStatus!: (status: ReturnType<typeof makeStatus>) => void;
+    const pendingStatus = new Promise<ReturnType<typeof makeStatus>>((resolve) => {
+      resolveStatus = resolve;
+    });
+    getGitStatusMock
+      .mockResolvedValueOnce(makeStatus("primary"))
+      .mockReturnValueOnce(pendingStatus)
+      .mockResolvedValue(makeStatus("updated"));
+
+    const { result, rerender } = renderHook(
+      ({ active }) => useGitStatus(active),
+      { initialProps: { active: workspace } },
+    );
+    const refreshPrimary = result.current.refresh;
+
+    rerender({ active: secondaryWorkspace });
+    await act(async () => {
+      await refreshPrimary();
+      resolveStatus(makeStatus("secondary"));
+    });
+
+    expect(result.current.status.branchName).toBe("secondary");
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+
+    expect(getGitStatusMock.mock.calls).toEqual([
+      [workspace.id],
+      [secondaryWorkspace.id],
+      [secondaryWorkspace.id],
+    ]);
+    expect(result.current.status.branchName).toBe("updated");
+  });
+
+  it("drops cached changes when a project stops being a Git repository", async () => {
+    const missing = "could not find repository at '/tmp/project'; class=Repository (6); code=NotFound (-3)";
+    vi.mocked(getGitStatus)
+      .mockResolvedValueOnce({ ...makeStatus("main"), stagedFiles: [
+        { path: "file.ts", status: "M", additions: 1, deletions: 0 },
+      ] })
+      .mockRejectedValueOnce(new Error(missing));
+    const { result, unmount } = renderHook(() => useGitStatus(workspace));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.status.stagedFiles).toHaveLength(1);
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.status).toMatchObject({ stagedFiles: [], branchName: "", error: missing });
     unmount();
   });
 

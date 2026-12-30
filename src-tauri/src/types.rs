@@ -261,6 +261,12 @@ pub(crate) struct WorkspaceEntry {
     pub(crate) settings: WorkspaceSettings,
 }
 
+pub(crate) const DISCOVERED_CODEX_PROJECT_ID_PREFIX: &str = "codex-project-";
+
+pub(crate) fn is_discovered_workspace_id(id: &str) -> bool {
+    id.starts_with(DISCOVERED_CODEX_PROJECT_ID_PREFIX)
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub(crate) struct WorkspaceInfo {
     pub(crate) id: String,
@@ -275,6 +281,27 @@ pub(crate) struct WorkspaceInfo {
     pub(crate) worktree: Option<WorktreeInfo>,
     #[serde(default)]
     pub(crate) settings: WorkspaceSettings,
+    #[serde(
+        default,
+        rename = "codexProject",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) codex_project: Option<CodexProjectInfo>,
+    #[serde(
+        default,
+        rename = "codexProjectlessThreadIds",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) codex_projectless_thread_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CodexProjectInfo {
+    pub(crate) ids: Vec<String>,
+    pub(crate) root_paths: Vec<String>,
+    pub(crate) thread_ids: Vec<String>,
+    pub(crate) discovered: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -311,7 +338,7 @@ pub(crate) struct WorkspaceGroup {
     pub(crate) copies_folder: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WorkspaceSettings {
     #[serde(default, rename = "sidebarCollapsed")]
     pub(crate) sidebar_collapsed: bool,
@@ -333,7 +360,16 @@ pub(crate) struct WorkspaceSettings {
     pub(crate) worktrees_folder: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+impl WorkspaceSettings {
+    pub(crate) fn for_discovered_project() -> Self {
+        Self {
+            sidebar_collapsed: true,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub(crate) struct LaunchScriptEntry {
     pub(crate) id: String,
     pub(crate) script: String,

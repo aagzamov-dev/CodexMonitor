@@ -149,8 +149,7 @@ export function useThreadTurnEvents({
 
       const customName = getCustomName(workspaceId, threadId);
       if (!customName) {
-        const preview = asString(thread.preview).trim();
-        const name = clampThreadName(preview);
+        const name = clampThreadName(asString(thread.name)) ?? clampThreadName(asString(thread.preview));
         if (name) {
           dispatch({ type: "setThreadName", workspaceId, threadId, name });
         }

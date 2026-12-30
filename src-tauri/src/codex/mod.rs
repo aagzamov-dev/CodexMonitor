@@ -94,6 +94,7 @@ pub(crate) async fn start_thread(
 pub(crate) async fn resume_thread(
     workspace_id: String,
     thread_id: String,
+    recent_turns: Option<bool>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Value, String> {
@@ -102,16 +103,22 @@ pub(crate) async fn resume_thread(
             &*state,
             app,
             "resume_thread",
-            json!({ "workspaceId": workspace_id, "threadId": thread_id }),
+            json!({ "workspaceId": workspace_id, "threadId": thread_id, "recentTurns": recent_turns }),
         )
         .await;
     }
 
-    codex_core::resume_thread_core(&state.sessions, workspace_id, thread_id).await
+    codex_core::resume_thread_core(
+        &state.sessions,
+        workspace_id,
+        thread_id,
+        recent_turns.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
-pub(crate) async fn read_thread(
+pub(crate) async fn release_thread(
     workspace_id: String,
     thread_id: String,
     state: State<'_, AppState>,
@@ -121,13 +128,35 @@ pub(crate) async fn read_thread(
         return remote_backend::call_remote(
             &*state,
             app,
-            "read_thread",
+            "release_thread",
             json!({ "workspaceId": workspace_id, "threadId": thread_id }),
         )
         .await;
     }
 
-    codex_core::read_thread_core(&state.sessions, workspace_id, thread_id).await
+    codex_core::release_thread_core(&state.sessions, workspace_id, thread_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn read_thread(
+    workspace_id: String,
+    thread_id: String,
+    include_turns: Option<bool>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Value, String> {
+    let include_turns = include_turns.unwrap_or(false);
+    if remote_backend::is_remote_mode(&*state).await {
+        return remote_backend::call_remote(
+            &*state,
+            app,
+            "read_thread",
+            json!({ "workspaceId": workspace_id, "threadId": thread_id, "includeTurns": include_turns }),
+        )
+        .await;
+    }
+
+    codex_core::read_thread_core(&state.sessions, workspace_id, thread_id, include_turns).await
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GitFileStatus, WorkspaceInfo } from "../../../types";
+import { isMissingRepo } from "../utils/repoErrors";
 import { getGitStatus } from "../../../services/tauri";
 
 type GitStatusState = {
@@ -26,31 +27,22 @@ const REFRESH_INTERVAL_MS = 3000;
 export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
   const [status, setStatus] = useState<GitStatusState>(emptyStatus);
   const requestIdRef = useRef(0);
+  const pendingRequestIdsRef = useRef(new Set<number>());
   const workspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
   const cachedStatusRef = useRef<Map<string, GitStatusState>>(new Map());
   const workspaceId = activeWorkspace?.id ?? null;
 
-  const resolveBranchName = useCallback(
-    (incoming: string | undefined, cached: GitStatusState | undefined) => {
-      const trimmed = incoming?.trim();
-      if (trimmed && trimmed !== "unknown") {
-        return trimmed;
-      }
-      const cachedBranch = cached?.branchName?.trim();
-      return cachedBranch && cachedBranch !== "unknown"
-        ? cachedBranch
-        : trimmed ?? "";
-    },
-    [],
-  );
-
   const refresh = useCallback(() => {
+    if (workspaceIdRef.current !== workspaceId) {
+      return;
+    }
     if (!workspaceId) {
       setStatus(emptyStatus);
       return;
     }
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
+    pendingRequestIdsRef.current.add(requestId);
     return getGitStatus(workspaceId)
       .then((data) => {
         if (
@@ -60,7 +52,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
           return;
         }
         const cached = cachedStatusRef.current.get(workspaceId);
-        const resolvedBranchName = resolveBranchName(data.branchName, cached);
+        const resolvedBranchName = data.branchName?.trim() || cached?.branchName || "";
         const nextStatus = {
           ...data,
           branchName: resolvedBranchName,
@@ -70,7 +62,6 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
         cachedStatusRef.current.set(workspaceId, nextStatus);
       })
       .catch((err) => {
-        console.error("Failed to load git status", err);
         if (
           requestIdRef.current !== requestId ||
           workspaceIdRef.current !== workspaceId
@@ -78,18 +69,28 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
           return;
         }
         const message = err instanceof Error ? err.message : String(err);
+        if (isMissingRepo(message)) {
+          cachedStatusRef.current.delete(workspaceId);
+          setStatus({ ...emptyStatus, error: message });
+          return;
+        }
+        console.error("Failed to load git status", err);
         const cached = cachedStatusRef.current.get(workspaceId);
         const nextStatus = cached
           ? { ...cached, error: message }
           : { ...emptyStatus, branchName: "unknown", error: message };
         setStatus(nextStatus);
+      })
+      .finally(() => {
+        pendingRequestIdsRef.current.delete(requestId);
       });
-  }, [resolveBranchName, workspaceId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     if (workspaceIdRef.current !== workspaceId) {
       workspaceIdRef.current = workspaceId;
       requestIdRef.current += 1;
+      pendingRequestIdsRef.current.clear();
       if (!workspaceId) {
         setStatus(emptyStatus);
         return;
@@ -106,7 +107,9 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null) {
     }
 
     const fetchStatus = () => {
-      refresh()?.catch(() => {});
+      if (pendingRequestIdsRef.current.size === 0) {
+        refresh()?.catch(() => {});
+      }
     };
 
     fetchStatus();

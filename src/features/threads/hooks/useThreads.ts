@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import * as Sentry from "@sentry/react";
 import type {
   CollabAgentRef,
+  ConversationItem,
   CustomPromptOption,
   DebugEntry,
   ServiceTier,
@@ -9,6 +10,7 @@ import type {
   WorkspaceInfo,
 } from "@/types";
 import { CHAT_SCROLLBACK_DEFAULT } from "@utils/chatScrollback";
+import { buildItemsFromThread, prepareThreadItems } from "@utils/threadItems";
 import { useAppServerEvents } from "@app/hooks/useAppServerEvents";
 import { initialState, threadReducer } from "./useThreadsReducer";
 import { useThreadStorage } from "./useThreadStorage";
@@ -27,6 +29,8 @@ import { useDetachedReviewTracking } from "./useDetachedReviewTracking";
 import {
   archiveThread as archiveThreadService,
   readThread as readThreadService,
+  readThreadHistory,
+  releaseThread,
   setThreadName as setThreadNameService,
 } from "@services/tauri";
 import {
@@ -42,6 +46,7 @@ import { getSubagentDescendantThreadIds } from "@threads/utils/subagentTree";
 
 type UseThreadsOptions = {
   activeWorkspace: WorkspaceInfo | null;
+  connectOnSelect?: (workspaceId: string) => Promise<void> | undefined;
   onWorkspaceConnected: (id: string) => void;
   onDebug?: (entry: DebugEntry) => void;
   ensureWorkspaceRuntimeCodexArgs?: (
@@ -73,9 +78,14 @@ function buildWorkspaceThreadKey(workspaceId: string, threadId: string) {
 }
 
 const CASCADE_ARCHIVE_SKIP_TTL_MS = 120_000;
+const SAVED_HISTORY_FALLBACK_DELAY_MS = 250;
+
+type ThreadOpening = { historyTimer?: ReturnType<typeof setTimeout> };
+type ThreadHistoryHydration = symbol | "complete" | "needs-read";
 
 export function useThreads({
   activeWorkspace,
+  connectOnSelect,
   onWorkspaceConnected,
   onDebug,
   ensureWorkspaceRuntimeCodexArgs,
@@ -557,11 +567,128 @@ export function useThreads({
 
   useAppServerEvents(handlers);
 
+  const opening = useRef(new Map<string, ThreadOpening>());
+  const pendingClose = useRef(new Map<string, string>());
+  const releases = useRef(new Map<string, Promise<void>>());
+  const fallbackReads = useRef(new Map<string, Promise<ConversationItem[] | null>>());
+  const historyHydrations = useRef(new Map<string, ThreadHistoryHydration>());
+  const closedHistoryThreads = useRef(new Set<string>());
+  const historyMounted = useRef(true);
+  const [savedHistoryByThread, setSavedHistoryByThread] = useState<
+    Record<string, ConversationItem[]>
+  >({});
+  const clearSavedHistory = useCallback((threadIds: string[]) => {
+    setSavedHistoryByThread(previous => {
+      if (!threadIds.some(threadId => threadId in previous)) return previous;
+      const next = { ...previous };
+      for (const threadId of threadIds) delete next[threadId];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const hydrated = Object.keys(savedHistoryByThread).filter(threadId =>
+      loadedThreadsRef.current[threadId] || state.itemsByThread[threadId]?.length,
+    );
+    if (hydrated.length > 0) clearSavedHistory(hydrated);
+  }, [clearSavedHistory, savedHistoryByThread, state.itemsByThread, state.threadResumeLoadingById]);
+
+  useEffect(() => {
+    historyMounted.current = true;
+    const openings = opening.current;
+    const reads = fallbackReads.current;
+    const hydrations = historyHydrations.current;
+    return () => {
+      historyMounted.current = false;
+      for (const request of openings.values()) clearTimeout(request.historyTimer);
+      openings.clear();
+      reads.clear();
+      hydrations.clear();
+    };
+  }, []);
+
+  const readSavedThreadHistory = useCallback(async (workspaceId: string, threadId: string) => {
+    try {
+      const response = await readThreadHistory(workspaceId, threadId);
+      const thread = response && typeof response === "object"
+        ? extractThreadFromResponse(response as Record<string, unknown>)
+        : null;
+      return thread?.id === threadId ? buildItemsFromThread(thread) : null;
+    } catch (error) {
+      onDebug?.({
+        id: `${Date.now()}-thread-history-read-error`,
+        timestamp: Date.now(),
+        source: "error",
+        label: "thread/read history error",
+        payload: String(error),
+      });
+      return null;
+    }
+  }, [onDebug]);
+
+  const loadSavedThreadHistory = useCallback((workspaceId: string, threadId: string) => {
+    if (closedHistoryThreads.current.has(threadId) || fallbackReads.current.has(threadId) ||
+      loadedThreadsRef.current[threadId] ||
+      itemsByThreadRef.current[threadId]?.length) {
+      return;
+    }
+    const read = readSavedThreadHistory(workspaceId, threadId);
+    fallbackReads.current.set(threadId, read);
+    void read.then(items => {
+      if (fallbackReads.current.get(threadId) !== read) return;
+      if (items && !loadedThreadsRef.current[threadId]) {
+        setSavedHistoryByThread(previous => ({ ...previous, [threadId]: items }));
+      }
+      // A partial resume can reuse this read even if the history arrived first.
+      if (!items || !opening.current.has(threadId)) fallbackReads.current.delete(threadId);
+    });
+  }, [readSavedThreadHistory]);
+
+  const handleThreadResumeSnapshot = useCallback(
+    (workspaceId: string, threadId: string, hasEarlierTurns: boolean, didHydrate: boolean) => {
+      if (!historyMounted.current) return;
+      if (closedHistoryThreads.current.has(threadId)) {
+        if (didHydrate) historyHydrations.current.set(threadId, hasEarlierTurns ? "needs-read" : "complete");
+        return;
+      }
+      const previousHydration = historyHydrations.current.get(threadId);
+      if (!didHydrate && (!hasEarlierTurns || previousHydration === "complete" ||
+        typeof previousHydration === "symbol")) return;
+      const fallback = fallbackReads.current.get(threadId);
+      fallbackReads.current.delete(threadId);
+      if (!hasEarlierTurns) {
+        historyHydrations.current.set(threadId, "complete");
+        clearSavedHistory([threadId]);
+        return;
+      }
+
+      const hydration = Symbol();
+      historyHydrations.current.set(threadId, hydration);
+      void (async () => {
+        let items = await (fallback ?? readSavedThreadHistory(workspaceId, threadId));
+        if (historyHydrations.current.get(threadId) !== hydration) return;
+        if (!items) items = await readSavedThreadHistory(workspaceId, threadId);
+        if (historyHydrations.current.get(threadId) !== hydration) return;
+        if (!items) {
+          historyHydrations.current.set(threadId, "needs-read");
+          return;
+        }
+        historyHydrations.current.set(threadId, "complete");
+        dispatch({ type: "prependThreadHistory", threadId, items });
+        clearSavedHistory([threadId]);
+      })();
+    },
+    [clearSavedHistory, readSavedThreadHistory],
+  );
+
   const {
+    readOnlyThreads,
+    isThreadResumePending,
     startThreadForWorkspace: startThreadForWorkspaceInternal,
     forkThreadForWorkspace,
     resumeThreadForWorkspace,
-    refreshThread,
+    resumeThreadWithSnapshot,
+    refreshThread: refreshThreadInternal,
     resetWorkspaceThreads,
     listThreadsForWorkspaces,
     listThreadsForWorkspace,
@@ -586,7 +713,13 @@ export function useThreads({
     updateThreadParent,
     onSubagentThreadDetected,
     onThreadCodexMetadataDetected,
+    onThreadResumeSnapshot: handleThreadResumeSnapshot,
   });
+
+  const refreshThread = useCallback((workspaceId: string, threadId: string) => {
+    if (!isThreadResumePending(threadId)) closedHistoryThreads.current.delete(threadId);
+    return refreshThreadInternal(workspaceId, threadId);
+  }, [isThreadResumePending, refreshThreadInternal]);
 
   const ensureWorkspaceRuntimeCodexArgsBestEffort = useCallback(
     async (workspaceId: string, threadId: string | null, phase: string) => {
@@ -682,7 +815,7 @@ export function useThreads({
         threadId,
         "resume",
       );
-      await resumeThreadForWorkspace(activeWorkspace.id, threadId);
+      return resumeThreadForWorkspace(activeWorkspace.id, threadId);
     }
     return threadId;
   }, [
@@ -707,7 +840,7 @@ export function useThreads({
         }
       } else if (!loadedThreadsRef.current[threadId]) {
         await ensureWorkspaceRuntimeCodexArgsBestEffort(workspaceId, threadId, "resume");
-        await resumeThreadForWorkspace(workspaceId, threadId);
+        if (!await resumeThreadForWorkspace(workspaceId, threadId)) return null;
       }
       if (shouldActivate && currentActiveThreadId !== threadId) {
         dispatch({ type: "setActiveThreadId", workspaceId, threadId });
@@ -794,9 +927,63 @@ export function useThreads({
     renameThread,
   });
 
+  const releaseThreadForWorkspace = useCallback((workspaceId: string, threadId: string) => {
+    const request = opening.current.get(threadId);
+    if (request) {
+      clearTimeout(request.historyTimer);
+      opening.current.delete(threadId);
+    }
+    closedHistoryThreads.current.add(threadId);
+    fallbackReads.current.delete(threadId);
+    if (typeof historyHydrations.current.get(threadId) === "symbol") {
+      historyHydrations.current.set(threadId, "needs-read");
+    }
+    clearSavedHistory([threadId]);
+    if (isThreadResumePending(threadId)) {
+      pendingClose.current.set(threadId, workspaceId);
+      return;
+    }
+    if (request) {
+      dispatch({ type: "setThreadResumeLoading", threadId, isLoading: false });
+    }
+    if (readOnlyThreads.has(threadId)) {
+      pendingClose.current.delete(threadId);
+      replaceOnResumeRef.current[threadId] = true;
+      return;
+    }
+    // A running turn still needs its approval and completion events.
+    if (state.threadStatusById[threadId]?.isProcessing) {
+      pendingClose.current.set(threadId, workspaceId);
+      return;
+    }
+    pendingClose.current.delete(threadId);
+    if (!loadedThreadsRef.current[threadId]) {
+      replaceOnResumeRef.current[threadId] = true;
+      return;
+    }
+    loadedThreadsRef.current[threadId] = false;
+    replaceOnResumeRef.current[threadId] = true;
+    const release = releaseThread(workspaceId, threadId).catch(error => {
+      onDebug?.({
+        id: `${Date.now()}-release-thread`,
+        timestamp: Date.now(),
+        source: "error",
+        label: "thread/unsubscribe",
+        payload: String(error),
+      });
+    }).finally(() => releases.current.delete(threadId));
+    releases.current.set(threadId, release);
+  }, [clearSavedHistory, isThreadResumePending, onDebug, readOnlyThreads, state.threadStatusById]);
+
+  useEffect(() => {
+    for (const [threadId, workspaceId] of pendingClose.current) {
+      releaseThreadForWorkspace(workspaceId, threadId);
+    }
+  }, [releaseThreadForWorkspace, state.threadResumeLoadingById]);
+
   const hasLocalThreadSnapshot = useCallback(
     (threadId: string | null) => {
-      if (!threadId) {
+      if (!threadId || replaceOnResumeRef.current[threadId]) {
         return false;
       }
       return (
@@ -825,50 +1012,118 @@ export function useThreads({
         });
       }
       if (threadId) {
+        pendingClose.current.delete(threadId);
+        closedHistoryThreads.current.delete(threadId);
+        if (opening.current.has(threadId) || isThreadResumePending(threadId)) return;
+        const request: ThreadOpening = {};
+        opening.current.set(threadId, request);
+        dispatch({ type: "setThreadResumeLoading", threadId, isLoading: true });
         void (async () => {
-          const hasLocalSnapshot = hasLocalThreadSnapshot(threadId);
-          if (hasLocalSnapshot) {
-            loadedThreadsRef.current[threadId] = true;
-            return;
+          try {
+            const releasing = releases.current.get(threadId);
+            if (releasing) await releasing;
+            if (opening.current.get(threadId) !== request) return;
+            const connection = connectOnSelect?.(targetId);
+            if (connection) {
+              try {
+                await connection;
+              } catch {
+                // The disconnected workspace keeps its retry action.
+                return;
+              }
+            }
+            if (opening.current.get(threadId) !== request) return;
+            if (loadedThreadsRef.current[threadId] && !readOnlyThreads.has(threadId)) {
+              if (historyHydrations.current.get(threadId) === "needs-read") {
+                handleThreadResumeSnapshot(targetId, threadId, true, false);
+              }
+              return;
+            }
+            request.historyTimer = setTimeout(() => {
+              loadSavedThreadHistory(targetId, threadId);
+            }, SAVED_HISTORY_FALLBACK_DELAY_MS);
+            if (!hasProcessingThreadInWorkspace(targetId)) {
+              await ensureWorkspaceRuntimeCodexArgsBestEffort(targetId, threadId, "resume");
+            }
+            if (opening.current.get(threadId) !== request) return;
+            // Another writer may have appended messages since this tab was last visible.
+            const { hasSnapshot } = await resumeThreadWithSnapshot(
+              targetId, threadId, false, readOnlyThreads.has(threadId),
+            );
+            if (!hasSnapshot && opening.current.get(threadId) === request) {
+              loadSavedThreadHistory(targetId, threadId);
+            }
+          } finally {
+            clearTimeout(request.historyTimer);
+            if (opening.current.get(threadId) === request) {
+              opening.current.delete(threadId);
+              const read = fallbackReads.current.get(threadId);
+              void read?.then(() => {
+                if (!opening.current.has(threadId) && fallbackReads.current.get(threadId) === read) {
+                  fallbackReads.current.delete(threadId);
+                }
+              });
+              dispatch({ type: "setThreadResumeLoading", threadId, isLoading: false });
+            }
           }
-          const hasActiveTurnInWorkspace = hasProcessingThreadInWorkspace(targetId);
-          if (!hasActiveTurnInWorkspace) {
-            await ensureWorkspaceRuntimeCodexArgsBestEffort(targetId, threadId, "resume");
-          }
-          await resumeThreadForWorkspace(targetId, threadId);
         })();
       }
     },
     [
       activeWorkspaceId,
+      connectOnSelect,
       ensureWorkspaceRuntimeCodexArgsBestEffort,
-      hasLocalThreadSnapshot,
+      handleThreadResumeSnapshot,
+      isThreadResumePending,
+      loadSavedThreadHistory,
+      readOnlyThreads,
       hasProcessingThreadInWorkspace,
       loadedThreadsRef,
-      resumeThreadForWorkspace,
+      resumeThreadWithSnapshot,
       state.activeThreadIdByWorkspace,
     ],
   );
 
   const removeThread = useCallback(
     (workspaceId: string, threadId: string) => {
+      closedHistoryThreads.current.add(threadId);
+      fallbackReads.current.delete(threadId);
+      historyHydrations.current.delete(threadId);
+      clearSavedHistory([threadId]);
       unpinThread(workspaceId, threadId);
       dispatch({ type: "removeThread", workspaceId, threadId });
       void archiveThread(workspaceId, threadId);
     },
-    [archiveThread, unpinThread],
+    [archiveThread, clearSavedHistory, unpinThread],
+  );
+
+  const activeWriterElsewhere = Boolean(activeThreadId && readOnlyThreads.has(activeThreadId));
+  const activeThreadWritable = Boolean(
+    activeThreadId && loadedThreadsRef.current[activeThreadId] && !activeWriterElsewhere,
+  );
+  const savedItems = activeThreadId && !activeThreadWritable
+    ? savedHistoryByThread[activeThreadId]
+    : undefined;
+  const preparedSavedItems = useMemo(
+    () => savedItems ? prepareThreadItems(savedItems, { maxItemsPerThread }) : undefined,
+    [maxItemsPerThread, savedItems],
   );
 
   return {
     activeThreadId,
     setActiveThreadId,
+    releaseThreadForWorkspace,
+    activeWriterElsewhere,
+    activeThreadWritable,
+    activeThreadOpening: Boolean(activeThreadId && state.threadResumeLoadingById[activeThreadId]),
     hasLocalThreadSnapshot,
-    activeItems,
+    activeItems: activeItems.length === 0 && preparedSavedItems ? preparedSavedItems : activeItems,
     approvals: state.approvals,
     userInputRequests: state.userInputRequests,
     threadsByWorkspace: state.threadsByWorkspace,
     threadParentById: state.threadParentById,
     isSubagentThread,
+    isThreadHidden,
     threadStatusById: state.threadStatusById,
     threadResumeLoadingById: state.threadResumeLoadingById,
     threadListLoadingByWorkspace: state.threadListLoadingByWorkspace,

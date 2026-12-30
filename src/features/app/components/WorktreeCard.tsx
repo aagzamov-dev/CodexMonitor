@@ -1,3 +1,4 @@
+import { ChevronRight, GitBranch } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import type { WorkspaceInfo } from "../../../types";
@@ -34,33 +35,24 @@ export function WorktreeCard({
     <div className={`worktree-card${isDeleting ? " deleting" : ""}`}>
       <div
         className={`worktree-row ${isActive ? "active" : ""}${isDeleting ? " deleting" : ""}`}
-        role="button"
-        tabIndex={isDeleting ? -1 : 0}
-        aria-disabled={isDeleting}
-        onClick={() => {
-          if (!isDeleting) {
-            onSelectWorkspace(worktree.id);
-          }
-        }}
         onContextMenu={(event) => {
           if (!isDeleting) {
             onShowWorktreeMenu(event, worktree);
           }
         }}
-        onKeyDown={(event) => {
-          if (isDeleting) {
-            return;
-          }
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onSelectWorkspace(worktree.id);
-          }
-        }}
       >
-        <div className="worktree-copy">
-          <div className="worktree-label">{worktreeLabel}</div>
-          {worktreeMeta && <div className="worktree-meta">{worktreeMeta}</div>}
-        </div>
+        <button
+          className="worktree-copy"
+          title={worktree.path}
+          disabled={isDeleting}
+          aria-label={worktreeMeta ? `${worktreeLabel} · ${worktreeMeta}` : worktreeLabel}
+          aria-current={isActive ? "page" : undefined}
+          onClick={() => onSelectWorkspace(worktree.id)}
+        >
+          <GitBranch size={14} aria-hidden />
+          <span className="worktree-label">{worktreeLabel}</span>
+          {worktreeMeta && <span className="worktree-meta">{worktreeMeta}</span>}
+        </button>
         <div className="worktree-actions">
           {isDeleting ? (
             <div className="worktree-deleting" role="status" aria-live="polite">
@@ -79,10 +71,10 @@ export function WorktreeCard({
                 aria-label={worktreeCollapsed ? "Show agents" : "Hide agents"}
                 aria-expanded={!worktreeCollapsed}
               >
-                <span className="worktree-toggle-icon">›</span>
+                <ChevronRight size={14} className="worktree-toggle-icon" aria-hidden />
               </button>
               {!worktree.connected && (
-                <span
+                <button
                   className="connect"
                   title="Connect workspace context to the shared Codex server"
                   onClick={(event) => {
@@ -91,7 +83,7 @@ export function WorktreeCard({
                   }}
                 >
                   connect
-                </span>
+                </button>
               )}
             </>
           )}

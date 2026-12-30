@@ -183,7 +183,7 @@ export function SettingsServerSection({
       subtitle={
         isMobileSimplified
           ? "Configure TCP host/token from your desktop setup, then run a connection test."
-          : "Configure how CodexMonitor exposes TCP backend access for mobile and remote clients. Desktop usage remains local unless you explicitly connect through remote mode."
+          : "Choose where Codex runs. Remote mode uses projects, chats, models and agents from your server."
       }
     >
 
@@ -207,8 +207,7 @@ export function SettingsServerSection({
             <option value="remote">Remote (daemon)</option>
           </select>
           <div className="settings-help">
-            Local keeps desktop requests in-process. Remote routes desktop requests through the same
-            TCP transport path used by mobile clients.
+            Remote connections recover automatically. Use a private network or a secure tunnel.
           </div>
         </div>
       )}
@@ -391,11 +390,11 @@ export function SettingsServerSection({
           <div className="settings-help">
             {isMobileSimplified
               ? "Use the Tailscale host from your desktop CodexMonitor app (Server section), for example `macbook.your-tailnet.ts.net:4732`."
-              : "This host/token is used by mobile clients and desktop remote-mode testing."}
+              : "Enter the daemon host and port, then its access token."}
           </div>
         </div>
 
-        {isMobileSimplified && (
+        {(isMobileSimplified || appSettings.backendMode === "remote") && (
           <div className="settings-field">
             <div className="settings-field-label">Connection test</div>
             <div className="settings-field-row">
@@ -413,10 +412,9 @@ export function SettingsServerSection({
                 {mobileConnectStatusText}
               </div>
             )}
-            <div className="settings-help">
-              Make sure your desktop app daemon is running and reachable on Tailscale, then retry
-              this test.
-            </div>
+            {mobileConnectStatusError && (
+              <div className="settings-help">Check the daemon, host, and token, then retry.</div>
+            )}
           </div>
         )}
 

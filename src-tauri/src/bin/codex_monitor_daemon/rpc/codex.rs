@@ -46,7 +46,26 @@ pub(super) async fn try_handle(
                 Ok(value) => value,
                 Err(err) => return Some(Err(err)),
             };
-            Some(state.resume_thread(workspace_id, thread_id).await)
+            let recent_turns = params
+                .get("recentTurns")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(
+                state
+                    .resume_thread(workspace_id, thread_id, recent_turns)
+                    .await,
+            )
+        }
+        "release_thread" => {
+            let workspace_id = match parse_string(params, "workspaceId") {
+                Ok(value) => value,
+                Err(err) => return Some(Err(err)),
+            };
+            let thread_id = match parse_string(params, "threadId") {
+                Ok(value) => value,
+                Err(err) => return Some(Err(err)),
+            };
+            Some(state.release_thread(workspace_id, thread_id).await)
         }
         "read_thread" => {
             let workspace_id = match parse_string(params, "workspaceId") {
@@ -57,7 +76,8 @@ pub(super) async fn try_handle(
                 Ok(value) => value,
                 Err(err) => return Some(Err(err)),
             };
-            Some(state.read_thread(workspace_id, thread_id).await)
+            let include_turns = parse_optional_bool(params, "includeTurns").unwrap_or(false);
+            Some(state.read_thread(workspace_id, thread_id, include_turns).await)
         }
         "thread_live_subscribe" => {
             let workspace_id = match parse_string(params, "workspaceId") {

@@ -99,6 +99,33 @@ where
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) async fn shutdown_local_sessions(
+    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+) {
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let entries = std::mem::take(&mut *sessions.lock().await);
+    let mut seen = std::collections::HashSet::new();
+    for session in entries.values() {
+        if !seen.insert(Arc::as_ptr(session) as usize) {
+            continue;
+        }
+        // EOF lets Codex flush and release its writers. A pending macOS folder
+        // prompt can prevent it from reading EOF, even after the window exits.
+        let mut child = session.child.lock().await;
+        let stopped = timeout(Duration::from_millis(750), async {
+            session.stdin.lock().await.take();
+            child.wait().await
+        })
+        .await;
+        if !matches!(stopped, Ok(Ok(_))) {
+            let _ = child.start_kill();
+        }
+    }
+}
+
 pub(super) async fn kill_session_by_id(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     id: &str,
@@ -170,7 +197,7 @@ mod tests {
         Arc::new(WorkspaceSession {
             codex_args: None,
             child: Mutex::new(child),
-            stdin: Mutex::new(stdin),
+            stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             request_context: Mutex::new(HashMap::new()),
             thread_workspace: Mutex::new(HashMap::new()),
@@ -181,6 +208,29 @@ mod tests {
             workspace_ids: Mutex::new(HashSet::from(["test-owner".to_string()])),
             workspace_roots: Mutex::new(HashMap::new()),
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quitting_releases_the_shared_stdio_writer_once() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let session = make_session(make_workspace_entry("first"));
+            let sessions = Mutex::new(HashMap::from([
+                ("first".to_string(), session.clone()),
+                ("second".to_string(), session.clone()),
+            ]));
+            shutdown_local_sessions(&sessions).await;
+            assert!(sessions.lock().await.is_empty());
+            assert!(!session_process_is_alive(&session).await);
+            assert!(session
+                .child
+                .lock()
+                .await
+                .try_wait()
+                .unwrap()
+                .unwrap()
+                .success());
+        });
     }
 
     #[test]
