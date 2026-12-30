@@ -8,6 +8,7 @@ import type {
 } from "@/types";
 import {
   listWorkspaces,
+  probeRemoteWorkspaces,
   tailscaleDaemonCommandPreview as fetchTailscaleDaemonCommandPreview,
   tailscaleDaemonStart,
   tailscaleDaemonStatus,
@@ -337,7 +338,7 @@ export const useSettingsServerSection = ({
       return;
     }
     await persistRemoteBackends(candidates, id);
-    setRemoteStatus(`Active remote set to "${selected.name}".`);
+    setRemoteStatus(`Selected "${selected.name}".`);
   };
 
   const handleAddRemoteBackend = async (draft: AddRemoteBackendDraft) => {
@@ -364,7 +365,7 @@ export const useSettingsServerSection = ({
       throw new Error(hostError);
     }
     const nextToken = draft.token.trim() ? draft.token.trim() : null;
-    if (!nextToken) {
+    if (mobilePlatform && !nextToken) {
       const message = "Remote backend token is required.";
       setRemoteStatus(message, true);
       throw new Error(message);
@@ -382,20 +383,21 @@ export const useSettingsServerSection = ({
 
     const previousSettings = latestSettings;
     const candidateBackends = [...existingBackends, nextRemote];
+    if (!mobilePlatform) {
+      await persistRemoteBackends(candidateBackends);
+      setRemoteStatus(`Saved "${nextName}".`);
+      return;
+    }
+
     const candidateSettings = buildSettingsFromRemoteBackends(
       previousSettings,
       candidateBackends,
       nextId,
     );
 
-    let candidatePersisted = false;
     try {
-      await onUpdateAppSettings(candidateSettings);
-      latestSettingsRef.current = candidateSettings;
-      candidatePersisted = true;
-
-      const workspaces = await listWorkspaces();
-      const workspaceCount = workspaces.length;
+      // A failed probe must leave the current machine and settings dialog mounted.
+      const workspaceCount = await probeRemoteWorkspaces(nextHost, nextToken);
       const workspaceWord = workspaceCount === 1 ? "workspace" : "workspaces";
       const connectedBackends = candidateBackends.map((entry) =>
         entry.id === nextId ? { ...entry, lastConnectedAtMs: Date.now() } : entry,
@@ -412,14 +414,6 @@ export const useSettingsServerSection = ({
       );
       await onMobileConnectSuccess?.();
     } catch (error) {
-      if (candidatePersisted) {
-        try {
-          await onUpdateAppSettings(previousSettings);
-          latestSettingsRef.current = previousSettings;
-        } catch {
-          // Keep the original connection error surfaced below.
-        }
-      }
       const message = formatErrorMessage(error, "Unable to connect to the new remote backend.");
       setRemoteStatus(message, true);
       throw new Error(message);
@@ -482,7 +476,7 @@ export const useSettingsServerSection = ({
       const nextToken = remoteTokenDraft.trim() ? remoteTokenDraft.trim() : null;
       setRemoteTokenDraft(nextToken ?? "");
 
-      if (!nextToken) {
+      if (mobilePlatform && !nextToken) {
         setMobileConnectStatusError(true);
         setMobileConnectStatusText("Remote backend token is required.");
         return;
@@ -638,9 +632,13 @@ export const useSettingsServerSection = ({
     tailscaleStatusError,
   ]);
 
+  const reportSettingsError = (error: unknown) => {
+    setRemoteStatus(formatErrorMessage(error, "Unable to save server settings."), true);
+  };
+
   return {
     appSettings,
-    onUpdateAppSettings,
+    onUpdateAppSettings: (next) => onUpdateAppSettings(next).catch(reportSettingsError),
     remoteBackends: getConfiguredRemoteBackends(appSettings),
     activeRemoteBackendId:
       appSettings.activeRemoteBackendId ?? getConfiguredRemoteBackends(appSettings)[0]?.id ?? null,
@@ -663,16 +661,16 @@ export const useSettingsServerSection = ({
     onSetRemoteNameDraft: handleSetRemoteNameDraft,
     onSetRemoteHostDraft: handleSetRemoteHostDraft,
     onSetRemoteTokenDraft: setRemoteTokenDraft,
-    onCommitRemoteName: handleCommitRemoteName,
-    onCommitRemoteHost: handleCommitRemoteHost,
-    onCommitRemoteToken: handleCommitRemoteToken,
-    onSelectRemoteBackend: handleSelectRemoteBackend,
+    onCommitRemoteName: () => handleCommitRemoteName().catch(reportSettingsError),
+    onCommitRemoteHost: () => handleCommitRemoteHost().catch(reportSettingsError),
+    onCommitRemoteToken: () => handleCommitRemoteToken().catch(reportSettingsError),
+    onSelectRemoteBackend: (id) => handleSelectRemoteBackend(id).catch(reportSettingsError),
     onAddRemoteBackend: handleAddRemoteBackend,
-    onMoveRemoteBackend: handleMoveRemoteBackend,
-    onDeleteRemoteBackend: handleDeleteRemoteBackend,
+    onMoveRemoteBackend: (id, direction) => handleMoveRemoteBackend(id, direction).catch(reportSettingsError),
+    onDeleteRemoteBackend: (id) => handleDeleteRemoteBackend(id).catch(reportSettingsError),
     onRefreshTailscaleStatus: handleRefreshTailscaleStatus,
     onRefreshTailscaleCommandPreview: handleRefreshTailscaleCommandPreview,
-    onUseSuggestedTailscaleHost: handleUseSuggestedTailscaleHost,
+    onUseSuggestedTailscaleHost: () => handleUseSuggestedTailscaleHost().catch(reportSettingsError),
     onTcpDaemonStart: handleTcpDaemonStart,
     onTcpDaemonStop: handleTcpDaemonStop,
     onTcpDaemonStatus: handleTcpDaemonStatus,

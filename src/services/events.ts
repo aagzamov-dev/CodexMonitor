@@ -1,3 +1,5 @@
+import { pairedHost } from "./pairedHost";
+import { pairedAdapter } from "./tauri";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AppServerEvent,
@@ -86,8 +88,21 @@ function createEventHub<T>(eventName: string) {
   return { subscribe };
 }
 
-export const subscribeRemoteBackendDisconnected =
-  createEventHub<void>("remote-backend-disconnected").subscribe;
+const remoteBackendDisconnectedHub = createEventHub<void>("remote-backend-disconnected");
+export function subscribeRemoteBackendDisconnected(
+  onDisconnect: () => void,
+  options?: SubscriptionOptions,
+): Unsubscribe {
+  const pairedEnvironmentId = pairedHost?.environmentId;
+  if (pairedEnvironmentId) {
+    return subscribePaired(({ environmentId, method }) => {
+      if (environmentId === pairedEnvironmentId && method === "connection/closed") {
+        onDisconnect();
+      }
+    }, options);
+  }
+  return remoteBackendDisconnectedHub.subscribe(onDisconnect, options);
+}
 const appServerHub = createEventHub<AppServerEvent>("app-server-event");
 const dictationDownloadHub = createEventHub<DictationModelStatus>("dictation-download");
 const dictationEventHub = createEventHub<DictationEvent>("dictation-event");
@@ -124,6 +139,13 @@ export function subscribeAppServerEvents(
   onEvent: (event: AppServerEvent) => void,
   options?: SubscriptionOptions,
 ): Unsubscribe {
+  if (pairedHost) {
+    return subscribePaired(({environmentId, method, params}) => {
+      if (environmentId !== pairedHost?.environmentId || !params) return;
+      const event = pairedAdapter?.event(method, params);
+      if (event) onEvent(event);
+    }, options);
+  }
   return appServerHub.subscribe(onEvent, options);
 }
 
@@ -168,6 +190,7 @@ export function subscribeTrayOpenThread(
   onEvent: (payload: TrayOpenThreadPayload) => void,
   options?: SubscriptionOptions,
 ): Unsubscribe {
+  if (pairedHost) return () => {};
   return trayOpenThreadHub.subscribe((payload) => {
     onEvent(payload);
   }, options);
@@ -370,3 +393,9 @@ export function subscribeMenuComposerCycleCollaboration(
     onEvent();
   }, options);
 }
+
+export const subscribePaired = createEventHub<{
+  environmentId: string;
+  method: string;
+  params: Record<string, unknown>;
+}>("paired-event").subscribe;

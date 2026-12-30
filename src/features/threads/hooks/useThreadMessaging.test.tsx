@@ -97,9 +97,8 @@ describe("useThreadMessaging telemetry", () => {
     );
   });
 
-  it("records prompt_sent once for one message send", async () => {
-    const ensureWorkspaceRuntimeCodexArgs = vi.fn(async () => undefined);
-    const { result } = renderHook(() =>
+  function renderSend(ensureWorkspaceRuntimeCodexArgs: () => Promise<void>) {
+    return renderHook(() =>
       useThreadMessaging({
         activeWorkspace: workspace,
         activeThreadId: "thread-1",
@@ -131,6 +130,22 @@ describe("useThreadMessaging telemetry", () => {
         updateThreadParent: vi.fn(),
       }),
     );
+  }
+
+  it("does not forward text or attachments if the machine changes during preflight", async () => {
+    let finish = () => {};
+    const { result, unmount } = renderSend(() => new Promise<void>(resolve => { finish = resolve; }));
+    const pending = result.current.sendUserMessageToThread(workspace, "thread-1", "private", ["local.png"]);
+    unmount();
+    finish();
+    await pending;
+    expect(sendUserMessageService).not.toHaveBeenCalled();
+    expect(steerTurnService).not.toHaveBeenCalled();
+  });
+
+  it("records prompt_sent once for one message send", async () => {
+    const ensureWorkspaceRuntimeCodexArgs = vi.fn(async () => undefined);
+    const { result } = renderSend(ensureWorkspaceRuntimeCodexArgs);
 
     await act(async () => {
       await result.current.sendUserMessageToThread(
@@ -206,6 +221,7 @@ describe("useThreadMessaging telemetry", () => {
         expect.objectContaining({
           appMentions: [{ name: "Calendar App", path: "app://connector_calendar" }],
         }),
+        expect.any(Function),
       );
     },
   );
@@ -255,6 +271,7 @@ describe("useThreadMessaging telemetry", () => {
       expect.objectContaining({
         serviceTier: "fast",
       }),
+      expect.any(Function),
     );
   });
 
@@ -303,6 +320,7 @@ describe("useThreadMessaging telemetry", () => {
       expect.not.objectContaining({
         serviceTier: expect.anything(),
       }),
+      expect.any(Function),
     );
   });
 
@@ -462,6 +480,8 @@ describe("useThreadMessaging telemetry", () => {
       "turn-1",
       "steer this",
       [],
+      undefined,
+      expect.any(Function),
     );
     expect(sendUserMessageService).not.toHaveBeenCalled();
     expect(ensureWorkspaceRuntimeCodexArgs).not.toHaveBeenCalled();

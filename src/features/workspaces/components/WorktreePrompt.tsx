@@ -12,6 +12,7 @@ type WorktreePromptProps = {
   branchWasEdited?: boolean;
   branchSuggestions?: BranchInfo[];
   copyAgentsMd: boolean;
+  showSetupScript?: boolean;
   setupScript: string;
   scriptError?: string | null;
   error?: string | null;
@@ -32,6 +33,7 @@ export function WorktreePrompt({
   branchWasEdited = false,
   branchSuggestions = [],
   copyAgentsMd,
+  showSetupScript = true,
   setupScript,
   scriptError = null,
   error = null,
@@ -240,22 +242,26 @@ export function WorktreePrompt({
           Copy <code>AGENTS.md</code> into the worktree
         </label>
       </div>
-      <div className="ds-modal-divider worktree-modal-divider" />
-      <div className="worktree-modal-section-title">Environment setup script</div>
-      <div className="worktree-modal-hint">
-        Stored on the project (Settings → Environments) and runs once in a dedicated
-        terminal after each new worktree is created.
-      </div>
-      <textarea
-        id="worktree-setup-script"
-        className="ds-modal-textarea worktree-modal-textarea"
-        value={setupScript}
-        onChange={(event) => onSetupScriptChange(event.target.value)}
-        placeholder="pnpm install"
-        rows={4}
-        disabled={isBusy || isSavingScript}
-      />
-      {scriptError && <div className="ds-modal-error worktree-modal-error">{scriptError}</div>}
+      {showSetupScript && (
+        <>
+          <div className="ds-modal-divider worktree-modal-divider" />
+          <div className="worktree-modal-section-title">Environment setup script</div>
+          <div className="worktree-modal-hint">
+            Stored on the project (Settings → Environments) and runs once in a dedicated
+            terminal after each new worktree is created.
+          </div>
+          <textarea
+            id="worktree-setup-script"
+            className="ds-modal-textarea worktree-modal-textarea"
+            value={setupScript}
+            onChange={(event) => onSetupScriptChange(event.target.value)}
+            placeholder="pnpm install"
+            rows={4}
+            disabled={isBusy || isSavingScript}
+          />
+          {scriptError && <div className="ds-modal-error worktree-modal-error">{scriptError}</div>}
+        </>
+      )}
       {error && <div className="ds-modal-error worktree-modal-error">{error}</div>}
       <div className="ds-modal-actions worktree-modal-actions">
         <button

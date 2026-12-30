@@ -41,6 +41,7 @@ type HarnessProps = {
   followUpMessageBehavior?: FollowUpMessageBehavior;
   steerAvailable?: boolean;
   selectedServiceTier?: "fast" | "flex" | null;
+  onSelectFollowUpBehavior?: (behavior: FollowUpMessageBehavior) => void;
 };
 
 function ComposerHarness({
@@ -50,6 +51,7 @@ function ComposerHarness({
   followUpMessageBehavior = "queue",
   steerAvailable = false,
   selectedServiceTier = null,
+  onSelectFollowUpBehavior,
 }: HarnessProps) {
   const [draftText, setDraftText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -64,17 +66,21 @@ function ComposerHarness({
       steerAvailable={steerAvailable}
       followUpMessageBehavior={followUpMessageBehavior}
       composerFollowUpHintEnabled={true}
-      collaborationModes={[]}
+      onSelectFollowUpBehavior={onSelectFollowUpBehavior}
+      collaborationModes={[{ id: "default", label: "Default" }, { id: "plan", label: "Plan" }]}
       selectedCollaborationModeId={null}
       onSelectCollaborationMode={() => {}}
-      models={[]}
-      selectedModelId={null}
+      models={[
+        { id: "astra", displayName: "GPT-6.3-Astra", model: "astra" },
+        { id: "sol", displayName: "GPT-6.2-Sol", model: "sol" },
+      ]}
+      selectedModelId="astra"
       onSelectModel={() => {}}
-      reasoningOptions={[]}
-      selectedEffort={null}
+      reasoningOptions={["low", "medium", "high"]}
+      selectedEffort="medium"
       onSelectEffort={() => {}}
       selectedServiceTier={selectedServiceTier}
-      reasoningSupported={false}
+      reasoningSupported={true}
       accessMode="current"
       onSelectAccessMode={() => {}}
       skills={[]}
@@ -230,13 +236,51 @@ describe("Composer send triggers", () => {
     fireEvent.change(textarea, { target: { value: "queue fallback" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
 
-    expect(
-      screen.getByText(
-        "Default: Queue (Steer unavailable). Both Enter and Shift+Ctrl+Enter will queue this message.",
-      ),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Steer unavailable/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Follow-up behavior/ }));
+    expect(screen.getByText(/Steer is unavailable for this chat/)).toBeTruthy();
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend).toHaveBeenCalledWith("queue fallback", [], undefined, "queue");
+  });
+
+  it("changes the follow-up preference from the composer menu without submitting the draft", () => {
+    const onSend = vi.fn();
+    const onSelectFollowUpBehavior = vi.fn();
+    render(<ComposerHarness onSend={onSend} onSelectFollowUpBehavior={onSelectFollowUpBehavior} />);
+
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(textarea, { target: { value: "Unsent draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Follow-up behavior/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Steer" }));
+
+    expect(onSelectFollowUpBehavior).toHaveBeenCalledWith("steer");
+    expect(textarea.value).toBe("Unsent draft");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("keeps model and thinking mode in the toolbar and moves permissions to the menu", () => {
+    render(<ComposerHarness onSend={vi.fn()} />);
+
+    expect(screen.queryByText("Permissions")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    expect(screen.getByRole("menuitemradio", { name: "GPT-6.3-Astra", checked: true })).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: "GPT-6.2-Sol", checked: false })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Model" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Thinking mode" }));
+    expect(screen.getByRole("menuitemradio", { name: "Medium", checked: true })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("menuitemcheckbox", { name: "Plan mode", checked: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Permissions/ }));
+    expect(screen.getByRole("menuitemradio", { name: "On-Request", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Back from Permissions" }));
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: /^Permissions/ }));
   });
 
   it("treats Shift+Ctrl+Enter like normal send when not processing", () => {

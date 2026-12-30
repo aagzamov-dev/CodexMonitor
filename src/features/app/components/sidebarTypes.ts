@@ -1,5 +1,7 @@
 import type { ThreadSummary, WorkspaceInfo } from "../../../types";
 
+export const THREAD_PREVIEW_ROOT_COUNT = 3;
+
 export type WorkspaceGroupSection = {
   id: string | null;
   name: string;

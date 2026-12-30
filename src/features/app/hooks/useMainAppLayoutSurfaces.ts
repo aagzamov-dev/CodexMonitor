@@ -31,6 +31,9 @@ type UseMainAppLayoutSurfacesArgs = {
     | "splitChatDiffView"
     | "gitDiffIgnoreWhitespaceChanges"
   >;
+  onForkChat?: () => void;
+  onSelectFollowUpBehavior?: (mode: AppSettings["followUpMessageBehavior"]) => void;
+  machineSelector: SidebarProps["machineSelector"];
   workspaces: WorkspaceInfo[];
   groupedWorkspaces: Array<{ id: string | null; name: string; workspaces: WorkspaceInfo[] }>;
   workspaceGroupsCount: number;
@@ -234,6 +237,7 @@ type MainAppLayoutSurfacesContext = UseMainAppLayoutSurfacesArgs & {
 };
 
 function buildPrimarySurface({
+  machineSelector,
   appSettings,
   workspaces,
   groupedWorkspaces,
@@ -301,6 +305,8 @@ function buildPrimarySurface({
   handleAddWorktreeAgent,
   handleAddCloneAgent,
   handleOpenThreadLink,
+  onForkChat,
+  onSelectFollowUpBehavior,
   handleSelectOpenAppId,
   handleCopyThread,
   handleToggleTerminalWithFocus,
@@ -378,6 +384,7 @@ function buildPrimarySurface({
 }: MainAppLayoutSurfacesContext): LayoutNodesOptions["primary"] {
   return {
     sidebarProps: {
+      machineSelector,
       workspaces,
       groupedWorkspaces,
       hasWorkspaceGroups: workspaceGroupsCount > 0,
@@ -451,6 +458,7 @@ function buildPrimarySurface({
       onPlanAccept,
       onPlanSubmitChanges,
       onOpenThreadLink: handleOpenThreadLink,
+      onForkChat,
       onQuoteMessage: composerWorkspaceState.canInsertComposerText
         ? composerWorkspaceState.handleInsertComposerText
         : undefined,
@@ -471,8 +479,8 @@ function buildPrimarySurface({
       ? {
           onSend: handleComposerSendWithDraftStart,
           onStop: interruptTurn,
-          canStop: composerWorkspaceState.canInterrupt,
-          disabled: composerWorkspaceState.isReviewing ||
+          canStop: !composerWorkspaceState.reconnecting && composerWorkspaceState.canInterrupt,
+          disabled: composerWorkspaceState.reconnecting || composerWorkspaceState.isReviewing ||
             Boolean(composerWorkspaceState.activeDraftId && composerWorkspaceState.isProcessing),
           tabMentions: composerWorkspaceState.tabMentions,
           onFileAutocompleteActiveChange: composerWorkspaceState.setFileAutocompleteActive,
@@ -482,6 +490,7 @@ function buildPrimarySurface({
           sendLabel: pullRequestComposer.composerSendLabel ?? "Send",
           steerAvailable: composerWorkspaceState.steerAvailable,
           followUpMessageBehavior: appSettings.followUpMessageBehavior,
+          onSelectFollowUpBehavior,
           composerFollowUpHintEnabled: appSettings.composerFollowUpHintEnabled,
           isProcessing: composerWorkspaceState.isProcessing,
           draftId: composerWorkspaceState.activeDraftId,
@@ -965,6 +974,7 @@ function buildSecondarySurface({
 }
 
 export function useMainAppLayoutSurfaces({
+  machineSelector,
   appSettings,
   workspaces,
   groupedWorkspaces,
@@ -1037,6 +1047,8 @@ export function useMainAppLayoutSurfaces({
   handleAddWorktreeAgent,
   handleAddCloneAgent,
   handleOpenThreadLink,
+  onForkChat,
+  onSelectFollowUpBehavior,
   handleSelectOpenAppId,
   handleCopyThread,
   handleToggleTerminalWithFocus,
@@ -1128,6 +1140,7 @@ export function useMainAppLayoutSurfaces({
   const sidebarRateLimits = activeWorkspace ? activeRateLimits : homeRateLimits;
   const sidebarAccount = activeWorkspace ? activeAccount : homeAccount;
   const context: MainAppLayoutSurfacesContext = {
+    machineSelector,
     appSettings,
     workspaces,
     groupedWorkspaces,
@@ -1200,6 +1213,8 @@ export function useMainAppLayoutSurfaces({
     handleAddWorktreeAgent,
     handleAddCloneAgent,
     handleOpenThreadLink,
+    onForkChat,
+    onSelectFollowUpBehavior,
     handleSelectOpenAppId,
     handleCopyThread,
     handleToggleTerminalWithFocus,

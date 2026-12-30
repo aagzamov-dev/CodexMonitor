@@ -101,6 +101,7 @@ describe("ThreadList", () => {
     render(
       <ThreadList
         {...baseProps}
+        isExpanded
         nextCursor="cursor"
         onLoadOlderThreads={onLoadOlderThreads}
       />,

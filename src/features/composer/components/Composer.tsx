@@ -59,6 +59,7 @@ type ComposerProps = {
   isProcessing: boolean;
   steerAvailable: boolean;
   followUpMessageBehavior: FollowUpMessageBehavior;
+  onSelectFollowUpBehavior?: (behavior: FollowUpMessageBehavior) => void;
   composerFollowUpHintEnabled: boolean;
   collaborationModes: { id: string; label: string }[];
   selectedCollaborationModeId: string | null;
@@ -173,6 +174,7 @@ export const Composer = memo(function Composer({
   isProcessing,
   steerAvailable,
   followUpMessageBehavior,
+  onSelectFollowUpBehavior,
   composerFollowUpHintEnabled,
   collaborationModes,
   selectedCollaborationModeId,
@@ -266,8 +268,9 @@ export const Composer = memo(function Composer({
     followUpMessageBehavior === "steer" && steerAvailable ? "steer" : "queue";
   const oppositeFollowUpIntent: ComposerSendIntent =
     effectiveFollowUpBehavior === "queue" ? "steer" : "queue";
-  const oppositeFallsBackToQueue =
-    oppositeFollowUpIntent === "steer" && !steerAvailable;
+  const followUpDescription = !composerFollowUpHintEnabled ? undefined
+    : !steerAvailable ? "Steer is unavailable for this chat. Follow-ups will be queued."
+    : `Press ${followUpShortcutLabel} to ${oppositeFollowUpIntent} a follow-up while Codex is working.`;
   const defaultSubmitIntent: ComposerSendIntent = isProcessing
     ? effectiveFollowUpBehavior
     : "default";
@@ -588,45 +591,43 @@ export const Composer = memo(function Composer({
         onEditQueued={onEditQueued}
         onDeleteQueued={onDeleteQueued}
       />
-      {isProcessing && composerFollowUpHintEnabled && (
-        <div className="composer-followup-hint" role="status" aria-live="polite">
-          <div className="composer-followup-title">Follow-up behavior</div>
-          <div className="composer-followup-copy">
-            {oppositeFallsBackToQueue ? (
-              <>
-                Default: Queue (Steer unavailable). Both Enter and {followUpShortcutLabel} will
-                queue this message.
-              </>
-            ) : (
-              <>
-                Default: {effectiveFollowUpBehavior === "steer" ? "Steer" : "Queue"}. Press{" "}
-                {followUpShortcutLabel} to{" "}
-                {oppositeFollowUpIntent === "steer" ? "steer" : "queue"} this message.
-              </>
-            )}
-          </div>
-        </div>
-      )}
-      {contextActions.length > 0 ? (
-        <div className="composer-context-actions" role="toolbar" aria-label="Review tools">
-          {contextActions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="ghost composer-context-action"
-              title={action.title}
-              disabled={disabled || Boolean(action.disabled)}
-              onClick={() => {
-                void action.onSelect();
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
       <ComposerInput
         text={text}
+        composerOptions={{
+          onAddContext: () => {
+            const cursor = textareaRef.current?.selectionStart ?? text.length;
+            const before = text.slice(0, cursor);
+            const after = text.slice(textareaRef.current?.selectionEnd ?? cursor);
+            const prefix = before && !/\s$/.test(before) ? " @" : "@";
+            applyTextInsertion(before + prefix + after, cursor + prefix.length);
+          },
+          collaborationModes,
+          selectedCollaborationModeId,
+          onSelectCollaborationMode,
+          accessMode,
+          onSelectAccessMode,
+          codexArgsOptions,
+          selectedCodexArgsOverride,
+          onSelectCodexArgsOverride,
+          followUpBehavior: followUpMessageBehavior,
+          followUpDescription,
+          onSelectFollowUpBehavior,
+          contextUsage,
+          contextActions,
+        }}
+        modelControls={(
+          <ComposerMetaBar
+            disabled={disabled}
+            models={models}
+            selectedModelId={selectedModelId}
+            onSelectModel={onSelectModel}
+            reasoningOptions={reasoningOptions}
+            selectedEffort={selectedEffort}
+            onSelectEffort={onSelectEffort}
+            selectedServiceTier={selectedServiceTier}
+            reasoningSupported={reasoningSupported}
+          />
+        )}
         disabled={disabled}
         sendLabel={effectiveSendLabel}
         canStop={canStop}
@@ -679,26 +680,6 @@ export const Composer = memo(function Composer({
         onReviewPromptConfirmCommit={onReviewPromptConfirmCommit}
         onReviewPromptUpdateCustomInstructions={onReviewPromptUpdateCustomInstructions}
         onReviewPromptConfirmCustom={onReviewPromptConfirmCustom}
-      />
-      <ComposerMetaBar
-        disabled={disabled}
-        collaborationModes={collaborationModes}
-        selectedCollaborationModeId={selectedCollaborationModeId}
-        onSelectCollaborationMode={onSelectCollaborationMode}
-        models={models}
-        selectedModelId={selectedModelId}
-        onSelectModel={onSelectModel}
-        reasoningOptions={reasoningOptions}
-        selectedEffort={selectedEffort}
-        onSelectEffort={onSelectEffort}
-        selectedServiceTier={selectedServiceTier}
-        reasoningSupported={reasoningSupported}
-        codexArgsOptions={codexArgsOptions}
-        selectedCodexArgsOverride={selectedCodexArgsOverride}
-        onSelectCodexArgsOverride={onSelectCodexArgsOverride}
-        accessMode={accessMode}
-        onSelectAccessMode={onSelectAccessMode}
-        contextUsage={contextUsage}
       />
     </footer>
   );

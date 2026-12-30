@@ -46,6 +46,7 @@ function normalizeAccountSnapshot(
 
   return {
     type,
+    ...(typeof account.name === "string" && account.name.trim() ? { name: account.name.trim() } : {}),
     email: emailRaw ? emailRaw : null,
     planType: planRaw ? planRaw : null,
     requiresOpenaiAuth,

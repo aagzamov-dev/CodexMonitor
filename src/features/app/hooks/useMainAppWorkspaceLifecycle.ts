@@ -9,6 +9,11 @@ import {
   useRemoteThreadRefreshOnFocus,
 } from "@app/hooks/useRemoteThreadRefreshOnFocus";
 import type { WorkspaceInfo } from "@/types";
+import { paired } from "@services/tauri";
+import { pairedHost } from "@services/pairedHost";
+
+const pairedEnvironmentId = pairedHost?.environmentId;
+const reopenPairedBackend = pairedEnvironmentId ? () => paired.open(pairedEnvironmentId) : undefined;
 
 type UseMainAppWorkspaceLifecycleArgs = {
   activeTab: "home" | "projects" | "codex" | "git" | "log";
@@ -27,6 +32,8 @@ type UseMainAppWorkspaceLifecycleArgs = {
   threadStatusById: Record<string, { isProcessing: boolean }>;
   remoteThreadConnectionState: "live" | "polling" | "disconnected";
   refreshThread: (workspaceId: string, threadId: string) => Promise<unknown>;
+  invalidateThreadConnections: () => void;
+  restoreThreadAfterReconnect: (workspaceId: string, threadId: string) => Promise<boolean>;
 };
 
 export function useMainAppWorkspaceLifecycle({
@@ -46,6 +53,8 @@ export function useMainAppWorkspaceLifecycle({
   threadStatusById,
   remoteThreadConnectionState,
   refreshThread,
+  invalidateThreadConnections,
+  restoreThreadAfterReconnect,
 }: UseMainAppWorkspaceLifecycleArgs) {
   useTabActivationGuard({
     activeTab,
@@ -72,6 +81,11 @@ export function useMainAppWorkspaceLifecycle({
     listThreadsForWorkspaces,
     backendMode,
     pollIntervalMs: REMOTE_WORKSPACE_REFRESH_INTERVAL_MS,
+    reopenBackend: reopenPairedBackend,
+    onBackendDisconnected: reopenPairedBackend ? invalidateThreadConnections : undefined,
+    restoreActiveThread: reopenPairedBackend && activeWorkspace && activeThreadId
+      ? () => restoreThreadAfterReconnect(activeWorkspace.id, activeThreadId)
+      : undefined,
   });
 
   useRemoteThreadRefreshOnFocus({

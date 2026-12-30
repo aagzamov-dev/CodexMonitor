@@ -57,8 +57,8 @@ export function useMessagesViewState({
   const manuallyToggledExpandedRef = useRef<Set<string>>(new Set());
 
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
-  const [collapsedToolGroups, setCollapsedToolGroups] = useState<Set<string>>(
-    new Set(),
+  const [toolGroupOverrides, setToolGroupOverrides] = useState<Map<string, boolean>>(
+    new Map(),
   );
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [dismissedPlanFollowupByThread, setDismissedPlanFollowupByThread] =
@@ -143,14 +143,10 @@ export function useMessagesViewState({
     });
   }, []);
 
-  const toggleToolGroup = useCallback((id: string) => {
-    setCollapsedToolGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+  const setToolGroupExpanded = useCallback((id: string, expanded: boolean) => {
+    setToolGroupOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(id, expanded);
       return next;
     });
   }, []);
@@ -305,8 +301,8 @@ export function useMessagesViewState({
     requestAutoScroll,
     expandedItems,
     toggleExpanded,
-    collapsedToolGroups,
-    toggleToolGroup,
+    toolGroupOverrides,
+    setToolGroupExpanded,
     copiedMessageId,
     handleCopyMessage,
     handleQuoteMessage,

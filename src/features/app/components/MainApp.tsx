@@ -1,4 +1,5 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import successSoundUrl from "@/assets/success-notification.mp3";
 import errorSoundUrl from "@/assets/error-notification.mp3";
 import { MainAppShell } from "@app/components/MainAppShell";
@@ -60,7 +61,7 @@ import type {
 import { useOpenAppIcons } from "@app/hooks/useOpenAppIcons";
 import { useAccountSwitching } from "@app/hooks/useAccountSwitching";
 import { useNewAgentDraft } from "@app/hooks/useNewAgentDraft";
-import { useDesktopChatTabs, type DesktopChatTab } from "@app/hooks/useDesktopChatTabs";
+import { useDesktopChatTabs, type DesktopChatTab, type TabCloseMode } from "@app/hooks/useDesktopChatTabs";
 import { useSystemNotificationThreadLinks } from "@app/hooks/useSystemNotificationThreadLinks";
 import { useThreadListSortKey } from "@app/hooks/useThreadListSortKey";
 import { useThreadListActions } from "@app/hooks/useThreadListActions";
@@ -82,6 +83,7 @@ import {
 import { useAppShellOrchestration } from "@app/orchestration/useLayoutOrchestration";
 import { normalizeCodexArgsInput } from "@/utils/codexArgsInput";
 import { subscribeTrayOpenThread } from "@services/events";
+import { pairedHost } from "@services/pairedHost";
 
 const SettingsView = lazy(() =>
   import("@settings/components/SettingsView").then((module) => ({
@@ -89,7 +91,13 @@ const SettingsView = lazy(() =>
   })),
 );
 
-export default function MainApp() {
+export default function MainApp({
+  settings,
+  onSwitchMachine,
+}: {
+  settings: Parameters<typeof useAppBootstrapOrchestration>[0];
+  onSwitchMachine: (targetId: string | null) => Promise<void>;
+}) {
   const {
     appSettings,
     setAppSettings,
@@ -121,7 +129,7 @@ export default function MainApp() {
     handleCopyDebug,
     clearDebugEntries,
     shouldReduceTransparency,
-  } = useAppBootstrapOrchestration();
+  } = useAppBootstrapOrchestration(settings);
   const {
     threadListSortKey,
     setThreadListSortKey,
@@ -437,6 +445,8 @@ export default function MainApp() {
   const {
     setActiveThreadId: selectThread,
     releaseThreadForWorkspace,
+    invalidateThreadConnections,
+    restoreThreadAfterReconnect,
     activeWriterElsewhere,
     activeThreadWritable,
     activeThreadOpening,
@@ -1185,6 +1195,27 @@ export default function MainApp() {
   const hasActivePlan = Boolean(
     activePlan && (activePlan.steps.length > 0 || activePlan.explanation)
   );
+  const { reconnecting, recoveryVersion } = useMainAppWorkspaceLifecycle({
+    initialLoadFailed,
+    activeTab,
+    isTablet,
+    setActiveTab,
+    workspaces,
+    hasLoaded,
+    deferWorkspaceRestore: restoringDesktopChat,
+    connectWorkspace,
+    listThreadsForWorkspaces,
+    refreshWorkspaces,
+    backendMode: appSettings.backendMode,
+    activeWorkspace,
+    activeThreadId,
+    threadStatusById,
+    remoteThreadConnectionState,
+    refreshThread,
+    invalidateThreadConnections,
+    restoreThreadAfterReconnect,
+  });
+
   const composerWorkspaceState = useMainAppComposerWorkspaceState({
     view: {
       activeTab,
@@ -1204,6 +1235,7 @@ export default function MainApp() {
       threadsByWorkspace,
     },
     thread: {
+      reconnecting: Boolean(pairedHost && reconnecting),
       activeThreadId,
       activeItems,
       threadStatusById,
@@ -1316,33 +1348,14 @@ export default function MainApp() {
   });
   const { baseWorkspaceRef } = worktreeState;
 
-  const { reconnecting, recoveryVersion } = useMainAppWorkspaceLifecycle({
-    initialLoadFailed,
-    activeTab,
-    isTablet,
-    setActiveTab,
-    workspaces,
-    hasLoaded,
-    deferWorkspaceRestore: restoringDesktopChat,
-    connectWorkspace,
-    listThreadsForWorkspaces,
-    refreshWorkspaces,
-    backendMode: appSettings.backendMode,
-    activeWorkspace,
-    activeThreadId,
-    threadStatusById,
-    remoteThreadConnectionState,
-    refreshThread,
-  });
-
   const restoredVersion = useRef(0);
   useEffect(() => {
     if (recoveryVersion === restoredVersion.current || !activeWorkspace?.connected ||
-        appSettings.backendMode !== "remote") return;
+        (!pairedHost && appSettings.backendMode !== "remote")) return;
     restoredVersion.current = recoveryVersion;
     void refreshModels();
     void refreshCollaborationModes();
-    if (activeThreadId) {
+    if (!pairedHost && activeThreadId) {
       void reconnectLive(activeWorkspace.id, activeThreadId, { reason: "connected-recovery" });
     }
   }, [activeThreadId, activeWorkspace, appSettings.backendMode, reconnectLive,
@@ -1611,19 +1624,21 @@ export default function MainApp() {
     }
   }, [activeWorkspaceId, hasLoaded, isCompact, restoredTab, selectDesktopChatTab]);
 
-  const closeDesktopChatTab = (tab: DesktopChatTab) => {
-    if (tab.draftId) {
-      composerWorkspaceState.clearTabDraft(tab.draftId);
+  const closeDesktopChatTab = async (tab: DesktopChatTab, mode: TabCloseMode = "current") => {
+    const closing = desktopChatTabs.tabs.filter(item => item.kind !== "workspace" &&
+      (mode === "all" || (mode === "others" ? item.id !== tab.id : item.id === tab.id)));
+    if (mode !== "current" && closing.some(item => item.draftId) &&
+        !(await ask("Close these tabs and discard their new chat drafts?", { title: "Close chat tabs", kind: "warning" }))) return;
+    for (const item of closing) {
+      if (item.draftId) composerWorkspaceState.clearTabDraft(item.draftId);
+      if (item.threadId) releaseThreadForWorkspace(item.workspaceId, item.threadId);
     }
-    if (tab.threadId) {
-      releaseThreadForWorkspace(tab.workspaceId, tab.threadId);
-    }
-    const nextTab = desktopChatTabs.closeTab(tab);
+    const nextTab = desktopChatTabs.closeTab(tab, mode);
     if (nextTab) {
       selectDesktopChatTab(nextTab);
     } else if (nextTab === null) {
       clearDraftState();
-      sidebarMenuOrchestration.onSelectWorkspace(tab.workspaceId);
+      sidebarMenuOrchestration.onSelectWorkspace(activeWorkspaceId ?? tab.workspaceId);
     }
   };
   const projects = workspaces.filter((workspace) => workspace.kind !== "worktree");
@@ -1754,6 +1769,23 @@ export default function MainApp() {
   });
   const { workspaceHomeNode } = displayNodes;
   const layoutSurfaces = useMainAppLayoutSurfaces({
+    onForkChat: activeWorkspace && activeThreadId && !activeDraftId && activeThreadWritable &&
+      !composerWorkspaceState.isProcessing && !reconnecting
+      ? () => void startFork("/fork") : undefined,
+    onSelectFollowUpBehavior: (followUpMessageBehavior) => {
+      if (followUpMessageBehavior === appSettings.followUpMessageBehavior) return;
+      const next = { ...appSettings, followUpMessageBehavior };
+      setAppSettings(next);
+      void queueSaveSettings(next);
+    },
+    machineSelector: !isMobileRuntime && !appSettingsLoading
+      ? {
+          activeMachineId: appSettings.backendMode === "remote" ? appSettings.activeRemoteBackendId : null,
+          remoteMachines: appSettings.remoteBackends,
+          onSwitchMachine,
+          onManageConnections: () => modalActions.openSettings("server"),
+        }
+      : undefined,
     appSettings: {
       usageShowRemaining: appSettings.usageShowRemaining,
       composerCodeBlockCopyUseModifier:
@@ -2026,7 +2058,8 @@ export default function MainApp() {
       activeWorkspace: Boolean(activeWorkspace),
       sidebarNode,
       messagesNode: mainMessagesNode,
-      composerNode: !activeThreadWritable && activeThreadId && activeWorkspaceId && !activeDraftId ? (
+      composerNode: !activeThreadWritable && !(pairedHost && reconnecting) &&
+        activeThreadId && activeWorkspaceId && !activeDraftId ? (
         <div className="composer">
           <div className="thread-writer-notice" role="status">
             <span>

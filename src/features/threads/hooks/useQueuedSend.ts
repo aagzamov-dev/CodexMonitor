@@ -1,3 +1,4 @@
+import { useMachineActive } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   AppMention,
@@ -131,6 +132,7 @@ export function useQueuedSend({
   startStatus,
   clearActiveImages,
 }: UseQueuedSendOptions): UseQueuedSendResult {
+  const machineActive = useMachineActive();
   const [queuedByThread, setQueuedByThread] = useState<
     Record<string, QueuedMessage[]>
   >({});
@@ -222,13 +224,14 @@ export function useQueuedSend({
           ? await startDraftThread()
           : await startThreadForWorkspace(activeWorkspace.id);
         const rest = trimmed.replace(/^\/new\b/i, "").trim();
-        if (threadId && rest) {
+        if (machineActive() && threadId && rest) {
           await sendUserMessageToThread(activeWorkspace, threadId, rest, []);
         }
       }
     },
     [
       activeWorkspace,
+      machineActive,
       sendUserMessageToThread,
       startFork,
       startReview,
@@ -250,6 +253,7 @@ export function useQueuedSend({
       appMentions: AppMention[] = [],
       submitIntent: ComposerSendIntent = "default",
     ) => {
+      if (!machineActive()) return;
       const trimmed = text.trim();
       const command = parseSlashCommand(trimmed, appsEnabled);
       const nextImages = command ? [] : images;
@@ -281,6 +285,7 @@ export function useQueuedSend({
       }
       if (activeWorkspace && !activeWorkspace.connected) {
         await connectWorkspace(activeWorkspace);
+        if (!machineActive()) return;
       }
       if (command) {
         await runSlashCommand(command, trimmed);
@@ -308,6 +313,7 @@ export function useQueuedSend({
       activeWorkspace,
       clearActiveImages,
       connectWorkspace,
+      machineActive,
       createQueuedItem,
       enqueueMessage,
       activeTurnId,

@@ -100,7 +100,7 @@ type GitDiffPanelProps = {
   onInitGitRepo?: () => void | Promise<void>;
   initGitRepoLoading?: boolean;
   selectedPath?: string | null;
-  onSelectFile?: (path: string) => void;
+  onSelectFile?: (path: string, section?: "staged" | "unstaged") => void;
   stagedFiles: {
     path: string;
     status: string;
@@ -145,6 +145,7 @@ type GitDiffPanelProps = {
   pushError?: string | null;
   syncError?: string | null;
   // For showing push button when there are commits to push
+  allowPublish?: boolean;
   commitsAhead?: number;
 };
 
@@ -234,6 +235,7 @@ export function GitDiffPanel({
   fetchError = null,
   pushError = null,
   syncError = null,
+  allowPublish = false,
   commitsAhead = 0,
 }: GitDiffPanelProps) {
   const [dismissedErrorSignatures, setDismissedErrorSignatures] = useState<Set<string>>(
@@ -565,7 +567,7 @@ export function GitDiffPanel({
   const hasAnyChanges = stagedFiles.length > 0 || unstagedFiles.length > 0;
   const showApplyWorktree = mode === "diff" && Boolean(onApplyWorktreeChanges) && hasAnyChanges;
   const canGenerateCommitMessage = hasAnyChanges;
-  const showGenerateCommitMessage = mode === "diff" && Boolean(onGenerateCommitMessage) && hasAnyChanges;
+  const showGenerateCommitMessage = mode === "diff" && Boolean(onCommit || onGenerateCommitMessage) && hasAnyChanges;
   const commitsBehind = logBehind;
 
   const sidebarErrorCandidates = useMemo(() => {
@@ -740,6 +742,8 @@ export function GitDiffPanel({
           unstagedFiles={unstagedFiles}
           commitLoading={commitLoading}
           onCommit={onCommit}
+          publishBranch={allowPublish && !logError && !logUpstream && logEntries.length > 0 &&
+            Boolean(branchName && branchName !== "unknown" && !branchName.startsWith("HEAD "))}
           commitsAhead={commitsAhead}
           commitsBehind={commitsBehind}
           onPull={onPull}

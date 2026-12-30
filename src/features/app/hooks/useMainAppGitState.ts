@@ -116,8 +116,9 @@ function useMainAppGitBranchActions({
     async (name: string) => {
       await checkoutBranch(name);
       refreshGitStatus();
+      refreshGitLog();
     },
-    [checkoutBranch, refreshGitStatus],
+    [checkoutBranch, refreshGitStatus, refreshGitLog],
   );
 
   const handleCheckoutPullRequest = useCallback(
@@ -137,8 +138,9 @@ function useMainAppGitBranchActions({
     async (name: string) => {
       await createBranch(name);
       refreshGitStatus();
+      refreshGitLog();
     },
-    [createBranch, refreshGitStatus],
+    [createBranch, refreshGitStatus, refreshGitLog],
   );
 
   return {

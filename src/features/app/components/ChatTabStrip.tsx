@@ -1,16 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import CircleDot from "lucide-react/dist/esm/icons/circle-dot";
 import Folder from "lucide-react/dist/esm/icons/folder";
 import MessageSquare from "lucide-react/dist/esm/icons/message-square";
 import Plus from "lucide-react/dist/esm/icons/plus";
 import X from "lucide-react/dist/esm/icons/x";
-import type { DesktopChatTab } from "@app/hooks/useDesktopChatTabs";
+import Ellipsis from "lucide-react/dist/esm/icons/ellipsis";
+import { useDismissibleMenu } from "@app/hooks/useDismissibleMenu";
+import type { DesktopChatTab, TabCloseMode } from "@app/hooks/useDesktopChatTabs";
 
 type ChatTabStripProps = {
   tabs: DesktopChatTab[];
   activeTabId: string | null;
   onSelect: (tab: DesktopChatTab) => void;
-  onClose: (tab: DesktopChatTab) => void;
+  onClose: (tab: DesktopChatTab, mode?: TabCloseMode) => void;
   onNewChat: (() => void) | null;
 };
 
@@ -21,6 +23,11 @@ export function ChatTabStrip({
   onClose,
   onNewChat,
 }: ChatTabStripProps) {
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const target = menu && tabs.find(tab => tab.id === menu.id);
+  const current = tabs.find(tab => tab.id === activeTabId) ?? tabs[0];
+  useDismissibleMenu({ isOpen: !!menu, containerRef: menuRef, onClose: () => setMenu(null) });
   const activeTabRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -39,6 +46,10 @@ export function ChatTabStrip({
           return (
             <div
               key={tab.id}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu({ id: tab.id, x: event.clientX, y: event.clientY });
+              }}
               ref={isActive ? activeTabRef : undefined}
               className={`chat-tab${isActive ? " is-active" : ""}`}
             >
@@ -88,6 +99,33 @@ export function ChatTabStrip({
       >
         <Plus size={16} aria-hidden />
       </button>
+      <div ref={menuRef} className="chat-tab-actions" data-tauri-drag-region="false">
+        <button type="button" className="chat-tabs-add" aria-label="Tab actions"
+          aria-haspopup="menu" aria-expanded={!!target}
+          disabled={!tabs.some(tab => tab.kind !== "workspace")}
+          onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu(menu || !current ? null : { id: current.id, x: rect.right - 178, y: rect.bottom + 4 });
+          }}>
+          <Ellipsis size={16} aria-hidden />
+        </button>
+        {target && menu && (
+          <div role="menu" aria-label="Tab actions" className="chat-tab-popup"
+            style={{ left: Math.max(6, Math.min(menu.x, window.innerWidth - 184)), top: menu.y }}>
+            {(["current", "others", "all"] as const).map((mode, index) => (
+              <button key={mode} type="button" role="menuitem"
+                disabled={mode === "current" ? target.kind === "workspace" :
+                  !tabs.some(tab => tab.kind !== "workspace" && (mode === "all" || tab.id !== target.id))}
+                onClick={() => {
+                  setMenu(null);
+                  onClose(target, mode);
+                }}>
+                {["Close Tab", "Close Other Tabs", "Close All Tabs"][index]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

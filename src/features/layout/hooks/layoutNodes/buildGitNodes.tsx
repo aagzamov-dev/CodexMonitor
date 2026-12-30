@@ -1,3 +1,4 @@
+import { pairedHost } from "@services/pairedHost";
 import { FileTreePanel } from "../../../files/components/FileTreePanel";
 import { GitDiffPanel } from "../../../git/components/GitDiffPanel";
 import { GitDiffViewer } from "../../../git/components/GitDiffViewer";
@@ -42,6 +43,17 @@ function buildGitDiffPanelNode(options: GitLayoutNodesOptions) {
   return (
     <GitDiffPanel
       {...options.gitDiffPanelProps}
+      {...(pairedHost && {
+        allowPublish: true,
+        onSync: undefined,
+        onRevertFile: undefined,
+        onRevertAllChanges: undefined,
+        onInitGitRepo: undefined,
+        onGenerateCommitMessage: undefined,
+        onReviewUncommittedChanges: undefined,
+        onApplyWorktreeChanges: undefined,
+        onPickGitRoot: undefined,
+      })}
       selectedPath={selectedDiffPath}
     />
   );
@@ -51,6 +63,7 @@ function buildGitDiffViewerNode(options: GitLayoutNodesOptions) {
   return (
     <GitDiffViewer
       {...options.gitDiffViewerProps}
+      {...(pairedHost && { canRevert: false, onRevertFile: undefined })}
       diffStyle={resolveGitDiffStyle({
         isPhone: options.diffViewProps.isPhone,
         splitChatDiffView: options.diffViewProps.splitChatDiffView,

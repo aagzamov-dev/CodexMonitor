@@ -21,6 +21,7 @@ mod menu;
 #[path = "menu_mobile.rs"]
 mod menu;
 mod notifications;
+mod paired;
 mod prompts;
 mod remote_backend;
 mod rules;
@@ -122,6 +123,7 @@ pub fn run_since(started: std::time::SystemTime) {
         .setup(|app| {
             let state = state::AppState::load(&app.handle());
             app.manage(state);
+            app.manage(paired::PairedSessions::default());
             #[cfg(target_os = "macos")]
             {
                 let tray_state = app.state::<tray::TrayState>();
@@ -145,12 +147,8 @@ pub fn run_since(started: std::time::SystemTime) {
                         settings.remote_backend_provider,
                         crate::types::RemoteBackendProvider::Tcp
                     ) {
-                        if matches!(settings.backend_mode, crate::types::BackendMode::Remote) {
-                            // Remote mode: ensure daemon is up and version-current.
-                            let state = app_handle.state::<state::AppState>();
-                            let _ = tailscale::tailscale_daemon_start(state).await;
-                        } else {
-                            // Local mode: only enforce version if daemon is already running.
+                        // Selecting a remote host must never start a local server.
+                        if matches!(settings.backend_mode, crate::types::BackendMode::Local) {
                             let state = app_handle.state::<state::AppState>();
                             if let Ok(status) = tailscale::tailscale_daemon_status(state).await {
                                 if matches!(status.state, crate::types::TcpDaemonState::Running) {
@@ -177,7 +175,16 @@ pub fn run_since(started: std::time::SystemTime) {
         });
 
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
+    let builder = {
+        let state = tauri_plugin_window_state::Builder::default();
+        // Restore window size and position without hiding the macOS controls on launch.
+        #[cfg(target_os = "macos")]
+        let state = state.with_state_flags(
+            tauri_plugin_window_state::StateFlags::default()
+                - tauri_plugin_window_state::StateFlags::FULLSCREEN,
+        );
+        builder.plugin(state.build())
+    };
 
     let app = builder
         .plugin(tauri_plugin_liquid_glass::init())
@@ -186,6 +193,17 @@ pub fn run_since(started: std::time::SystemTime) {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            remote_backend::probe_remote_workspaces,
+            paired::paired_is_authorized,
+            paired::paired_authorize,
+            paired::paired_hosts,
+            paired::paired_pair,
+            paired::paired_git,
+            paired::paired_window,
+            paired::paired_return,
+            paired::paired_open,
+            paired::paired_request,
+            paired::paired_close,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::get_codex_config_path,

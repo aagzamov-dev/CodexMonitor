@@ -1,0 +1,117 @@
+import type { GitFileStatus, GitWorktreeInfo } from "@/types";
+
+type Counts = Pick<GitFileStatus, "additions" | "deletions" | "isBinary">;
+const empty = { additions: 0, deletions: 0 };
+
+function parseStats(raw: string) {
+  const counts = new Map<string, Counts>();
+  const fields = raw.split("\0");
+  for (let i = 0; i < fields.length; i++) {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[i]);
+    if (!match) continue;
+    // --no-index encodes /dev/null and the destination as separate fields.
+    const path = match[3] || fields[i += 2];
+    counts.set(path, match[1] === "-"
+      ? { ...empty, isBinary: true }
+      : { additions: Number(match[1]), deletions: Number(match[2]) });
+  }
+  return counts;
+}
+
+export function pairedStatus(output: string, staged = "", worktree = "") {
+  const [header, ...records] = output.split("\0");
+  const branchName = header.replace(/^## (?:No commits yet on |Initial commit on )?/, "").split("...")[0];
+  const stagedFiles: GitFileStatus[] = [];
+  const unstagedFiles: GitFileStatus[] = [];
+  const files: GitFileStatus[] = [];
+  const indexCounts = parseStats(staged);
+  const workCounts = parseStats(worktree);
+  let totalAdditions = 0;
+  let totalDeletions = 0;
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i];
+    if (!row) continue;
+    const [index, work] = row;
+    const path = row.slice(3);
+    if ("RC".includes(index) || "RC".includes(work)) i++;
+    const a = indexCounts.get(path) ?? empty;
+    const b = workCounts.get(path) ?? empty;
+    if (index !== " " && index !== "?") stagedFiles.push({ path, status: index, ...a });
+    if (work !== " ") unstagedFiles.push({ path, status: work, ...b });
+    const additions = a.additions + b.additions;
+    const deletions = a.deletions + b.deletions;
+    files.push({ path, status: work === " " ? index : work, additions, deletions });
+    totalAdditions += additions;
+    totalDeletions += deletions;
+  }
+  return { branchName, files, stagedFiles, unstagedFiles, totalAdditions, totalDeletions };
+}
+
+export function pairedBranches(names: string, output: string, cwd: string) {
+  const branches = names.split("\n").filter(Boolean).map(name => ({name}));
+  const worktrees: GitWorktreeInfo[] = [];
+  for (const row of output.split("\n\n")) {
+    const path = row.match(/^worktree (.+)$/m)?.[1];
+    if (!path) continue;
+    const branch = row.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? null;
+    worktrees.push({path,branch,isCurrent:path === cwd});
+  }
+  return {branches,worktrees};
+}
+
+export async function pairedGit(
+  command: string,
+  cwd: string,
+  run: (op: string, value?: string) => Promise<string>,
+  args: Record<string, unknown> = {},
+) {
+  const path = typeof args.path === "string" ? args.path : undefined;
+  switch (command) {
+    case "get_git_status": {
+      const status = await run("status");
+      const [staged, work, added] = await Promise.all([
+        /\0[^ ?\0]/.test(status) ? run("stagedStats") : "",
+        /\0.[^ ?\0]/.test(status) ? run("stats") : "",
+        status.includes("\0?? ") ? run("newStats") : "",
+      ]);
+      return pairedStatus(status, staged, work + added);
+    }
+    case "stage_git_file": return run("stage", path);
+    case "unstage_git_file": return run("unstage", path);
+    case "stage_git_all": return run("stageAll");
+    case "commit_git": return run("commit", typeof args.message === "string" ? args.message : undefined);
+    case "fetch_git": return run("fetch");
+    case "pull_git":
+    case "push_git":
+      return run(command === "pull_git" ? "pull" : "push",
+        typeof args.branch === "string" ? args.branch : undefined);
+    case "create_git_branch":
+    case "checkout_git_branch":
+      return run(command === "create_git_branch" ? "create" : "checkout",
+        typeof args.name === "string" ? args.name : undefined);
+    case "list_workspace_files": return (await run("files")).split("\0").filter(Boolean);
+    case "list_git_branches": {
+      const [names, worktrees] = await Promise.all([run("branches"), run("worktrees")]);
+      return pairedBranches(names, worktrees, cwd);
+    }
+    case "get_git_diffs": {
+      if (!path) return [];
+      const op = args.section === "staged" ? "stagedDiff" : args.section === "new" ? "newDiff" : "diff";
+      return [{ path, diff: await run(op, path) }];
+    }
+    case "get_git_log": {
+      const [log, tracking] = await Promise.all([run("log"), run("tracking")]);
+      const entries = log.split("\n").filter(Boolean).map(row => {
+        const [sha, author, time, summary] = row.split("\0");
+        return { sha, author, timestamp: Number(time), summary };
+      });
+      const upstream = tracking.trim().split("\t")[0] || null;
+      const ahead = Number(tracking.match(/ahead (\d+)/)?.[1] ?? 0);
+      const behind = Number(tracking.match(/behind (\d+)/)?.[1] ?? 0);
+      return { entries, total: entries.length, ahead, behind, aheadEntries: [], behindEntries: [], upstream };
+    }
+    case "get_git_remote": return null;
+    case "list_git_roots": return [];
+    default: throw new Error("This Git action is unavailable over Codex Remote.");
+  }
+}

@@ -12,7 +12,6 @@ export function useComposerInputLayout({
   textareaRef,
 }: UseComposerInputLayoutArgs) {
   const [isPhoneLayout, setIsPhoneLayout] = useState(false);
-  const [isPhoneTallInput, setIsPhoneTallInput] = useState(false);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -47,7 +46,7 @@ export function useComposerInputLayout({
     if (!textarea) {
       return;
     }
-    const minTextareaHeight = isExpanded ? (isPhoneLayout ? 152 : 180) : isPhoneLayout ? 52 : 60;
+    const minTextareaHeight = isExpanded ? (isPhoneLayout ? 152 : 180) : isPhoneLayout ? 40 : 32;
     const maxTextareaHeight = isExpanded ? (isPhoneLayout ? 280 : 320) : isPhoneLayout ? 168 : 120;
     textarea.style.height = "auto";
     textarea.style.minHeight = `${minTextareaHeight}px`;
@@ -59,20 +58,5 @@ export function useComposerInputLayout({
     textarea.style.height = `${nextHeight}px`;
     textarea.style.overflowY = textarea.scrollHeight > maxTextareaHeight ? "auto" : "hidden";
 
-    if (!isPhoneLayout) {
-      setIsPhoneTallInput((prev) => (prev ? false : prev));
-      return;
-    }
-
-    const computedStyle = window.getComputedStyle(textarea);
-    const lineHeight = Number.parseFloat(computedStyle.lineHeight) || 20;
-    const paddingTop = Number.parseFloat(computedStyle.paddingTop) || 0;
-    const paddingBottom = Number.parseFloat(computedStyle.paddingBottom) || 0;
-    const contentHeight = Math.max(0, nextHeight - paddingTop - paddingBottom);
-    const estimatedLineCount = contentHeight / lineHeight;
-    const nextIsPhoneTallInput = estimatedLineCount > 2.25;
-    setIsPhoneTallInput((prev) => (prev === nextIsPhoneTallInput ? prev : nextIsPhoneTallInput));
   }, [isExpanded, isPhoneLayout, text, textareaRef]);
-
-  return { isPhoneLayout, isPhoneTallInput };
 }

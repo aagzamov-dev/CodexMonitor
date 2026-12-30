@@ -1,4 +1,6 @@
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::{state::AppState, types::BackendMode};
 
 use crate::backend::events::{AppServerEvent, EventSink, TerminalExit, TerminalOutput};
 
@@ -8,6 +10,10 @@ pub(crate) struct TauriEventSink {
 }
 
 impl TauriEventSink {
+    fn local_selected(&self) -> bool {
+        matches!(*self.app.state::<AppState>().machine.borrow(), BackendMode::Local)
+    }
+
     pub(crate) fn new(app: AppHandle) -> Self {
         Self { app }
     }
@@ -15,14 +21,20 @@ impl TauriEventSink {
 
 impl EventSink for TauriEventSink {
     fn emit_app_server_event(&self, event: AppServerEvent) {
-        let _ = self.app.emit("app-server-event", event);
+        if self.local_selected() {
+            let _ = self.app.emit("app-server-event", event);
+        }
     }
 
     fn emit_terminal_output(&self, event: TerminalOutput) {
-        let _ = self.app.emit("terminal-output", event);
+        if self.local_selected() {
+            let _ = self.app.emit("terminal-output", event);
+        }
     }
 
     fn emit_terminal_exit(&self, event: TerminalExit) {
-        let _ = self.app.emit("terminal-exit", event);
+        if self.local_selected() {
+            let _ = self.app.emit("terminal-exit", event);
+        }
     }
 }

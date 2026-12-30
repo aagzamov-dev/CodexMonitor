@@ -1139,6 +1139,7 @@ describe("Messages", () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Expand tool calls" }));
     await waitFor(() => {
       const exploreBlocks = container.querySelectorAll(".explore-inline");
       expect(exploreBlocks.length).toBe(2);
@@ -1181,6 +1182,7 @@ describe("Messages", () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Expand tool calls" }));
     await waitFor(() => {
       expect(container.querySelectorAll(".explore-inline").length).toBe(2);
     });
@@ -1239,7 +1241,34 @@ describe("Messages", () => {
     expect(screen.getByText("A message between explore blocks")).toBeTruthy();
   });
 
-  it("counts explore entry steps in the tool group summary", async () => {
+  it("opens the message actions menu and forks from the active conversation", () => {
+    const onForkChat = vi.fn();
+    render(
+      <Messages
+        items={[{ id: "msg-actions", kind: "message", role: "assistant", text: "A reply." }]}
+        threadId="thread-1"
+        isThinking={false}
+        openTargets={[]}
+        selectedOpenAppId=""
+        onForkChat={onForkChat}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "More message actions" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitem", { name: "Copy as Markdown" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "View details" }));
+    expect(screen.getByRole("dialog", { name: "Message details" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Message details" })).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Fork chat" }));
+    expect(onForkChat).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+  });
+
+  it("keeps tool groups collapsed until expanded and counts explore steps", async () => {
     const items: ConversationItem[] = [
       {
         id: "tool-1",
@@ -1290,6 +1319,12 @@ describe("Messages", () => {
     await waitFor(() => {
       expect(screen.getByText("5 tool calls")).toBeTruthy();
     });
+    expect(screen.queryByText("Messages.tsx")).toBeNull();
+    const expand = screen.getByRole("button", { name: "Expand tool calls" });
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(expand);
+    expect(screen.getByRole("button", { name: "Collapse tool calls" })).toBeTruthy();
+    expect(screen.getByText("Messages.tsx")).toBeTruthy();
   });
 
   it("re-pins to bottom on thread switch even when previous thread was scrolled up", () => {

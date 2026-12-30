@@ -5,7 +5,7 @@ import type { WorkspaceInfo, WorkspaceSettings } from "../../../types";
 type AppTab = "home" | "projects" | "codex" | "git" | "log";
 
 type UseSidebarLayoutActionsOptions = {
-  openSettings: () => void;
+  openSettings: (section?: "shortcuts" | "about") => void;
   resetPullRequestSelection: () => void;
   clearDraftState: () => void;
   clearDraftStateIfDifferentWorkspace: (workspaceId: string) => void;
@@ -56,9 +56,7 @@ export function useSidebarLayoutActions({
   loadOlderThreadsForWorkspace,
   listThreadsForWorkspace,
 }: UseSidebarLayoutActionsOptions) {
-  const onOpenSettings = useCallback(() => {
-    openSettings();
-  }, [openSettings]);
+  const onOpenSettings = openSettings;
 
   const onSelectHome = useCallback(() => {
     resetPullRequestSelection();

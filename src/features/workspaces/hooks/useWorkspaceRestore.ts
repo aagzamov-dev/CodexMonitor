@@ -1,3 +1,4 @@
+import { useMachineActive } from "@app/hooks/machineSession";
 import { useEffect, useRef } from "react";
 import type { WorkspaceInfo } from "../../../types";
 
@@ -21,6 +22,7 @@ export function useWorkspaceRestore({
   connectWorkspace,
   listThreadsForWorkspaces,
 }: WorkspaceRestoreOptions) {
+  const machineActive = useMachineActive();
   const restoredWorkspaces = useRef(new Set<string>());
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export function useWorkspaceRestore({
       const targets = pending.filter(entry => !entry.codexProject?.discovered);
       const connected: WorkspaceInfo[] = [];
       for (const workspace of targets) {
+        if (!machineActive()) return;
         try {
           if (!workspace.connected) await connectWorkspace(workspace);
           connected.push({ ...workspace, connected: true });
@@ -54,6 +57,7 @@ export function useWorkspaceRestore({
         let requester = workspaces.find(entry => entry.connected);
         if (!requester) {
           for (const entry of discovered) {
+            if (!machineActive()) return;
             try {
               await connectWorkspace(entry);
               requester = { ...entry, connected: true };
@@ -66,12 +70,12 @@ export function useWorkspaceRestore({
         if (!requester) return;
         connected.push(requester);
       }
-      if (connected.length) {
+      if (connected.length && machineActive()) {
         await listThreadsForWorkspaces([
           ...connected,
           ...discovered.filter(entry => entry.id !== connected[0].id),
         ], { maxPages: INITIAL_THREAD_LIST_MAX_PAGES });
       }
     })();
-  }, [connectWorkspace, deferred, hasLoaded, listThreadsForWorkspaces, workspaces]);
+  }, [connectWorkspace, deferred, hasLoaded, listThreadsForWorkspaces, machineActive, workspaces]);
 }

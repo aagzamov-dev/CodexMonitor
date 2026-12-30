@@ -35,7 +35,7 @@ export function useMainAppShellProps({
 }: UseMainAppShellPropsArgs) {
   const showThreadConnectionIndicator =
     (topbar.hasActiveWorkspace || topbar.reconnecting) && topbar.backendMode === "remote";
-  const topbarActionsNode = showThreadConnectionIndicator && topbar.reconnecting ? (
+  const topbarActionsNode = topbar.reconnecting ? (
     <span className="compact-workspace-live-indicator is-polling" role="status">
       Reconnecting…
     </span>

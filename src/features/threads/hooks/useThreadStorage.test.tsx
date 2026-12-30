@@ -82,7 +82,7 @@ describe("useThreadStorage", () => {
     });
     expect(saveThreadActivity).toHaveBeenCalledWith({
       "ws-2": { "thread-9": 999 },
-    });
+    }, "");
   });
 
   it("pins and unpins threads while updating persistence", () => {
@@ -101,7 +101,7 @@ describe("useThreadStorage", () => {
     expect(result.current.isThreadPinned("ws-1", "thread-1")).toBe(true);
     expect(savePinnedThreads).toHaveBeenCalledWith({
       "ws-1:thread-1": expect.any(Number),
-    });
+    }, "");
 
     const versionAfterPin = result.current.pinnedThreadsVersion;
 
@@ -110,7 +110,7 @@ describe("useThreadStorage", () => {
     });
 
     expect(result.current.isThreadPinned("ws-1", "thread-1")).toBe(false);
-    expect(savePinnedThreads).toHaveBeenCalledWith({});
+    expect(savePinnedThreads).toHaveBeenCalledWith({}, "");
     expect(result.current.pinnedThreadsVersion).toBe(versionAfterPin + 1);
   });
 

@@ -83,6 +83,11 @@ export function useRemoteThreadLiveConnection({
   refreshThread,
   reconnectWorkspace,
 }: UseRemoteThreadLiveConnectionOptions) {
+  const didUnmount = useRef(false);
+  useEffect(() => {
+    didUnmount.current = false;
+    return () => { didUnmount.current = true; };
+  }, []);
   const activeWorkspaceId = activeWorkspace?.id ?? null;
   const activeWorkspaceConnected = activeWorkspace?.connected ?? false;
   const [connectionState, setConnectionState] =
@@ -243,9 +248,10 @@ export function useRemoteThreadLiveConnection({
             });
             activeSubscriptionKeyRef.current = null;
           }
+          if (sequence !== reconnectSequenceRef.current) return false;
           await threadLiveSubscribe(workspaceId, threadId);
           if (sequence !== reconnectSequenceRef.current) {
-            if (desiredSubscriptionKeyRef.current !== targetKey) {
+            if (!didUnmount.current && desiredSubscriptionKeyRef.current !== targetKey) {
               await threadLiveUnsubscribe(workspaceId, threadId).catch(() => {
                 // Best-effort cleanup for stale reconnect attempts.
               });
@@ -505,11 +511,10 @@ export function useRemoteThreadLiveConnection({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       desiredSubscriptionKeyRef.current = null;
       ignoreDetachedEventsUntil.clear();
-      const currentKey = activeSubscriptionKeyRef.current;
-      if (currentKey) {
-        activeSubscriptionKeyRef.current = null;
-        void unsubscribeByKey(currentKey);
-      }
+      // The backend already discarded the old socket on a machine switch.
+      // Never unsubscribe its thread through the newly selected endpoint.
+      reconnectSequenceRef.current++;
+      activeSubscriptionKeyRef.current = null;
     };
   }, [reconnectLive, reconcileDisconnectedState, unsubscribeByKey]);
 

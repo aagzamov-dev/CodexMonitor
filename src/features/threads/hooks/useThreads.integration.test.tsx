@@ -90,6 +90,20 @@ describe("useThreads UX integration", () => {
     return { result: { thread } };
   }
 
+  it("does not create a thread on a newly selected machine after delayed setup", async () => {
+    let finish = () => {};
+    const setup = new Promise<void>(resolve => { finish = resolve; });
+    const { result, unmount } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn(),
+        ensureWorkspaceRuntimeCodexArgs: () => setup }),
+    );
+    const pending = result.current.startThread();
+    unmount();
+    finish();
+    await pending;
+    expect(startThread).not.toHaveBeenCalled();
+  });
+
   it("shows saved history before the writer is ready and then shows the resumed history", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let finishResume: (value: unknown) => void = () => {};
@@ -1431,6 +1445,8 @@ describe("useThreads UX integration", () => {
       "turn-1",
       "Steer after user input",
       [],
+      undefined,
+      expect.any(Function),
     );
     expect(sendUserMessageService).not.toHaveBeenCalled();
   });

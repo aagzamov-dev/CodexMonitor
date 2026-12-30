@@ -1,0 +1,96 @@
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -17,6 +17,7 @@
+     account_id: String,
+     account_user_id: String,
+     auth_user_id: Option<String>,
++    personal_pro: bool,
+     expires_at: i64,
+     refresh_token: String,
+ }
+@@ -30,6 +31,12 @@
+         &self.account_id
+     }
+
++    // Let OpenAI present its normal workspace picker for a personal Pro login.
++    // The returned identity must still match the original account user.
++    pub fn enrollment_workspace(&self) -> Option<&str> {
++        (!self.personal_pro).then_some(self.account_id())
++    }
++
+     pub fn account_user_id(&self) -> &str {
+         &self.account_user_id
+     }
+@@ -97,6 +104,7 @@
+     account_id: Option<String>,
+     account_user_id: Option<String>,
+     chatgpt_account_id: Option<String>,
++    chatgpt_plan_type: Option<String>,
+     chatgpt_account_user_id: Option<String>,
+     user_id: Option<String>,
+ }
+@@ -153,6 +161,7 @@
+         account_id,
+         account_user_id,
+         auth_user_id: claims.auth.user_id,
++        personal_pro: claims.auth.chatgpt_plan_type.as_deref() == Some("pro"),
+         expires_at: claims.exp,
+         refresh_token: tokens.refresh_token,
+     })
+--- a/src/oauth.rs
++++ b/src/oauth.rs
+@@ -94,7 +94,7 @@
+
+ pub async fn request_step_up_token(
+     client: &reqwest::Client,
+-    account_id: &str,
++    workspace: Option<&str>,
+     account_user_id: &str,
+ ) -> Result<String> {
+     let (listener, port) = bind_callback().await?;
+@@ -102,7 +102,7 @@
+     let (verifier, challenge) = pkce_pair();
+     let state = random_base64url(32);
+     let authorize_url = build_oauth_authorize_url(&OAuthAuthorizeParams {
+-        account_id: Some(account_id.into()),
++        account_id: workspace.map(str::to_owned),
+         code_challenge: challenge,
+         originator: "codex_desktop".into(),
+         redirect_uri: redirect_uri.clone(),
+--- a/src/controller.rs
++++ b/src/controller.rs
+@@ -73,7 +73,7 @@
+             &signature,
+         );
+         let step_up_token =
+-            request_step_up_token(api.http_client(), auth.account_id(), auth.account_user_id())
++            request_step_up_token(api.http_client(), auth.enrollment_workspace(), auth.account_user_id())
+                 .await?;
+         let session = api
+             .enroll_finish(build_enroll_finish_body(&enrollment, &step_up_token, proof))
+--- a/tests/auth_contract.rs
++++ b/tests/auth_contract.rs
+@@ -114,3 +114,23 @@
+
+     assert!(error.to_string().contains("group or others"));
+ }
++
++#[test]
++fn personal_pro_login_keeps_the_expected_identity_without_forcing_an_org() {
++    for (plan, expected) in [("pro", None), ("team", Some("workspace-id")), ("enterprise", Some("workspace-id"))] {
++        let mut document = auth_document();
++        document["tokens"]["access_token"] = json!(jwt(json!({
++            "exp": 2_000_000_000_i64,
++            "https://api.openai.com/auth": {
++                "chatgpt_account_id": "workspace-id",
++                "chatgpt_account_user_id": "account-user-id",
++                "chatgpt_plan_type": plan,
++            }
++        })));
++        let (_directory, path) = write_auth(&document);
++        let auth = load_codex_auth(&path).unwrap();
++        assert_eq!(auth.enrollment_workspace(), expected);
++        assert_eq!(auth.account_id(), "workspace-id");
++        assert_eq!(auth.account_user_id(), "account-user-id");
++    }
++}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 import { Sidebar } from "./Sidebar";
@@ -77,6 +77,174 @@ describe("Sidebar", () => {
     connected: true,
     settings: { sidebarCollapsed: false },
   };
+
+  const remoteMachines = [{ id: "studio", name: "Studio", host: "studio.local:4732" }];
+
+  it.each(["local-project", "paired-project:studio"])(
+    "expands and collapses a project even with an older active chat (%s)",
+    (workspaceId) => {
+      const workspace = { ...project, id: workspaceId };
+      const threads = Array.from({ length: 5 }, (_, index) => ({
+        id: `thread-${index}`,
+        name: `Project chat ${index + 1}`,
+        updatedAt: 1000 - index,
+      }));
+      const onLoadOlderThreads = vi.fn();
+      render(
+        <Sidebar
+          {...baseProps}
+          workspaces={[workspace]}
+          groupedWorkspaces={[{ id: null, name: "Workspaces", workspaces: [workspace] }]}
+          threadsByWorkspace={{ [workspaceId]: threads }}
+          activeWorkspaceId={workspaceId}
+          activeThreadId="thread-4"
+          threadListCursorByWorkspace={{ [workspaceId]: "older" }}
+          onLoadOlderThreads={onLoadOlderThreads}
+        />,
+      );
+
+      expect(screen.queryByText("Project chat 5")).toBeNull();
+      const more = screen.getByRole("button", { name: "More...", expanded: false });
+      fireEvent.click(more);
+      expect(screen.getByText("Project chat 5").closest(".thread-row")?.classList.contains("active")).toBe(true);
+      expect(onLoadOlderThreads).not.toHaveBeenCalled();
+      const less = screen.getByRole("button", { name: "Show less", expanded: true });
+      expect(less).toBe(more);
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(less, "scrollIntoView", { value: scrollIntoView });
+      fireEvent.click(less);
+      expect(screen.queryByText("Project chat 5")).toBeNull();
+      expect(screen.getByRole("button", { name: "More...", expanded: false })).toBe(more);
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest", inline: "nearest" });
+    },
+  );
+
+  it("loads a project page when More has no extra loaded rows and honors collapse during the request", () => {
+    const threads = Array.from({ length: 5 }, (_, index) => ({
+      id: `thread-${index}`,
+      name: `Project chat ${index + 1}`,
+      updatedAt: 1000 - index,
+    }));
+    const onLoadOlderThreads = vi.fn();
+    const props = {
+      ...baseProps,
+      workspaces: [project],
+      groupedWorkspaces: [{ id: null, name: "Workspaces", workspaces: [project] }],
+      threadsByWorkspace: { [project.id]: threads.slice(0, 3) },
+      threadListCursorByWorkspace: { [project.id]: "older" },
+      onLoadOlderThreads,
+    };
+    const { rerender } = render(<Sidebar {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "More...", expanded: false }));
+    expect(onLoadOlderThreads).toHaveBeenCalledExactlyOnceWith(project.id);
+    rerender(<Sidebar {...props} threadListPagingByWorkspace={{ [project.id]: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show less", expanded: true }));
+    fireEvent.click(screen.getByRole("button", { name: "More...", expanded: false }));
+    expect(onLoadOlderThreads).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show less", expanded: true }));
+
+    rerender(<Sidebar {...props} threadsByWorkspace={{ [project.id]: threads }} threadListCursorByWorkspace={{}} />);
+    expect(screen.queryByText("Project chat 5")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More...", expanded: false }));
+    expect(screen.getByText("Project chat 5")).toBeTruthy();
+    expect(onLoadOlderThreads).toHaveBeenCalledTimes(1);
+  });
+
+  it("previews three non-project chat roots while keeping older conversations searchable", async () => {
+    const workspace = {
+      ...project,
+      id: "paired:chat-folder",
+      path: "/home/me/Documents/Codex/2026-12-29/chat",
+    };
+    const threads = Array.from({ length: 5 }, (_, index) => ({
+      id: `thread-${index}`,
+      name: `Non-project chat ${index + 1}`,
+      updatedAt: 1000 - index,
+    }));
+    const onLoadOlderThreads = vi.fn();
+    render(
+      <Sidebar
+        {...baseProps}
+        workspaces={[workspace]}
+        groupedWorkspaces={[{ id: null, name: "Workspaces", workspaces: [workspace] }]}
+        threadsByWorkspace={{
+          [workspace.id]: [...threads, { id: "child", name: "Preview child", updatedAt: 900 }],
+        }}
+        threadParentById={{ child: "thread-2" }}
+        onLoadOlderThreads={onLoadOlderThreads}
+      />,
+    );
+
+    expect(screen.getByText("Preview child")).toBeTruthy();
+    expect(screen.queryByText("Non-project chat 4")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More...", expanded: false }));
+    expect(screen.getByText("Non-project chat 4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show less", expanded: true }));
+    expect(screen.getByText("Preview child")).toBeTruthy();
+    expect(screen.queryByText("Non-project chat 4")).toBeNull();
+    expect(onLoadOlderThreads).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle search" }));
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
+      target: { value: "Non-project chat 4" },
+    });
+    expect(await screen.findByText("Non-project chat 4")).toBeTruthy();
+    expect(screen.queryByText("Preview child")).toBeNull();
+    expect(screen.queryByRole("button", { name: "More..." })).toBeNull();
+  });
+
+  it("lists the current machine above Projects and switches to the selected remote", async () => {
+    const onSwitchMachine = vi.fn(async () => {});
+    const onManageConnections = vi.fn();
+    render(
+      <Sidebar
+        {...baseProps}
+        machineSelector={{ activeMachineId: null, remoteMachines, onSwitchMachine, onManageConnections }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Switch machine, current: This/ });
+    expect(trigger.compareDocumentPosition(screen.getByRole("button", { name: "Open home" })))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Machines" });
+    const local = within(menu).getByRole("menuitemradio", { name: /This/, checked: true });
+    expect(document.activeElement).toBe(local);
+    fireEvent.keyDown(local, { key: "ArrowDown" });
+    const remote = within(menu).getByRole("menuitemradio", { name: /Studio/, checked: false });
+    expect(document.activeElement).toBe(remote);
+    fireEvent.click(remote);
+    expect(onSwitchMachine).toHaveBeenCalledWith("studio");
+    expect(screen.queryByRole("menu", { name: "Machines" })).toBeNull();
+    await waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("false"));
+  });
+
+  it("opens connection settings and retains the current remote when switching fails", async () => {
+    const onSwitchMachine = vi.fn(async () => {
+      throw new Error("Connection refused");
+    });
+    const onManageConnections = vi.fn();
+    render(
+      <Sidebar
+        {...baseProps}
+        machineSelector={{ activeMachineId: "studio", remoteMachines, onSwitchMachine, onManageConnections }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Switch machine, current: Studio" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitemradio", { name: /Studio/, checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage connections" }));
+    expect(onManageConnections).toHaveBeenCalledOnce();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /This/, checked: false }));
+    expect(onSwitchMachine).toHaveBeenCalledWith(null);
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Connection refused");
+    });
+    expect(screen.getByRole("button", { name: "Switch machine, current: Studio" })).toBe(trigger);
+    expect(document.activeElement).toBe(trigger);
+  });
 
   it("keeps project and worktree selection separate from expanding and starting chats", () => {
     const tree = {
@@ -198,6 +366,9 @@ describe("Sidebar", () => {
       />,
     );
 
+    const remaining = screen.getByRole("button", { name: /38% left/ });
+    fireEvent.mouseEnter(remaining);
+    expect(screen.getByText(/Resets .*:/)).toBeTruthy();
     const creditsLabel = screen.getByText(/^Available credits:/);
     expect(creditsLabel.textContent ?? "").toContain("120");
   });
@@ -930,4 +1101,24 @@ describe("Sidebar", () => {
     const indicator = screen.queryByTitle("Streaming updates in progress");
     expect(indicator).toBeNull();
   });
+});
+
+it("groups dated Codex chat folders while preserving their workspace and real projects", () => {
+  const workspaces = ["can", "i", "Lucid"].map((name, index) => ({
+    id: "paired:" + name, name, connected: true, settings: { sidebarCollapsed: false },
+    path: index === 2 ? "/home/me/Projects/Lucid" : "/home/me/Documents/Codex/2026-12-29/" + name,
+  }));
+  const select = vi.fn();
+  render(<Sidebar {...baseProps} workspaces={workspaces} onSelectThread={select}
+    groupedWorkspaces={[{ id: null, name: "Workspaces", workspaces }]}
+    threadsByWorkspace={{
+      "paired:can": [{ id: "a", name: "Wallpaper chat", updatedAt: 4 }],
+      "paired:i": [{ id: "b", name: "Remote chat", updatedAt: 7 }],
+    }} />);
+  expect(screen.getAllByText("Non-Project Chats")).toHaveLength(1);
+  expect(screen.queryByText("can")).toBeNull();
+  expect(screen.queryByText("i")).toBeNull();
+  expect(screen.getByText("Lucid")).toBeTruthy();
+  fireEvent.click(screen.getByText("Wallpaper chat"));
+  expect(select).toHaveBeenCalledWith("paired:can", "a");
 });

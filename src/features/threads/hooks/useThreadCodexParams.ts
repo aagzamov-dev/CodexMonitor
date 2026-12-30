@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AccessMode, ServiceTier } from "@/types";
 import {
@@ -95,7 +96,8 @@ function sanitizeEntry(value: unknown): ThreadCodexParams | null {
 }
 
 export function useThreadCodexParams(): UseThreadCodexParamsResult {
-  const paramsRef = useRef<ThreadCodexParamsMap>(loadThreadCodexParams());
+  const prefix = useMachinePrefix();
+  const paramsRef = useRef<ThreadCodexParamsMap>(loadThreadCodexParams(prefix));
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -103,15 +105,15 @@ export function useThreadCodexParams(): UseThreadCodexParamsResult {
       return undefined;
     }
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY_THREAD_CODEX_PARAMS) {
+      if (event.key !== prefix + STORAGE_KEY_THREAD_CODEX_PARAMS) {
         return;
       }
-      paramsRef.current = loadThreadCodexParams();
+      paramsRef.current = loadThreadCodexParams(prefix);
       setVersion((v) => v + 1);
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, []);
+  }, [prefix]);
 
   const getThreadCodexParams = useCallback(
     (workspaceId: string, threadId: string): ThreadCodexParams | null => {
@@ -133,10 +135,10 @@ export function useThreadCodexParams(): UseThreadCodexParamsResult {
       };
       const next: ThreadCodexParamsMap = { ...paramsRef.current, [key]: nextEntry };
       paramsRef.current = next;
-      saveThreadCodexParams(next);
+      saveThreadCodexParams(next, prefix);
       setVersion((v) => v + 1);
     },
-    [],
+    [prefix],
   );
 
   const deleteThreadCodexParams = useCallback((workspaceId: string, threadId: string) => {
@@ -146,9 +148,9 @@ export function useThreadCodexParams(): UseThreadCodexParamsResult {
     }
     const { [key]: _removed, ...rest } = paramsRef.current;
     paramsRef.current = rest;
-    saveThreadCodexParams(rest);
+    saveThreadCodexParams(rest, prefix);
     setVersion((v) => v + 1);
-  }, []);
+  }, [prefix]);
 
   return useMemo(
     () => ({

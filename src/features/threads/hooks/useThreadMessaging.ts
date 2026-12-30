@@ -1,3 +1,4 @@
+import { useMachineActive } from "@app/hooks/machineSession";
 import { useCallback } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import * as Sentry from "@sentry/react";
@@ -131,6 +132,7 @@ export function useThreadMessaging({
   registerDetachedReviewChild,
   renameThread,
 }: UseThreadMessagingOptions) {
+  const machineActive = useMachineActive();
   const sendMessageToThread = useCallback(
     async (
       workspace: WorkspaceInfo,
@@ -139,6 +141,7 @@ export function useThreadMessaging({
       images: string[] = [],
       options?: SendMessageOptions,
     ): Promise<SendMessageResult> => {
+      if (!machineActive()) return { status: "blocked" };
       const messageText = text.trim();
       if (!messageText && images.length === 0) {
         return { status: "blocked" };
@@ -231,23 +234,17 @@ export function useThreadMessaging({
         ) {
           await ensureWorkspaceRuntimeCodexArgs(workspace.id, threadId);
         }
+        if (!machineActive()) return { status: "blocked" };
         const response: Record<string, unknown> = shouldSteer
-          ? (await (appMentions.length > 0
-            ? steerTurnService(
-              workspace.id,
-              threadId,
-              activeTurnId ?? "",
-              finalText,
-              images,
-              appMentions,
-            )
-            : steerTurnService(
-              workspace.id,
-              threadId,
-              activeTurnId ?? "",
-              finalText,
-              images,
-            ))) as Record<string, unknown>
+          ? (await steerTurnService(
+            workspace.id,
+            threadId,
+            activeTurnId ?? "",
+            finalText,
+            images,
+            appMentions.length > 0 ? appMentions : undefined,
+            machineActive,
+          )) as Record<string, unknown>
           : (await sendUserMessageService(
             workspace.id,
             threadId,
@@ -261,6 +258,7 @@ export function useThreadMessaging({
               images,
               appMentions,
             }),
+            machineActive,
           )) as Record<string, unknown>;
 
         const rpcError = extractRpcErrorMessage(response);
@@ -341,6 +339,7 @@ export function useThreadMessaging({
     },
     [
       accessMode,
+      machineActive,
       collaborationMode,
       customPrompts,
       dispatch,
@@ -372,6 +371,7 @@ export function useThreadMessaging({
       if (!activeWorkspace) {
         return { status: "blocked" };
       }
+      if (!machineActive()) return { status: "blocked" };
       const messageText = text.trim();
       if (!messageText && images.length === 0) {
         return { status: "blocked" };
@@ -394,7 +394,7 @@ export function useThreadMessaging({
       }
       const finalText = promptExpansion?.expanded ?? messageText;
       const threadId = await (options?.startDraftThread ?? ensureThreadForActiveWorkspace)();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return { status: "blocked" };
       }
       return sendMessageToThread(activeWorkspace, threadId, finalText, images, {
@@ -407,6 +407,7 @@ export function useThreadMessaging({
       activeThreadId,
       activeWorkspace,
       customPrompts,
+      machineActive,
       ensureThreadForActiveWorkspace,
       onDebug,
       pushThreadErrorMessage,
@@ -498,7 +499,7 @@ export function useThreadMessaging({
       const threadId = workspaceIdOverride
         ? await ensureThreadForWorkspace(workspaceId)
         : await ensureThreadForActiveWorkspace();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return false;
       }
 
@@ -578,6 +579,7 @@ export function useThreadMessaging({
     },
     [
       activeWorkspace,
+      machineActive,
       ensureThreadForActiveWorkspace,
       ensureThreadForWorkspace,
       getCustomName,
@@ -658,7 +660,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = await ensureThreadForActiveWorkspace();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
 
@@ -685,6 +687,7 @@ export function useThreadMessaging({
       collaborationMode,
       dispatch,
       effort,
+      machineActive,
       ensureThreadForActiveWorkspace,
       model,
       serviceTier,
@@ -700,7 +703,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = await ensureThreadForActiveWorkspace();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
 
@@ -738,6 +741,7 @@ export function useThreadMessaging({
     [
       activeWorkspace,
       dispatch,
+      machineActive,
       ensureThreadForActiveWorkspace,
       onSelectServiceTier,
       recordThreadActivity,
@@ -752,7 +756,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = await ensureThreadForActiveWorkspace();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
 
@@ -792,6 +796,7 @@ export function useThreadMessaging({
     [
       activeWorkspace,
       dispatch,
+      machineActive,
       ensureThreadForActiveWorkspace,
       recordThreadActivity,
       safeMessageActivity,
@@ -804,7 +809,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = await ensureThreadForActiveWorkspace();
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
 
@@ -845,6 +850,7 @@ export function useThreadMessaging({
     [
       activeWorkspace,
       dispatch,
+      machineActive,
       ensureThreadForActiveWorkspace,
       recordThreadActivity,
       safeMessageActivity,
@@ -859,7 +865,7 @@ export function useThreadMessaging({
       const trimmed = text.trim();
       const rest = trimmed.replace(/^\/fork\b/i, "").trim();
       const threadId = await forkThreadForWorkspace(activeWorkspace.id, activeThreadId);
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
       updateThreadParent(activeThreadId, [threadId]);
@@ -870,6 +876,7 @@ export function useThreadMessaging({
     [
       activeThreadId,
       activeWorkspace,
+      machineActive,
       forkThreadForWorkspace,
       sendMessageToThread,
       updateThreadParent,
@@ -885,7 +892,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = activeThreadId ?? (await ensureThreadForActiveWorkspace());
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
       await refreshThread(activeWorkspace.id, threadId);
@@ -894,6 +901,7 @@ export function useThreadMessaging({
     [
       activeThreadId,
       activeWorkspace,
+      machineActive,
       ensureThreadForActiveWorkspace,
       refreshThread,
       safeMessageActivity,
@@ -907,7 +915,7 @@ export function useThreadMessaging({
         return;
       }
       const threadId = activeThreadId ?? (await ensureThreadForActiveWorkspace());
-      if (!threadId) {
+      if (!threadId || !machineActive()) {
         return;
       }
       try {
@@ -926,6 +934,7 @@ export function useThreadMessaging({
     [
       activeThreadId,
       activeWorkspace,
+      machineActive,
       ensureThreadForActiveWorkspace,
       pushThreadErrorMessage,
       safeMessageActivity,

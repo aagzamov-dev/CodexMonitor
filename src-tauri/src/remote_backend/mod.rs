@@ -86,6 +86,11 @@ impl CallError {
 }
 
 impl RemoteBackend {
+    pub(crate) fn disconnect(&self) {
+        self.inner.connected.store(false, Ordering::SeqCst);
+        self.inner.shutdown.notify_one();
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let message = build_request_line(id, method, params).map_err(CallError::Request)?;
@@ -145,20 +150,48 @@ pub(crate) async fn is_remote_mode(state: &AppState) -> bool {
     matches!(settings.backend_mode, BackendMode::Remote)
 }
 
+// Probe on a private socket. Never replace the active client or forward candidate events.
+#[tauri::command]
+pub(crate) async fn probe_remote_workspaces(
+    host: String,
+    token: Option<String>,
+) -> Result<usize, String> {
+    let config = RemoteTransportConfig { host, auth_token: token };
+    timeout(REMOTE_CONNECT_TIMEOUT, async {
+        let client = open_remote_backend(config, |_, _| {}, |_| async {}).await?;
+        let response = client.call("list_workspaces", serde_json::json!({})).await;
+        client.disconnect();
+        response.map_err(CallError::into_message)?
+            .as_array()
+            .map(Vec::len)
+            .ok_or_else(|| "Unexpected workspace list".to_string())
+    })
+    .await
+    .map_err(|_| "Remote connection test timed out".to_string())?
+}
+
 pub(crate) async fn call_remote(
     state: &AppState,
     app: AppHandle,
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    call_with_reconnect(&state.remote_backend, method, params, || async {
+    let mut machine = state.machine.subscribe();
+    if !matches!(*machine.borrow(), BackendMode::Remote) {
+        return Err("Remote machine is no longer selected".into());
+    }
+    let source = machine.clone();
+    let request = call_with_reconnect(&state.remote_backend, method, params, || async {
+        let source = source.clone();
         let config = resolve_transport_config(&*state.app_settings.lock().await);
         let event_app = app.clone();
         let disconnect_app = app.clone();
         open_remote_backend(
             config,
             move |event, payload| {
-                let _ = event_app.emit(event, payload);
+                if matches!(source.has_changed(), Ok(false)) {
+                    let _ = event_app.emit(event, payload);
+                }
             },
             move |connected| async move {
                 let state = disconnect_app.state::<AppState>();
@@ -169,8 +202,13 @@ pub(crate) async fn call_remote(
             },
         )
         .await
-    })
-    .await
+    });
+    use futures_util::future::{select, Either};
+    let result = match select(Box::pin(machine.changed()), Box::pin(request)).await {
+        Either::Left(_) => Err("Remote machine changed".into()),
+        Either::Right((result, _)) => result,
+    };
+    result
 }
 
 async fn call_with_reconnect<F>(

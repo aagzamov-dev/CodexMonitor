@@ -1,6 +1,7 @@
 import { memo, useCallback } from "react";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
+import Terminal from "lucide-react/dist/esm/icons/terminal";
 import type {
   ConversationItem,
   OpenAppTarget,
@@ -47,6 +48,7 @@ type MessagesProps = {
   onPlanSubmitChanges?: (changes: string) => void;
   onOpenThreadLink?: (threadId: string, workspaceId?: string | null) => void;
   onQuoteMessage?: (text: string) => void;
+  onForkChat?: () => void;
 };
 
 export const Messages = memo(function Messages({
@@ -70,6 +72,7 @@ export const Messages = memo(function Messages({
   onPlanSubmitChanges,
   onOpenThreadLink,
   onQuoteMessage,
+  onForkChat,
 }: MessagesProps) {
   const activeUserInputRequestId =
     threadId && userInputRequests.length
@@ -109,8 +112,8 @@ export const Messages = memo(function Messages({
     requestAutoScroll,
     expandedItems,
     toggleExpanded,
-    collapsedToolGroups,
-    toggleToolGroup,
+    toolGroupOverrides,
+    setToolGroupExpanded,
     copiedMessageId,
     handleCopyMessage,
     handleQuoteMessage,
@@ -154,6 +157,7 @@ export const Messages = memo(function Messages({
           isCopied={isCopied}
           onCopy={handleCopyMessage}
           onQuote={onQuoteMessage ? handleQuoteMessage : undefined}
+          onForkChat={onForkChat}
           codeBlockCopyUseModifier={codeBlockCopyUseModifier}
           showMessageFilePath={showMessageFilePath}
           workspacePath={workspacePath}
@@ -241,7 +245,11 @@ export const Messages = memo(function Messages({
         {groupedItems.map((entry) => {
           if (entry.kind === "toolGroup") {
             const { group } = entry;
-            const isCollapsed = collapsedToolGroups.has(group.id);
+            const groupKey = `${threadId ?? ""}:${group.id}`;
+            const showByDefault = group.items.some(
+              (item) => item.kind === "userInput" || (item.kind === "tool" && item.toolType === "plan"),
+            );
+            const isExpanded = toolGroupOverrides.get(groupKey) ?? showByDefault;
             const summaryParts = [
               formatCount(group.toolCount, "tool call", "tool calls"),
             ];
@@ -250,28 +258,29 @@ export const Messages = memo(function Messages({
             }
             const summaryText = summaryParts.join(", ");
             const groupBodyId = `tool-group-${group.id}`;
-            const ChevronIcon = isCollapsed ? ChevronDown : ChevronUp;
+            const ChevronIcon = isExpanded ? ChevronUp : ChevronDown;
             return (
               <div
                 key={`tool-group-${group.id}`}
-                className={`tool-group ${isCollapsed ? "tool-group-collapsed" : ""}`}
+                className={`tool-group ${isExpanded ? "" : "tool-group-collapsed"}`}
               >
                 <div className="tool-group-header">
                   <button
                     type="button"
                     className="tool-group-toggle"
-                    onClick={() => toggleToolGroup(group.id)}
-                    aria-expanded={!isCollapsed}
+                    onClick={() => setToolGroupExpanded(groupKey, !isExpanded)}
+                    aria-expanded={isExpanded}
                     aria-controls={groupBodyId}
-                    aria-label={isCollapsed ? "Expand tool calls" : "Collapse tool calls"}
+                    aria-label={isExpanded ? "Collapse tool calls" : "Expand tool calls"}
                   >
+                    <Terminal size={14} aria-hidden />
+                    <span className="tool-group-summary">{summaryText}</span>
                     <span className="tool-group-chevron" aria-hidden>
                       <ChevronIcon size={14} />
                     </span>
-                    <span className="tool-group-summary">{summaryText}</span>
                   </button>
                 </div>
-                {!isCollapsed && (
+                {isExpanded && (
                   <div className="tool-group-body" id={groupBodyId}>
                     {group.items.map(renderItem)}
                   </div>

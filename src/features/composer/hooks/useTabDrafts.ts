@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useEffect, useState } from "react";
 
 function readDrafts<T>(storageKey: string, valid: (value: unknown) => value is T) {
@@ -6,7 +7,7 @@ function readDrafts<T>(storageKey: string, valid: (value: unknown) => value is T
     const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
     if (stored && typeof stored === "object") {
       for (const [key, value] of Object.entries(stored)) {
-        if (key.startsWith("draft:") && valid(value)) {
+        if (valid(value)) {
           drafts[key] = value;
         }
       }
@@ -17,15 +18,20 @@ function readDrafts<T>(storageKey: string, valid: (value: unknown) => value is T
   return drafts;
 }
 
-// Existing thread composers and the project home remain session-only.
 export function useTabDrafts<T extends string | unknown[]>(
-  storageKey: string,
+  key: string,
   valid: (value: unknown) => value is T,
 ) {
-  const [drafts, setDrafts] = useState(() => readDrafts(storageKey, valid));
+  const prefix = useMachinePrefix();
+  const storageKey = prefix + key;
+  const [drafts, setDrafts] = useState(() => {
+    const current = readDrafts(storageKey, valid);
+    if (key !== "codexmonitor.tabText" || !prefix.startsWith("codexmonitor.paired.")) return current;
+    return { ...readDrafts(prefix + "drafts", valid), ...current };
+  });
   useEffect(() => {
-    const saved = Object.entries(drafts).filter(([key, value]) =>
-      key.startsWith("draft:") && value.length > 0,
+    const saved = Object.entries(drafts).filter(([, value]) =>
+      value.length > 0,
     );
     try {
       if (saved.length) {
@@ -33,9 +39,12 @@ export function useTabDrafts<T extends string | unknown[]>(
       } else {
         localStorage.removeItem(storageKey);
       }
+      if (key === "codexmonitor.tabText" && prefix.startsWith("codexmonitor.paired.")) {
+        localStorage.removeItem(prefix + "drafts");
+      }
     } catch {
       // Keep editing in memory when storage is full or disabled.
     }
-  }, [drafts, storageKey]);
+  }, [drafts, storageKey, key, prefix]);
   return [drafts, setDrafts] as const;
 }

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatTabStrip } from "./ChatTabStrip";
 import type { DesktopChatTab } from "@app/hooks/useDesktopChatTabs";
+
+afterEach(cleanup);
 
 const firstTab: DesktopChatTab = {
   kind: "chat",
@@ -49,4 +51,18 @@ describe("ChatTabStrip", () => {
     expect(onSelect).toHaveBeenCalledWith(secondTab);
     expect(onNewChat).toHaveBeenCalledOnce();
   });
+});
+
+it("targets the clicked tab from the context menu and the current one from the toolbar", () => {
+  const close = vi.fn();
+  const select = vi.fn();
+  const {container} = render(<ChatTabStrip tabs={[firstTab, secondTab]} activeTabId="first"
+    onSelect={select} onClose={close} onNewChat={null} />);
+  fireEvent.contextMenu(container.querySelectorAll(".chat-tab-select")[1]);
+  fireEvent.click(screen.getByRole("menuitem", {name: "Close Other Tabs"}));
+  expect(close).toHaveBeenCalledWith(secondTab, "others");
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  fireEvent.click(screen.getByRole("menuitem", {name: "Close All Tabs"}));
+  expect(close).toHaveBeenCalledWith(firstTab, "all");
 });

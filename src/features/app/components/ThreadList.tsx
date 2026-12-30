@@ -1,8 +1,9 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import type { ThreadSummary } from "../../../types";
 import type { ThreadStatusById } from "../../../utils/threadStatus";
 import { ThreadRow } from "./ThreadRow";
+import { THREAD_PREVIEW_ROOT_COUNT } from "./sidebarTypes";
 import { buildThreadRowVisibility } from "./threadRowVisibility";
 
 type ThreadListRow = {
@@ -39,6 +40,40 @@ type ThreadListProps = {
   ) => void;
 };
 
+export function ThreadListExpandButton({
+  isExpanded,
+  onToggle,
+}: {
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const revealAfterCollapse = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!isExpanded && revealAfterCollapse.current) {
+      revealAfterCollapse.current = false;
+      buttonRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [isExpanded]);
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      className="thread-more"
+      aria-expanded={isExpanded}
+      onClick={(event) => {
+        event.stopPropagation();
+        revealAfterCollapse.current = isExpanded;
+        onToggle();
+      }}
+    >
+      {isExpanded ? "Show less" : "More..."}
+    </button>
+  );
+}
+
 export function ThreadList({
   workspaceId,
   pinnedRows,
@@ -64,6 +99,17 @@ export function ThreadList({
 }: ThreadListProps) {
   const indentUnit = nested ? 10 : 14;
   const [collapsedThreadKeys, setCollapsedThreadKeys] = useState<Set<string>>(new Set());
+  const hasMoreLoaded = totalThreadRoots > THREAD_PREVIEW_ROOT_COUNT;
+  const canLoadOlder = showLoadOlder && Boolean(nextCursor);
+  const canExpand = hasMoreLoaded || (totalThreadRoots > 0 && canLoadOlder);
+  const showMoreButton = showExpandToggle && (isExpanded || canExpand);
+
+  const toggleExpanded = () => {
+    onToggleExpanded(workspaceId);
+    if (!isExpanded && !hasMoreLoaded && canLoadOlder && !isPaging) {
+      onLoadOlderThreads(workspaceId);
+    }
+  };
 
   const toggleThreadSubagents = (threadId: string) => {
     const threadKey = `${workspaceId}:${threadId}`;
@@ -142,19 +188,12 @@ export function ThreadList({
           onToggleSubagents={(_, threadId) => toggleThreadSubagents(threadId)}
         />
       ))}
-      {showExpandToggle && totalThreadRoots > 3 && (
-        <button
-          className="thread-more"
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleExpanded(workspaceId);
-          }}
-        >
-          {isExpanded ? "Show less" : "More..."}
-        </button>
+      {showMoreButton && (
+        <ThreadListExpandButton isExpanded={isExpanded} onToggle={toggleExpanded} />
       )}
-      {showLoadOlder && nextCursor && (isExpanded || totalThreadRoots <= 3) && (
+      {canLoadOlder && (isExpanded || !showMoreButton) && (
         <button
+          type="button"
           className="thread-more"
           onClick={(event) => {
             event.stopPropagation();

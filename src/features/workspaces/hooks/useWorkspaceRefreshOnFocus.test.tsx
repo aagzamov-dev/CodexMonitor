@@ -12,6 +12,96 @@ vi.mock("@services/events", () => ({
 }));
 
 describe("useWorkspaceRefreshOnFocus", () => {
+  it("reopens a dropped paired connection in place, then refreshes preserved state", async () => {
+    const project = {
+      id: "project", name: "Project", path: "/project", connected: true,
+      settings: { sidebarCollapsed: false },
+    };
+    const reopenBackend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    const onBackendDisconnected = vi.fn();
+    const refreshWorkspaces = vi.fn().mockResolvedValue([project]);
+    const listThreadsForWorkspaces = vi.fn().mockResolvedValue(undefined);
+    const { result, unmount } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [project],
+      activeWorkspaceId: project.id,
+      refreshWorkspaces,
+      listThreadsForWorkspaces,
+      reopenBackend,
+      onBackendDisconnected,
+    }));
+
+    act(() => { remote.disconnect(); remote.disconnect(); });
+    expect(onBackendDisconnected).toHaveBeenCalledTimes(1);
+    expect(result.current.reconnecting).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(reopenBackend).toHaveBeenCalledTimes(1);
+    expect(refreshWorkspaces).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(reopenBackend).toHaveBeenCalledTimes(2);
+    expect(listThreadsForWorkspaces).toHaveBeenCalledWith([project], { preserveState: true });
+    expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(reopenBackend).toHaveBeenCalledTimes(2);
+
+    act(() => remote.disconnect());
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(reopenBackend).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off after a second drop while restoring a chat and restores the latest selection", async () => {
+    const reopenBackend = vi.fn().mockResolvedValue(undefined);
+    const onBackendDisconnected = vi.fn();
+    const resume = vi.fn().mockResolvedValue(true).mockImplementationOnce(async () => {
+      remote.disconnect();
+      return false;
+    });
+    const { result, rerender } = renderHook(({ selectedChat }) => useWorkspaceRefreshOnFocus({
+      workspaces: [],
+      refreshWorkspaces: async () => [],
+      listThreadsForWorkspaces: async () => {},
+      reopenBackend,
+      onBackendDisconnected,
+      restoreActiveThread: () => Promise.resolve(resume(selectedChat)),
+    }), { initialProps: { selectedChat: "first-chat" } });
+
+    act(() => remote.disconnect());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(result.current).toMatchObject({ reconnecting: true, recoveryVersion: 0 });
+    expect(onBackendDisconnected).toHaveBeenCalledTimes(2);
+    expect(resume).toHaveBeenCalledWith("first-chat");
+
+    rerender({ selectedChat: "second-chat" });
+    await act(() => vi.advanceTimersByTimeAsync(999));
+    expect(reopenBackend).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(reopenBackend).toHaveBeenCalledTimes(2);
+    expect(resume).toHaveBeenLastCalledWith("second-chat");
+    expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
+  });
+
+  it("stops retrying an unavailable chat once the paired transport is healthy", async () => {
+    const reopenBackend = vi.fn().mockResolvedValue(undefined);
+    const restoreActiveThread = vi.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [],
+      refreshWorkspaces: async () => [],
+      listThreadsForWorkspaces: async () => {},
+      reopenBackend,
+      restoreActiveThread,
+    }));
+
+    act(() => remote.disconnect());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(result.current).toMatchObject({ reconnecting: true, recoveryVersion: 0 });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current).toMatchObject({ reconnecting: true, recoveryVersion: 0 });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(restoreActiveThread).toHaveBeenCalledTimes(3);
+  });
+
   it("backs off after a dropped daemon and restores the active workspace just once", async () => {
     const workspace = {
       id: "project", name: "Project", path: "/project", connected: false,

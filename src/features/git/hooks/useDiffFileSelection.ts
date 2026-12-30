@@ -8,7 +8,7 @@ type FileEntry = {
 type UseDiffFileSelectionParams = {
   stagedFiles: FileEntry[];
   unstagedFiles: FileEntry[];
-  onSelectFile?: (path: string) => void;
+  onSelectFile?: (path: string, section?: "staged" | "unstaged") => void;
 };
 
 export function useDiffFileSelection({
@@ -41,7 +41,7 @@ export function useDiffFileSelection({
     (
       event: ReactMouseEvent<HTMLDivElement>,
       path: string,
-      _section: "staged" | "unstaged",
+      section: "staged" | "unstaged",
     ) => {
       const isMetaKey = event.metaKey || event.ctrlKey;
       const isShiftKey = event.shiftKey;
@@ -79,7 +79,7 @@ export function useDiffFileSelection({
       }
 
       selectOnlyFile(path);
-      onSelectFile?.(path);
+      onSelectFile?.(path, section);
     },
     [allFiles, lastClickedFile, onSelectFile, selectOnlyFile],
   );

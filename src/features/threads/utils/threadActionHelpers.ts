@@ -82,7 +82,12 @@ export function buildWorkspacePathLookup(
         workspacePathsSorted.push(path);
       }
       if (!workspaceIdsByPath[path].includes(workspace.id)) {
-        workspaceIdsByPath[path].push(workspace.id);
+        if (root === workspace.path && workspace.id.startsWith("paired:")) {
+          // A workspace opened directly at this remote path takes precedence over a project root alias.
+          workspaceIdsByPath[path].unshift(workspace.id);
+        } else {
+          workspaceIdsByPath[path].push(workspace.id);
+        }
       }
     }
   }
@@ -147,6 +152,7 @@ export function buildResumeHydrationPlan({
   localItems,
   localStatus,
   replaceLocal,
+  preserveEarlierItems = false,
   thread,
   threadId,
   workspaceId,
@@ -156,6 +162,7 @@ export function buildResumeHydrationPlan({
   localItems: ConversationItem[];
   localStatus: { isProcessing?: boolean } | undefined;
   replaceLocal: boolean;
+  preserveEarlierItems?: boolean;
   thread: ThreadRecord;
   threadId: string;
   workspaceId: string;
@@ -176,7 +183,12 @@ export function buildResumeHydrationPlan({
   }
 
   const items = buildItemsFromThread(thread);
-  const mergedItems = items.length > 0 ? items : localItems;
+  let mergedItems = items.length > 0 ? items : localItems;
+  if (preserveEarlierItems && items.length > 0 && localItems.length > 0) {
+    const recentIds = new Set(items.map(item => item.id));
+    const overlap = localItems.findIndex(item => recentIds.has(item.id));
+    mergedItems = [...(overlap === -1 ? localItems : localItems.slice(0, overlap)), ...items];
+  }
   const resumedTurnState = getResumedTurnState(thread);
   const keepLocalProcessing =
     (localStatus?.isProcessing ?? false) &&

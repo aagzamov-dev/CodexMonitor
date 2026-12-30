@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { WorkspaceInfo } from "../../../types";
 
 export const REMOTE_WORKSPACE_REFRESH_INTERVAL_MS = 15_000;
+const MAX_CHAT_RESTORE_ATTEMPTS = 3;
 
 type WorkspaceRefreshOptions = {
   workspaces: WorkspaceInfo[];
@@ -14,12 +15,16 @@ type WorkspaceRefreshOptions = {
   backendMode?: string;
   activeWorkspaceId?: string | null;
   connectWorkspace?: (workspace: WorkspaceInfo) => Promise<void>;
+  reopenBackend?: () => Promise<void>;
+  onBackendDisconnected?: () => void;
+  restoreActiveThread?: () => Promise<boolean>;
   initialLoadFailed?: boolean;
   pollIntervalMs?: number;
 };
 
 export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
   const { backendMode = "local", pollIntervalMs = REMOTE_WORKSPACE_REFRESH_INTERVAL_MS } = options;
+  const canReopenBackend = Boolean(options.reopenBackend);
   const optionsRef = useRef(options);
   const [reconnecting, setReconnecting] = useState(false);
   const [recoveryVersion, setRecoveryVersion] = useState(0);
@@ -30,11 +35,14 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
 
   useEffect(() => {
     const remote = backendMode === "remote";
+    const canRecover = remote || canReopenBackend;
     let disposed = false;
     let busy = false;
     let retryDelay = 500;
     let generation = 0;
     let recovering = false;
+    let backendReopened = false;
+    let failedChatRestores = 0;
     let timer: number | undefined;
     const previousConnections = new Set<string>();
     setReconnecting(false);
@@ -47,11 +55,18 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
     }
 
     function disconnected() {
-      if (disposed || !remote) return;
+      if (disposed || !canRecover) return;
       generation++;
-      for (const workspace of optionsRef.current.workspaces) {
-        if (workspace.connected) previousConnections.add(workspace.id);
+      if (!recovering) {
+        for (const workspace of optionsRef.current.workspaces) {
+          if (workspace.connected) previousConnections.add(workspace.id);
+        }
       }
+      if (!recovering || backendReopened) {
+        optionsRef.current.onBackendDisconnected?.();
+      }
+      backendReopened = false;
+      failedChatRestores = 0;
       recovering = true;
       setReconnecting(true);
       schedule(retryDelay);
@@ -62,9 +77,14 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       const attempt = generation;
       busy = true;
       try {
+        if (recovering && optionsRef.current.reopenBackend) {
+          await optionsRef.current.reopenBackend();
+          if (disposed || attempt !== generation) return;
+          backendReopened = true;
+        }
         const entries = await optionsRef.current.refreshWorkspaces();
         if (disposed || attempt !== generation) return;
-        if (!entries && remote) throw new Error("Remote backend unavailable");
+        if (!entries && canRecover) throw new Error("Remote backend unavailable");
         const { workspaces, connectWorkspace, activeWorkspaceId } = optionsRef.current;
         const latest = entries ?? workspaces;
         const connected = latest.filter(entry => entry.connected);
@@ -87,6 +107,14 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
         }
         if (disposed || attempt !== generation) return;
         if (recovering) {
+          if (optionsRef.current.restoreActiveThread) {
+            const restored = await optionsRef.current.restoreActiveThread();
+            if (disposed || attempt !== generation) return;
+            if (!restored && ++failedChatRestores < MAX_CHAT_RESTORE_ATTEMPTS) {
+              retryDelay = Math.min(retryDelay * 2, 15000);
+              return;
+            }
+          }
           recovering = false;
           retryDelay = 500;
           setReconnecting(false);
@@ -98,13 +126,19 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
           await optionsRef.current.listThreadsForWorkspaces([...connected, ...discovered], { preserveState: true });
         }
       } catch {
-        if (remote && !disposed && attempt === generation) {
+        if (canRecover && !disposed && attempt === generation) {
           if (!recovering) disconnected();
           else retryDelay = Math.min(retryDelay * 2, 15000);
         }
       } finally {
         busy = false;
-        if (remote && !disposed) schedule(recovering ? retryDelay : pollIntervalMs);
+        if (recovering && !disposed) {
+          // A second drop during recovery also increases the delay.
+          if (attempt !== generation && canReopenBackend) retryDelay = Math.min(retryDelay * 2, 15000);
+          schedule(retryDelay);
+        } else if (remote && !disposed) {
+          schedule(pollIntervalMs);
+        }
       }
     }
 
@@ -114,10 +148,10 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       if (document.visibilityState === "visible") focus();
       else window.clearTimeout(timer);
     };
-    const unsubscribe = remote ? subscribeRemoteBackendDisconnected(disconnected) : undefined;
+    const unsubscribe = canRecover ? subscribeRemoteBackendDisconnected(disconnected) : undefined;
     retryRef.current = disconnected;
     window.addEventListener("focus", focus);
-    if (remote) window.addEventListener("online", online);
+    if (canRecover) window.addEventListener("online", online);
     document.addEventListener("visibilitychange", visibility);
     if (remote) schedule(pollIntervalMs);
     return () => {
@@ -128,11 +162,11 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       window.removeEventListener("online", online);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [backendMode, pollIntervalMs]);
+  }, [backendMode, canReopenBackend, pollIntervalMs]);
 
   useEffect(() => {
     if (options.initialLoadFailed) retryRef.current();
-  }, [backendMode, options.initialLoadFailed]);
+  }, [backendMode, canReopenBackend, options.initialLoadFailed]);
 
   return { reconnecting, recoveryVersion };
 }

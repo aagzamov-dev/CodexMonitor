@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerImages } from "../hooks/useComposerImages";
 import { ComposerInput } from "./ComposerInput";
 
@@ -161,6 +161,8 @@ function setMockFileReader() {
     window.FileReader = OriginalFileReader;
   };
 }
+
+beforeEach(() => localStorage.removeItem("codexmonitor.tabImages"));
 
 describe("Composer attachments integration", () => {
   it("attaches dropped image files, filters non-images, and dedupes paths", async () => {

@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense } from "react";
 import type { ComponentType } from "react";
+import { pairedHost } from "@services/pairedHost";
 import type { BranchInfo, WorkspaceInfo } from "../../../types";
 import type { SettingsViewProps } from "../../settings/components/SettingsView";
 import { useRenameThreadPrompt } from "../../threads/hooks/useRenameThreadPrompt";
@@ -218,6 +219,7 @@ export const AppModals = memo(function AppModals({
             branchWasEdited={worktreePrompt.branchWasEdited}
             branchSuggestions={worktreeBranches}
             copyAgentsMd={worktreePrompt.copyAgentsMd}
+            showSetupScript={!pairedHost}
             setupScript={worktreePrompt.setupScript}
             scriptError={worktreePrompt.scriptError}
             error={worktreePrompt.error}

@@ -1,13 +1,16 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import Brain from "lucide-react/dist/esm/icons/brain";
 import Check from "lucide-react/dist/esm/icons/check";
 import Copy from "lucide-react/dist/esm/icons/copy";
 import Diff from "lucide-react/dist/esm/icons/diff";
+import Ellipsis from "lucide-react/dist/esm/icons/ellipsis";
 import FileDiffIcon from "lucide-react/dist/esm/icons/file-diff";
 import FileText from "lucide-react/dist/esm/icons/file-text";
+import GitFork from "lucide-react/dist/esm/icons/git-fork";
 import Image from "lucide-react/dist/esm/icons/image";
+import Info from "lucide-react/dist/esm/icons/info";
 import Quote from "lucide-react/dist/esm/icons/quote";
 import Search from "lucide-react/dist/esm/icons/search";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
@@ -16,9 +19,14 @@ import Wrench from "lucide-react/dist/esm/icons/wrench";
 import X from "lucide-react/dist/esm/icons/x";
 import { exportMarkdownFile } from "@services/tauri";
 import { pushErrorToast } from "@services/toasts";
+import { useMenuController } from "@app/hooks/useMenuController";
 import type { ConversationItem } from "../../../types";
 import type { ParsedFileLocation } from "../../../utils/fileLinks";
 import { PierreDiffBlock } from "../../git/components/PierreDiffBlock";
+import {
+  PopoverMenuItem,
+  PopoverSurface,
+} from "../../design-system/components/popover/PopoverPrimitives";
 import {
   MAX_COMMAND_OUTPUT_LINES,
   basename,
@@ -60,6 +68,7 @@ type MessageRowProps = MarkdownFileLinkProps & {
   isCopied: boolean;
   onCopy: (item: Extract<ConversationItem, { kind: "message" }>) => void;
   onQuote?: (item: Extract<ConversationItem, { kind: "message" }>, selectedText?: string) => void;
+  onForkChat?: () => void;
   codeBlockCopyUseModifier?: boolean;
 };
 
@@ -345,10 +354,10 @@ export const WorkingIndicator = memo(function WorkingIndicator({
       {isThinking && (
         <div className="working">
           <span className="working-spinner" aria-hidden />
-          <div className="working-timer">
-            <span className="working-timer-clock">{formatDurationMs(elapsedMs)}</span>
-          </div>
           <span className="working-text">{reasoningLabel || "Working…"}</span>
+          {processingStartedAt != null && (
+            <span className="working-timer">· {formatDurationMs(elapsedMs)}</span>
+          )}
         </div>
       )}
       {!isThinking && lastDurationMs !== null && hasItems && (
@@ -366,11 +375,146 @@ export const WorkingIndicator = memo(function WorkingIndicator({
   );
 });
 
+function MessageActionsMenu({
+  item,
+  imageCount,
+  onCopy,
+  onForkChat,
+}: Pick<MessageRowProps, "item" | "onCopy" | "onForkChat"> & { imageCount: number }) {
+  const [showDetails, setShowDetails] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const returnFocus = useCallback(() => triggerRef.current?.focus(), []);
+  const { isOpen, containerRef, setOpen, close } = useMenuController({
+    onDismiss: returnFocus,
+  });
+
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const popover = popoverRef.current;
+    const viewport = trigger?.closest(".messages");
+    if (!isOpen || !popover || !trigger || !viewport) return;
+
+    const bounds = viewport.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    const spaceAbove = anchor.top - bounds.top;
+    const spaceBelow = bounds.bottom - anchor.bottom;
+    const openBelow = popover.scrollHeight + 8 > spaceAbove && spaceBelow > spaceAbove;
+    popover.classList.toggle("opens-below", openBelow);
+    popover.style.maxHeight = `${Math.max(0, (openBelow ? spaceBelow : spaceAbove) - 8)}px`;
+    popover.querySelector("button")?.focus({ preventScroll: true });
+  }, [isOpen, showDetails]);
+
+  function finishAction() {
+    close();
+    returnFocus();
+  }
+
+  function toggleMenu() {
+    setShowDetails(false);
+    setOpen(!isOpen || showDetails);
+  }
+
+  return (
+    <div className="message-actions-menu" ref={containerRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="ghost message-action-button"
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
+        onClick={toggleMenu}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !isOpen) {
+            event.preventDefault();
+            toggleMenu();
+          }
+        }}
+        aria-label="More message actions"
+        title="More message actions"
+      >
+        <Ellipsis size={16} aria-hidden />
+      </button>
+      {isOpen && (
+        <PopoverSurface
+          ref={popoverRef}
+          className="message-actions-popover"
+          role={showDetails ? "dialog" : "menu"}
+          aria-label={showDetails ? "Message details" : "Message actions"}
+          onKeyDown={(event) => {
+            if (showDetails || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+              return;
+            }
+            const items = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]"),
+            );
+            const index = items.findIndex((button) => button === document.activeElement);
+            const direction = event.key === "ArrowUp" ? -1 : 1;
+            let next = (index + direction + items.length) % items.length;
+            if (event.key === "Home") next = 0;
+            if (event.key === "End") next = items.length - 1;
+            event.preventDefault();
+            items[next]?.focus();
+          }}
+        >
+          {showDetails ? (
+            <>
+              <div className="message-details">
+                <strong>Message details</strong>
+                <dl>
+                  <dt>Author</dt>
+                  <dd>{item.role === "assistant" ? "Codex" : "You"}</dd>
+                  <dt>Attachments</dt>
+                  <dd>{imageCount}</dd>
+                  <dt>Message ID</dt>
+                  <dd>{item.id}</dd>
+                </dl>
+              </div>
+              <PopoverMenuItem onClick={finishAction}>Done</PopoverMenuItem>
+            </>
+          ) : (
+            <>
+              {item.text.trim() && (
+                <PopoverMenuItem
+                  role="menuitem"
+                  icon={<FileText />}
+                  onClick={() => {
+                    onCopy(item);
+                    finishAction();
+                  }}
+                >
+                  Copy as Markdown
+                </PopoverMenuItem>
+              )}
+              {onForkChat && (
+                <PopoverMenuItem
+                  role="menuitem"
+                  icon={<GitFork />}
+                  onClick={() => {
+                    finishAction();
+                    onForkChat();
+                  }}
+                >
+                  Fork chat
+                </PopoverMenuItem>
+              )}
+              <PopoverMenuItem role="menuitem" icon={<Info />} onClick={() => setShowDetails(true)}>
+                View details
+              </PopoverMenuItem>
+            </>
+          )}
+        </PopoverSurface>
+      )}
+    </div>
+  );
+}
+
 export const MessageRow = memo(function MessageRow({
   item,
   isCopied,
   onCopy,
   onQuote,
+  onForkChat,
   codeBlockCopyUseModifier,
   showMessageFilePath,
   workspacePath,
@@ -417,17 +561,6 @@ export const MessageRow = memo(function MessageRow({
       return null;
     }
 
-    const isWithinMessageControls = (node: Node | null) => {
-      if (!node) {
-        return false;
-      }
-      const element = node instanceof Element ? node : node.parentElement;
-      return Boolean(element?.closest(".message-quote-button, .message-copy-button"));
-    };
-
-    if (isWithinMessageControls(selection.anchorNode) || isWithinMessageControls(selection.focusNode)) {
-      return null;
-    }
     return selectedText;
   }, []);
 
@@ -473,10 +606,26 @@ export const MessageRow = memo(function MessageRow({
             onClose={() => setLightboxIndex(null)}
           />
         )}
+      </div>
+      <div className="message-actions">
+        {hasText && (
+          <button
+            type="button"
+            className={`ghost message-action-button message-copy-button${isCopied ? " is-copied" : ""}`}
+            onClick={() => onCopy(item)}
+            aria-label="Copy message"
+            title="Copy message"
+          >
+            <span className="message-copy-icon" aria-hidden>
+              <Copy className="message-copy-icon-copy" size={14} />
+              <Check className="message-copy-icon-check" size={14} />
+            </span>
+          </button>
+        )}
         {onQuote && hasText && (
           <button
             type="button"
-            className="ghost message-quote-button"
+            className="ghost message-action-button"
             onMouseDown={() => {
               selectionSnapshotRef.current = getSelectedMessageText();
             }}
@@ -490,18 +639,12 @@ export const MessageRow = memo(function MessageRow({
             <Quote size={14} aria-hidden />
           </button>
         )}
-        <button
-          type="button"
-          className={`ghost message-copy-button${isCopied ? " is-copied" : ""}`}
-          onClick={() => onCopy(item)}
-          aria-label="Copy message"
-          title="Copy message"
-        >
-          <span className="message-copy-icon" aria-hidden>
-            <Copy className="message-copy-icon-copy" size={14} />
-            <Check className="message-copy-icon-check" size={14} />
-          </span>
-        </button>
+        <MessageActionsMenu
+          item={item}
+          imageCount={imageItems.length}
+          onCopy={onCopy}
+          onForkChat={onForkChat}
+        />
       </div>
     </div>
   );

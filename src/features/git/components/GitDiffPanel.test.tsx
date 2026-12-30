@@ -392,3 +392,15 @@ describe("GitDiffPanel", () => {
   });
 
 });
+
+it("offers first push without inventing outgoing commits and hides it when tracking", () => {
+  const onPush = vi.fn();
+  const props = { ...baseProps, onPush, allowPublish: true, logEntries: [
+    { sha: "abc", author: "test", timestamp: 1, summary: "base" },
+  ] };
+  const view = render(<GitDiffPanel {...props} />);
+  fireEvent.click(within(view.container).getByRole("button", { name: "Publish branch" }));
+  expect(onPush).toHaveBeenCalledTimes(1);
+  view.rerender(<GitDiffPanel {...props} logUpstream="origin/main" />);
+  expect(within(view.container).queryByText("Publish branch")).toBeNull();
+});

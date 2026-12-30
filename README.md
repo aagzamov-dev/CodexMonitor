@@ -84,6 +84,37 @@ iOS support is currently in progress.
 - Current limits: terminal and dictation remain unavailable on mobile builds.
 - Desktop behavior is unchanged: macOS/Linux/Windows remain local-first unless remote mode is explicitly selected.
 
+### Codex Remote pairing on macOS (experimental)
+
+Open the machine selector and choose **Codex Remote…**. This connection uses
+[rcodex](https://github.com/Typiqally/rcodex), an unofficial client for the OpenAI relay.
+It requires a signed-in Codex CLI on this Mac and a matching Codex version on the host.
+The remote computer does not need the Codex Monitor daemon.
+
+1. Select **Authorize this Mac** and complete OpenAI authorization with the same account and workspace as the host. Monitor reuses a saved rcodex enrollment.
+2. Enable Remote Control on the host, run `codex remote-control pair` there and enter the fresh eight-character code in Monitor.
+3. Select **Connect** to focus the paired workspace, or use **Open in New Window** beside the computer to keep both windows visible. Each paired host has one window. Selecting it again focuses that window.
+4. Use the usual project sidebar, tabs and composer. The machine menu offers **Show Main Window** and **Disconnect**. To revoke access, manage connected devices on the host.
+
+The local helper uses the CLI's file-based ChatGPT login (including token refresh), macOS Keychain,
+and the existing rcodex controller state. Monitor passes the code over stdin. Text drafts are saved
+locally by host and thread. Paired mode automatically declines approval requests. On hosts supporting command execution, the Git panel shows repository-wide changes and selected
+file diffs. Stage, unstage, commit, fetch, pull and push run with the paired computer’s Git configuration
+and credentials. Use the branch selector to create or switch branches. **Publish branch** sets an
+upstream using the branch push remote, then the configured push default, then `origin` or the sole remote. When the destination is ambiguous, set the upstream
+on the paired computer first. Subsequent pushes target only the tracked branch.
+
+Under **Worktrees**, select **+** to create a checkout, or open an existing one by name. New checkouts
+use a unique subdirectory in the configured remote worktrees folder or a sibling `<repo>-worktrees`
+folder. Use TCP for terminal sessions and worktree setup scripts.
+
+Run `bash scripts/build-paired-mac.sh --no-sign` to bundle the pinned helper from source.
+The broker build omits the updater lock next to the read-only bundled executable.
+For personal Pro accounts, the helper lets OpenAI select the workspace at consent.
+It still validates the returned account user, scope and freshness before enrollment.
+If OpenAI declines access, cancel the browser request. A pairing code cannot resolve a consent failure.
+Standard builds can use a broker-compatible rcodex in `~/.cargo/bin`.
+
 ### iOS + Tailscale Setup (TCP)
 
 Use this when connecting the iOS app to a desktop-hosted daemon over your Tailscale tailnet.

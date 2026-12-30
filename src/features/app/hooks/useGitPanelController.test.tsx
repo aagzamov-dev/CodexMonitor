@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "../../../types";
 import { useGitPanelController } from "./useGitPanelController";
 
+const pairedWindow = vi.hoisted(() => ({ active: false }));
+vi.mock("@services/pairedHost", () => ({
+  get pairedHost() { return pairedWindow.active ? { environmentId: "office" } : undefined; },
+}));
+
 const useGitDiffsMock = vi.fn();
 const useGitStatusMock = vi.fn();
 const useGitLogMock = vi.fn();
@@ -232,4 +237,18 @@ describe("useGitPanelController preload behavior", () => {
       "src/main.ts@@item-change-1@@change-0",
     );
   });
+});
+
+it("keeps a paired diff visible when the selected path disappears after switching projects", () => {
+  const other = { path: "other.txt", status: "?", additions: 1, deletions: 0 };
+  const status = { files: [other], stagedFiles: [], unstagedFiles: [other] };
+  useGitStatusMock.mockReturnValue({ status, refresh: vi.fn() });
+  pairedWindow.active = true;
+  try {
+    const { result } = renderHook(() => useGitPanelController(makeProps()));
+    act(() => result.current.handleSelectDiff("previous.txt", "staged"));
+    expect(useGitDiffsMock).toHaveBeenLastCalledWith(workspace, [other], true, false, "other.txt", "new");
+  } finally {
+    pairedWindow.active = false;
+  }
 });

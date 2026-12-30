@@ -750,7 +750,7 @@ describe("useThreadActions", () => {
     });
     expect(saveThreadActivity).toHaveBeenCalledWith({
       "ws-1": { "thread-1": 5000 },
-    });
+    }, "");
     expect(threadActivityRef.current).toEqual({
       "ws-1": { "thread-1": 5000 },
     });

@@ -132,8 +132,8 @@ describe("useWorkspaceController dialogs", () => {
     );
   });
 
-  it("opens the in-app remote path prompt on mobile remote mode", async () => {
-    vi.mocked(isMobilePlatform).mockReturnValue(true);
+  it.each([true, false])("opens a remote path prompt instead of a local picker (mobile %s)", async (mobile) => {
+    vi.mocked(isMobilePlatform).mockReturnValue(mobile);
     vi.mocked(listWorkspaces).mockResolvedValue([]);
     vi.mocked(isWorkspacePathDir).mockResolvedValue(true);
     vi.mocked(addWorkspace).mockResolvedValue(workspaceOne);

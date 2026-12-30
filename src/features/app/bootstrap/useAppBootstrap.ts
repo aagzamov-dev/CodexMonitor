@@ -1,12 +1,11 @@
 import { isMobilePlatform } from "@utils/platformPaths";
 import { useDebugLog } from "@/features/debug/hooks/useDebugLog";
-import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
+import type { useAppSettingsController } from "@app/hooks/useAppSettingsController";
 import { useCodeCssVars } from "@app/hooks/useCodeCssVars";
 import { useDictationController } from "@app/hooks/useDictationController";
 import { useLiquidGlassEffect } from "@app/hooks/useLiquidGlassEffect";
 
-export function useAppBootstrap() {
-  const appSettingsState = useAppSettingsController();
+export function useAppBootstrap(appSettingsState: ReturnType<typeof useAppSettingsController>) {
   useCodeCssVars(appSettingsState.appSettings);
 
   const dictationState = useDictationController(appSettingsState.appSettings);

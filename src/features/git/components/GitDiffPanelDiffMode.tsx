@@ -47,6 +47,7 @@ type GitDiffModeContentProps = {
   unstagedFiles: DiffFile[];
   commitLoading: boolean;
   onCommit?: () => void | Promise<void>;
+  publishBranch: boolean;
   commitsAhead: number;
   commitsBehind: number;
   onPull?: () => void | Promise<void>;
@@ -63,7 +64,7 @@ type GitDiffModeContentProps = {
   onReviewUncommittedChanges?: () => void | Promise<void>;
   selectedFiles: Set<string>;
   selectedPath: string | null;
-  onSelectFile?: (path: string) => void;
+  onSelectFile?: (path: string, section?: "staged" | "unstaged") => void;
   onFileClick: (
     event: ReactMouseEvent<HTMLDivElement>,
     path: string,
@@ -110,6 +111,7 @@ export function GitDiffModeContent({
   unstagedFiles,
   commitLoading,
   onCommit,
+  publishBranch,
   commitsAhead,
   commitsBehind,
   onPull,
@@ -258,7 +260,7 @@ export function GitDiffModeContent({
               disabled={commitMessageLoading}
               rows={2}
             />
-            <button
+            {onGenerateCommitMessage && <button
               type="button"
               className="commit-message-generate-button diff-row-action ds-tooltip-trigger"
               onClick={() => {
@@ -279,7 +281,7 @@ export function GitDiffModeContent({
               ) : (
                 <MagicSparkleIcon />
               )}
-            </button>
+            </button>}
           </div>
           <CommitButton
             commitMessage={commitMessage}
@@ -290,7 +292,7 @@ export function GitDiffModeContent({
           />
         </div>
       )}
-      {!missingRepo && (commitsAhead > 0 || commitsBehind > 0) && !stagedFiles.length && (
+      {!missingRepo && (publishBranch || commitsAhead > 0 || commitsBehind > 0) && !stagedFiles.length && (
         <div className="push-section">
           <div className="push-sync-buttons">
             {commitsBehind > 0 && (
@@ -310,15 +312,15 @@ export function GitDiffModeContent({
                 <span className="push-count">{commitsBehind}</span>
               </button>
             )}
-            {commitsAhead > 0 && (
+            {(publishBranch || commitsAhead > 0) && (
               <button
                 type="button"
                 className="push-button"
                 onClick={() => void onPush?.()}
-                disabled={!onPush || pushLoading || commitsBehind > 0}
+                disabled={!onPush || pushLoading || commitsBehind > 0 || pullLoading}
                 title={
-                  commitsBehind > 0
-                    ? "Remote is ahead. Pull first, or use Sync."
+                  publishBranch ? "Push and set upstream" : commitsBehind > 0
+                    ? "Remote is ahead. Pull first."
                     : `Push ${commitsAhead} commit${commitsAhead > 1 ? "s" : ""}`
                 }
               >
@@ -327,12 +329,12 @@ export function GitDiffModeContent({
                 ) : (
                   <Upload size={14} aria-hidden />
                 )}
-                <span>Push</span>
-                <span className="push-count">{commitsAhead}</span>
+                <span>{publishBranch ? "Publish branch" : "Push"}</span>
+                {!publishBranch && <span className="push-count">{commitsAhead}</span>}
               </button>
             )}
           </div>
-          {commitsAhead > 0 && commitsBehind > 0 && (
+          {onSync && commitsAhead > 0 && commitsBehind > 0 && (
             <button
               type="button"
               className="push-button-secondary"
@@ -353,7 +355,7 @@ export function GitDiffModeContent({
       {!error &&
         !stagedFiles.length &&
         !unstagedFiles.length &&
-        commitsAhead === 0 &&
+        !publishBranch && commitsAhead === 0 &&
         commitsBehind === 0 && <div className="diff-empty">No changes detected.</div>}
       {!missingRepo && (stagedFiles.length > 0 || unstagedFiles.length > 0) && (
         <>

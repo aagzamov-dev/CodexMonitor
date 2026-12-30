@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useState } from "react";
 import type { ThreadSummary, WorkspaceInfo } from "@/types";
 
@@ -6,6 +7,8 @@ const STORAGE_KEY = "codexmonitor.openChatTabs";
 type OpenChat = { workspaceId: string; threadId: string; title: string };
 type OpenDraft = { workspaceId: string; draftId: string };
 type OpenTab = OpenChat | OpenDraft;
+
+export type TabCloseMode = "current" | "others" | "all";
 
 export type DesktopChatTab = Omit<OpenChat, "threadId"> & {
   id: string;
@@ -60,9 +63,9 @@ function isOpenTab(value: unknown): value is OpenTab {
   );
 }
 
-function readSession(): { tabs: OpenTab[]; activeTabId: string | null } {
+function readSession(key: string): { tabs: OpenTab[]; activeTabId: string | null } {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
+    const stored: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
     // Earlier versions stored just the array of open chats.
     const session = typeof stored === "object" && stored !== null ? stored : {};
     const entries = Array.isArray(stored) ? stored : "tabs" in session ? session.tabs : null;
@@ -99,7 +102,8 @@ export function useDesktopChatTabs({
   threadsByWorkspace,
   isThreadHidden,
 }: UseDesktopChatTabsOptions) {
-  const [initialSession] = useState(readSession);
+  const storageKey = useMachinePrefix() + STORAGE_KEY;
+  const [initialSession] = useState(() => readSession(storageKey));
   const [openTabs, setOpenTabs] = useState(initialSession.tabs);
 
   useEffect(() => {
@@ -170,14 +174,14 @@ export function useDesktopChatTabs({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      window.localStorage.setItem(storageKey, JSON.stringify({
         tabs: openTabs,
         activeTabId: savedActiveId,
       }));
     } catch {
       // Tabs still work for the current session when storage is unavailable.
     }
-  }, [openTabs, savedActiveId]);
+  }, [openTabs, savedActiveId, storageKey]);
 
   const tabs: DesktopChatTab[] = [];
   if (enabled) {
@@ -218,9 +222,16 @@ export function useDesktopChatTabs({
     }
   }
 
-  function closeTab(tab: DesktopChatTab): DesktopChatTab | null | undefined {
+  function closeTab(tab: DesktopChatTab, mode: TabCloseMode = "current"): DesktopChatTab | null | undefined {
     const index = tabs.findIndex(({ id }) => id === tab.id);
-    if (index < 0 || tab.kind === "workspace") {
+    if (index < 0) return undefined;
+    if (mode !== "current") {
+      const keepId = mode === "others" ? tab.id : null;
+      setOpenTabs(previous => previous.filter(entry => openTabId(entry) === keepId));
+      if (!activeTabId || activeTabId === keepId || tabs.some(t => t.id === activeTabId && t.kind === "workspace" && mode === "all")) return undefined;
+      return mode === "others" ? tab : null;
+    }
+    if (tab.kind === "workspace") {
       return undefined;
     }
     setOpenTabs((previous) => previous.filter((entry) => openTabId(entry) !== tab.id));

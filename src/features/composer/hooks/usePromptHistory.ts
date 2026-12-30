@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 
@@ -75,8 +76,10 @@ export function usePromptHistory({
   const loadedKeysRef = useRef<Set<string>>(new Set());
   const skipNextWriteRef = useRef(false);
   const historyByKeyRef = useRef(historyByKey);
-  const previousKeyRef = useRef(historyKey ?? DEFAULT_HISTORY_KEY);
-  const activeKey = historyKey ?? DEFAULT_HISTORY_KEY;
+  const prefix = useMachinePrefix();
+  const defaultKey = prefix + DEFAULT_HISTORY_KEY;
+  const activeKey = prefix + (historyKey ?? DEFAULT_HISTORY_KEY);
+  const previousKeyRef = useRef(activeKey);
   const history = useMemo(() => historyByKey[activeKey] ?? [], [activeKey, historyByKey]);
 
   useEffect(() => {
@@ -89,8 +92,8 @@ export function usePromptHistory({
     const stored = readStoredHistory(activeKey);
     const previousHistory = historyByKeyRef.current[previousKey] ?? [];
     const shouldMigrateDefault =
-      previousKey === DEFAULT_HISTORY_KEY &&
-      activeKey !== DEFAULT_HISTORY_KEY &&
+      previousKey === defaultKey &&
+      activeKey !== defaultKey &&
       stored.length === 0 &&
       previousHistory.length > 0;
     const nextHistory = shouldMigrateDefault ? previousHistory : stored;
@@ -113,7 +116,7 @@ export function usePromptHistory({
     skipNextWriteRef.current = true;
     setHistoryIndex(null);
     draftBeforeHistoryRef.current = "";
-  }, [activeKey]);
+  }, [activeKey, defaultKey]);
 
   useEffect(() => {
     if (!loadedKeysRef.current.has(activeKey)) {

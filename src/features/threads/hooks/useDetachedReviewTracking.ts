@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch } from "react";
 import {
@@ -29,10 +30,11 @@ export function useDetachedReviewTracking({
   threadParentById,
   updateThreadParent,
 }: UseDetachedReviewTrackingArgs) {
+  const prefix = useMachinePrefix();
   const detachedReviewStartedNoticeRef = useRef<Set<string>>(new Set());
   const detachedReviewCompletedNoticeRef = useRef<Set<string>>(new Set());
   const detachedReviewParentByChildRef = useRef<Record<string, string>>({});
-  const detachedReviewLinksByWorkspaceRef = useRef(loadDetachedReviewLinks());
+  const detachedReviewLinksByWorkspaceRef = useRef(loadDetachedReviewLinks(prefix));
 
   const registerDetachedReviewChild = useCallback(
     (workspaceId: string, parentId: string, childId: string) => {
@@ -51,7 +53,7 @@ export function useDetachedReviewTracking({
           },
         };
         detachedReviewLinksByWorkspaceRef.current = nextLinksByWorkspace;
-        saveDetachedReviewLinks(nextLinksByWorkspace);
+        saveDetachedReviewLinks(nextLinksByWorkspace, prefix);
       }
 
       const timestamp = Date.now();
@@ -78,7 +80,7 @@ export function useDetachedReviewTracking({
       }
       safeMessageActivity();
     },
-    [activeThreadId, dispatch, recordThreadActivity, safeMessageActivity],
+    [activeThreadId, dispatch, recordThreadActivity, safeMessageActivity, prefix],
   );
 
   useEffect(() => {

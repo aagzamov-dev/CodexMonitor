@@ -1,22 +1,28 @@
+import { useState } from "react";
+import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
+import CircleHelp from "lucide-react/dist/esm/icons/circle-help";
+import ChartPie from "lucide-react/dist/esm/icons/chart-pie";
+import Keyboard from "lucide-react/dist/esm/icons/keyboard";
+import LogOut from "lucide-react/dist/esm/icons/log-out";
 import ScrollText from "lucide-react/dist/esm/icons/scroll-text";
 import Settings from "lucide-react/dist/esm/icons/settings";
 import User from "lucide-react/dist/esm/icons/user";
-import X from "lucide-react/dist/esm/icons/x";
-import { useEffect } from "react";
-import {
-  MenuTrigger,
-  PopoverSurface,
-} from "../../design-system/components/popover/PopoverPrimitives";
+import type { RateLimitWindow } from "@/types";
+import { pairedHost } from "@services/pairedHost";
+import { paired } from "@services/tauri";
+import { PopoverSurface } from "../../design-system/components/popover/PopoverPrimitives";
 import { useMenuController } from "../hooks/useMenuController";
 
 type SidebarBottomRailProps = {
   sessionPercent: number | null;
   weeklyPercent: number | null;
-  sessionResetLabel: string | null;
-  weeklyResetLabel: string | null;
+  primary?: RateLimitWindow | null;
+  secondary?: RateLimitWindow | null;
+  plan?: string | null;
+  displayName?: string;
   creditsLabel: string | null;
   showWeekly: boolean;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: "shortcuts" | "about") => void;
   onOpenDebug: () => void;
   showDebugButton: boolean;
   showAccountSwitcher: boolean;
@@ -29,164 +35,93 @@ type SidebarBottomRailProps = {
   onCancelSwitchAccount: () => void;
 };
 
-type UsageRowProps = {
-  label: string;
-  percent: number | null;
-  resetLabel: string | null;
-};
-
-function UsageRow({ label, percent, resetLabel }: UsageRowProps) {
-  return (
-    <div className="sidebar-usage-row">
-      <div className="sidebar-usage-row-head">
-        <span className="sidebar-usage-name">{label}</span>
-        <span className="sidebar-usage-value">
-          {percent === null ? "--" : `${percent}%`}
-        </span>
-      </div>
-      <div className="sidebar-usage-bar" aria-hidden>
-        <span className="sidebar-usage-bar-fill" style={{ width: `${percent ?? 0}%` }} />
-      </div>
-      {resetLabel && <div className="sidebar-usage-reset">{resetLabel}</div>}
-    </div>
-  );
+function Ring({ percent }: { percent: number | null }) {
+  return <svg className="quota-ring" viewBox="0 0 24 24" aria-hidden>
+    <circle cx="12" cy="12" r="10" stroke="currentColor" opacity=".2" />
+    {percent !== null && <circle cx="12" cy="12" r="10" pathLength="100"
+      stroke={percent <= 10 ? "var(--status-warning, #e9ae55)" : "var(--quota-color)"}
+      strokeDasharray={`${percent} 100`} transform="rotate(-90 12 12)" />}
+  </svg>;
 }
 
-export function SidebarBottomRail({
-  sessionPercent,
-  weeklyPercent,
-  sessionResetLabel,
-  weeklyResetLabel,
-  creditsLabel,
-  showWeekly,
-  onOpenSettings,
-  onOpenDebug,
-  showDebugButton,
-  showAccountSwitcher,
-  accountLabel,
-  accountActionLabel,
-  accountDisabled,
-  accountSwitching,
-  accountCancelDisabled,
-  onSwitchAccount,
-  onCancelSwitchAccount,
-}: SidebarBottomRailProps) {
-  const accountMenu = useMenuController();
-  const {
-    isOpen: accountMenuOpen,
-    containerRef: accountMenuRef,
-    close: closeAccountMenu,
-    toggle: toggleAccountMenu,
-  } = accountMenu;
+function UsageRow({ label, limit, percent }: {
+  label: string; limit?: RateLimitWindow | null; percent: number | null;
+}) {
+  const timestamp = limit?.resetsAt;
+  const date = timestamp && timestamp > 0
+    ? new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp) : null;
+  const minutes = limit?.windowDurationMins;
+  const title = minutes === 10080 ? "Weekly limit" : minutes === 1440 ? "Daily limit"
+    : minutes && minutes > 0 ? (minutes % 60 ? `${minutes}-minute limit` : `${minutes / 60}-hour limit`) : label;
+  return <div className="quota-detail">
+    <Ring percent={percent} />
+    <span>{title}</span><strong>{percent === null ? "—" : `${percent}% left`}</strong>
+    {date && Number.isFinite(date.getTime()) && <small>Resets {date.toLocaleString(undefined, {
+      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    })}</small>}
+  </div>;
+}
 
-  useEffect(() => {
-    if (!showAccountSwitcher) {
-      closeAccountMenu();
-    }
-  }, [closeAccountMenu, showAccountSwitcher]);
-
-  return (
-    <div className="sidebar-bottom-rail">
-      <div className="sidebar-usage-panel">
-        <div className="sidebar-usage-header">
-          <div className="sidebar-usage-kicker">Usage</div>
-          {creditsLabel && <div className="sidebar-usage-credits">{creditsLabel}</div>}
+export function SidebarBottomRail(props: SidebarBottomRailProps) {
+  const { primary, secondary, sessionPercent, weeklyPercent, accountLabel, onOpenSettings } = props;
+  const menu = useMenuController();
+  const [usage, setUsage] = useState(false);
+  const percent = sessionPercent ?? weeklyPercent;
+  const parts = accountLabel.split("@")[0].split(/[._+-]+/).filter(Boolean);
+  const first = parts[0] ?? "";
+  const name = props.displayName || (accountLabel.includes("@")
+    ? first.charAt(0).toUpperCase() + first.slice(1) : accountLabel === "API key" ? accountLabel : "Account");
+  const initials = (props.displayName?.split(/\s+/) ?? parts).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+  function openUsage() {
+    setUsage(true);
+    menu.open();
+  }
+  function action(run: () => void) {
+    menu.close();
+    run();
+  }
+  return <div className="sidebar-bottom-rail" ref={menu.containerRef}>
+    <button type="button" className="profile-trigger" aria-label="Account" aria-haspopup="dialog"
+      aria-expanded={menu.isOpen && !usage} onClick={() => {
+        setUsage(false);
+        menu.setOpen(usage || !menu.isOpen);
+      }}>
+      <span className="profile-avatar">{name === "Account" ? <User size={14} /> : initials}</span>
+      <span className="profile-name">{name}</span><ChevronUp size={13} />
+    </button>
+    <button type="button" className="quota-trigger" aria-expanded={usage && menu.isOpen}
+      aria-label={percent === null ? "Usage unavailable" : `Usage remaining, ${percent}% left`}
+      onMouseEnter={() => { if (!menu.isOpen) openUsage(); }}
+      onMouseLeave={() => { if (usage) menu.close(); }}
+      onFocus={openUsage} onBlur={() => { if (usage) menu.close(); }} onClick={openUsage}>
+      <Ring percent={percent} />{percent === null ? "—" : `${percent}% left`}
+    </button>
+    {menu.isOpen && (usage ? (
+      <PopoverSurface className="rail-popup rail-usage" role="tooltip">
+        <strong>Usage remaining</strong>
+        {primary && <UsageRow label="Session" percent={sessionPercent} limit={primary} />}
+        {props.showWeekly && <UsageRow label="Weekly limit" percent={weeklyPercent} limit={secondary} />}
+        {!primary && !secondary && <small>Usage unavailable</small>}
+        {props.creditsLabel && <small>{props.creditsLabel}</small>}
+      </PopoverSurface>
+    ) : (
+      <PopoverSurface className="rail-popup" role="dialog" aria-label="Account">
+        <div className="profile-details"><strong>{name}</strong>
+          {props.plan && <span>{props.plan}</span>}
+          <small>{accountLabel}</small>
         </div>
-        <div className="sidebar-usage-list">
-          <UsageRow
-            label="Session"
-            percent={sessionPercent}
-            resetLabel={sessionResetLabel}
-          />
-          {showWeekly && (
-            <UsageRow
-              label="Weekly"
-              percent={weeklyPercent}
-              resetLabel={weeklyResetLabel}
-            />
-          )}
-        </div>
-      </div>
-      <div
-        className={`sidebar-bottom-actions${showAccountSwitcher ? "" : " is-compact"}`}
-      >
-        {showAccountSwitcher && (
-          <div className="sidebar-account-menu" ref={accountMenuRef}>
-            <MenuTrigger
-              isOpen={accountMenuOpen}
-              popupRole="dialog"
-              className="ghost sidebar-labeled-button sidebar-account-trigger"
-              activeClassName="is-open"
-              onClick={toggleAccountMenu}
-              aria-label="Account"
-            >
-              <span className="sidebar-account-trigger-content">
-                <span className="sidebar-account-avatar" aria-hidden>
-                  <User size={12} aria-hidden />
-                </span>
-                <span className="sidebar-account-trigger-label">Account</span>
-              </span>
-            </MenuTrigger>
-            {accountMenuOpen && (
-              <PopoverSurface className="sidebar-account-popover" role="dialog">
-                <div className="sidebar-account-title">Account</div>
-                <div className="sidebar-account-value">{accountLabel}</div>
-                <div className="sidebar-account-actions-row">
-                  <button
-                    type="button"
-                    className="primary sidebar-account-action"
-                    onClick={onSwitchAccount}
-                    disabled={accountDisabled}
-                    aria-busy={accountSwitching}
-                  >
-                    <span className="sidebar-account-action-content">
-                      {accountSwitching && (
-                        <span className="sidebar-account-spinner" aria-hidden />
-                      )}
-                      <span>{accountActionLabel}</span>
-                    </span>
-                  </button>
-                  {accountSwitching && (
-                    <button
-                      type="button"
-                      className="secondary sidebar-account-cancel"
-                      onClick={onCancelSwitchAccount}
-                      disabled={accountCancelDisabled}
-                      aria-label="Cancel account switch"
-                      title="Cancel"
-                    >
-                      <X size={12} aria-hidden />
-                    </button>
-                  )}
-                </div>
-              </PopoverSurface>
-            )}
-          </div>
-        )}
-        <div className="sidebar-utility-actions">
-            <button
-              className="ghost sidebar-labeled-button sidebar-utility-button"
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Open settings"
-            >
-              <span className="sidebar-labeled-button-icon" aria-hidden>
-                <Settings size={14} aria-hidden />
-              </span>
-              <span>Settings</span>
-            </button>
-          {showDebugButton && (
-            <button
-              className="ghost sidebar-utility-button"
-              type="button"
-              onClick={onOpenDebug}
-              aria-label="Open debug log"
-            >
-              <ScrollText size={14} aria-hidden />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+        <button onClick={() => action(() => onOpenSettings())}><Settings />Settings</button>
+        <button onClick={openUsage}><ChartPie />Usage</button>
+        {props.showAccountSwitcher && !pairedHost && <button disabled={props.accountDisabled}
+          onClick={props.onSwitchAccount}><User />{props.accountActionLabel}</button>}
+        {props.accountSwitching && <button disabled={props.accountCancelDisabled}
+          onClick={props.onCancelSwitchAccount}>Cancel account switch</button>}
+        <hr />
+        <button onClick={() => action(() => onOpenSettings("shortcuts"))}><Keyboard />Keyboard shortcuts</button>
+        <button onClick={() => action(() => onOpenSettings("about"))}><CircleHelp />Help &amp; about</button>
+        {props.showDebugButton && <button onClick={() => action(props.onOpenDebug)}><ScrollText />Debug log</button>}
+        {pairedHost && <button onClick={() => action(() => void paired.returnToMain(true))}><LogOut />Disconnect</button>}
+      </PopoverSurface>
+    ))}
+  </div>;
 }

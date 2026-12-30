@@ -36,12 +36,12 @@ export function makeThreadCodexParamsKey(workspaceId: string, threadId: string):
   return `${workspaceId}:${threadId}`;
 }
 
-export function loadThreadCodexParams(): ThreadCodexParamsMap {
+export function loadThreadCodexParams(prefix = ""): ThreadCodexParamsMap {
   if (typeof window === "undefined") {
     return {};
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_THREAD_CODEX_PARAMS);
+    const raw = window.localStorage.getItem(prefix + STORAGE_KEY_THREAD_CODEX_PARAMS);
     if (!raw) {
       return {};
     }
@@ -55,13 +55,13 @@ export function loadThreadCodexParams(): ThreadCodexParamsMap {
   }
 }
 
-export function saveThreadCodexParams(next: ThreadCodexParamsMap): void {
+export function saveThreadCodexParams(next: ThreadCodexParamsMap, prefix = ""): void {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(
-      STORAGE_KEY_THREAD_CODEX_PARAMS,
+      prefix + STORAGE_KEY_THREAD_CODEX_PARAMS,
       JSON.stringify(next),
     );
   } catch {
@@ -69,12 +69,12 @@ export function saveThreadCodexParams(next: ThreadCodexParamsMap): void {
   }
 }
 
-export function loadThreadActivity(): ThreadActivityMap {
+export function loadThreadActivity(prefix = ""): ThreadActivityMap {
   if (typeof window === "undefined") {
     return {};
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_THREAD_ACTIVITY);
+    const raw = window.localStorage.getItem(prefix + STORAGE_KEY_THREAD_ACTIVITY);
     if (!raw) {
       return {};
     }
@@ -88,13 +88,13 @@ export function loadThreadActivity(): ThreadActivityMap {
   }
 }
 
-export function saveThreadActivity(activity: ThreadActivityMap) {
+export function saveThreadActivity(activity: ThreadActivityMap, prefix = "") {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(
-      STORAGE_KEY_THREAD_ACTIVITY,
+      prefix + STORAGE_KEY_THREAD_ACTIVITY,
       JSON.stringify(activity),
     );
   } catch {
@@ -106,12 +106,12 @@ export function makeCustomNameKey(workspaceId: string, threadId: string): string
   return `${workspaceId}:${threadId}`;
 }
 
-export function loadCustomNames(): CustomNamesMap {
+export function loadCustomNames(prefix = ""): CustomNamesMap {
   if (typeof window === "undefined") {
     return {};
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_CUSTOM_NAMES);
+    const raw = window.localStorage.getItem(prefix + STORAGE_KEY_CUSTOM_NAMES);
     if (!raw) {
       return {};
     }
@@ -125,16 +125,16 @@ export function loadCustomNames(): CustomNamesMap {
   }
 }
 
-export function saveCustomName(workspaceId: string, threadId: string, name: string): void {
+export function saveCustomName(workspaceId: string, threadId: string, name: string, prefix = ""): void {
   if (typeof window === "undefined") {
     return;
   }
   try {
-    const current = loadCustomNames();
+    const current = loadCustomNames(prefix);
     const key = makeCustomNameKey(workspaceId, threadId);
     current[key] = name;
     window.localStorage.setItem(
-      STORAGE_KEY_CUSTOM_NAMES,
+      prefix + STORAGE_KEY_CUSTOM_NAMES,
       JSON.stringify(current),
     );
   } catch {
@@ -146,12 +146,12 @@ export function makePinKey(workspaceId: string, threadId: string): string {
   return `${workspaceId}:${threadId}`;
 }
 
-export function loadPinnedThreads(): PinnedThreadsMap {
+export function loadPinnedThreads(prefix = ""): PinnedThreadsMap {
   if (typeof window === "undefined") {
     return {};
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_PINNED_THREADS);
+    const raw = window.localStorage.getItem(prefix + STORAGE_KEY_PINNED_THREADS);
     if (!raw) {
       return {};
     }
@@ -165,13 +165,13 @@ export function loadPinnedThreads(): PinnedThreadsMap {
   }
 }
 
-export function savePinnedThreads(pinned: PinnedThreadsMap) {
+export function savePinnedThreads(pinned: PinnedThreadsMap, prefix = "") {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(
-      STORAGE_KEY_PINNED_THREADS,
+      prefix + STORAGE_KEY_PINNED_THREADS,
       JSON.stringify(pinned),
     );
   } catch {
@@ -179,12 +179,12 @@ export function savePinnedThreads(pinned: PinnedThreadsMap) {
   }
 }
 
-export function loadDetachedReviewLinks(): DetachedReviewLinksMap {
+export function loadDetachedReviewLinks(prefix = ""): DetachedReviewLinksMap {
   if (typeof window === "undefined") {
     return {};
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_DETACHED_REVIEW_LINKS);
+    const raw = window.localStorage.getItem(prefix + STORAGE_KEY_DETACHED_REVIEW_LINKS);
     if (!raw) {
       return {};
     }
@@ -198,13 +198,13 @@ export function loadDetachedReviewLinks(): DetachedReviewLinksMap {
   }
 }
 
-export function saveDetachedReviewLinks(links: DetachedReviewLinksMap) {
+export function saveDetachedReviewLinks(links: DetachedReviewLinksMap, prefix = "") {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(
-      STORAGE_KEY_DETACHED_REVIEW_LINKS,
+      prefix + STORAGE_KEY_DETACHED_REVIEW_LINKS,
       JSON.stringify(links),
     );
   } catch {

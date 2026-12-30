@@ -117,6 +117,7 @@ export function SettingsServerSection({
   const [addRemoteHostDraft, setAddRemoteHostDraft] = useState("");
   const [addRemoteTokenDraft, setAddRemoteTokenDraft] = useState("");
   const isMobileSimplified = isMobilePlatform;
+  const remoteMode = isMobileSimplified || appSettings.backendMode === "remote";
   const pendingDeleteRemote = useMemo(
     () =>
       pendingDeleteRemoteId == null
@@ -213,124 +214,126 @@ export function SettingsServerSection({
       )}
 
       <>
-        {isMobileSimplified && (
-          <>
-            <div className="settings-field">
-              <div className="settings-field-label">Saved remotes</div>
-              <div className="settings-mobile-remotes" role="list" aria-label="Saved remotes">
-                {remoteBackends.map((entry, index) => {
-                  const isActive = entry.id === activeRemoteBackendId;
-                  return (
-                    <div
-                      className={`settings-mobile-remote${isActive ? " is-active" : ""}`}
-                      role="listitem"
-                      key={entry.id}
-                    >
-                      <div className="settings-mobile-remote-main">
-                        <div className="settings-mobile-remote-name-row">
-                          <div className="settings-mobile-remote-name">{entry.name}</div>
-                          {isActive && <span className="settings-mobile-remote-badge">Active</span>}
-                        </div>
-                        <div className="settings-mobile-remote-meta">TCP · {entry.host}</div>
-                        <div className="settings-mobile-remote-last">
-                          Last connected:{" "}
-                          {typeof entry.lastConnectedAtMs === "number"
-                            ? new Date(entry.lastConnectedAtMs).toLocaleString()
-                            : "Never"}
-                        </div>
-                      </div>
-                      <div className="settings-mobile-remote-actions">
-                        <button
-                          type="button"
-                          className="ghost settings-mobile-remote-action"
-                          onClick={() => {
-                            void onSelectRemoteBackend(entry.id);
-                          }}
-                          disabled={isActive}
-                          aria-label={`Use ${entry.name} remote`}
-                        >
-                          {isActive ? "Using" : "Use"}
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost settings-mobile-remote-action"
-                          onClick={() => {
-                            void onMoveRemoteBackend(entry.id, "up");
-                          }}
-                          disabled={index === 0}
-                          aria-label={`Move ${entry.name} up`}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost settings-mobile-remote-action"
-                          onClick={() => {
-                            void onMoveRemoteBackend(entry.id, "down");
-                          }}
-                          disabled={index === remoteBackends.length - 1}
-                          aria-label={`Move ${entry.name} down`}
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost settings-mobile-remote-action settings-mobile-remote-action-danger"
-                          onClick={() => {
-                            setPendingDeleteRemoteId(entry.id);
-                          }}
-                          aria-label={`Delete ${entry.name}`}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="settings-field-row">
-                <button
-                  type="button"
-                  className="button settings-button-compact"
-                  onClick={openAddRemoteModal}
+        <div className="settings-field">
+          <div className="settings-field-label">Saved remotes</div>
+          <div className="settings-mobile-remotes" role="list" aria-label="Saved remotes">
+            {remoteBackends.map((entry, index) => {
+              const isActive = entry.id === activeRemoteBackendId;
+              return (
+                <div
+                  className={`settings-mobile-remote${isActive ? " is-active" : ""}`}
+                  role="listitem"
+                  key={entry.id}
                 >
-                  Add remote
-                </button>
-              </div>
-              {remoteStatusText && (
-                <div className={`settings-help${remoteStatusError ? " settings-help-error" : ""}`}>
-                  {remoteStatusText}
+                  <div className="settings-mobile-remote-main">
+                    <div className="settings-mobile-remote-name-row">
+                      <div className="settings-mobile-remote-name">{entry.name}</div>
+                    {isActive && (
+                      <span className="settings-mobile-remote-badge">
+                        {remoteMode ? "Active" : "Selected"}
+                      </span>
+                    )}
+                    </div>
+                    <div className="settings-mobile-remote-meta">TCP · {entry.host}</div>
+                  {isMobileSimplified && (
+                    <div className="settings-mobile-remote-last">
+                      Last connected:{" "}
+                      {typeof entry.lastConnectedAtMs === "number"
+                        ? new Date(entry.lastConnectedAtMs).toLocaleString()
+                        : "Never"}
+                    </div>
+                  )}
+                  </div>
+                  <div className="settings-mobile-remote-actions">
+                    <button
+                      type="button"
+                      className="ghost settings-mobile-remote-action"
+                      onClick={() => {
+                        void onSelectRemoteBackend(entry.id);
+                      }}
+                      disabled={isActive}
+                    aria-label={`${remoteMode ? "Use" : "Select"} ${entry.name} remote`}
+                    >
+                    {remoteMode ? (isActive ? "Using" : "Use") : (isActive ? "Selected" : "Select")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost settings-mobile-remote-action"
+                      onClick={() => {
+                        void onMoveRemoteBackend(entry.id, "up");
+                      }}
+                      disabled={index === 0}
+                      aria-label={`Move ${entry.name} up`}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost settings-mobile-remote-action"
+                      onClick={() => {
+                        void onMoveRemoteBackend(entry.id, "down");
+                      }}
+                      disabled={index === remoteBackends.length - 1}
+                      aria-label={`Move ${entry.name} down`}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost settings-mobile-remote-action settings-mobile-remote-action-danger"
+                      onClick={() => {
+                        setPendingDeleteRemoteId(entry.id);
+                      }}
+                      aria-label={`Delete ${entry.name}`}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
-              )}
-              <div className="settings-help">
-                Switch the active remote here. The fields below edit the active entry.
-              </div>
+              );
+            })}
+          </div>
+          <div className="settings-field-row">
+            <button
+              type="button"
+              className="button settings-button-compact"
+              onClick={openAddRemoteModal}
+            >
+              Add remote
+            </button>
+          </div>
+          {remoteStatusText && (
+            <div className={`settings-help${remoteStatusError ? " settings-help-error" : ""}`}>
+              {remoteStatusText}
             </div>
+          )}
+          <div className="settings-help">
+            The fields below edit the selected remote.
+          </div>
+        </div>
 
-            <div className="settings-field">
-              <label className="settings-field-label" htmlFor="mobile-remote-name">
-                Remote name
-              </label>
-              <input
-                id="mobile-remote-name"
-                className="settings-input settings-input--compact"
-                value={remoteNameDraft}
-                placeholder="My desktop"
-                onChange={(event) => onSetRemoteNameDraft(event.target.value)}
-                onBlur={() => {
-                  void onCommitRemoteName();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void onCommitRemoteName();
-                  }
-                }}
-              />
-              {remoteNameError && <div className="settings-help settings-help-error">{remoteNameError}</div>}
-            </div>
-          </>
-        )}
+        <div className="settings-field">
+          <label className="settings-field-label" htmlFor="remote-name">
+            Remote name
+          </label>
+          <input
+            id="remote-name"
+            className="settings-input settings-input--compact"
+            value={remoteNameDraft}
+            placeholder="My desktop"
+            onChange={(event) => onSetRemoteNameDraft(event.target.value)}
+            onBlur={() => {
+              void onCommitRemoteName();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void onCommitRemoteName();
+              }
+            }}
+          />
+          {remoteNameError && <div className="settings-help settings-help-error">{remoteNameError}</div>}
+        </div>
 
         {!isMobileSimplified && (
           <SettingsToggleRow
@@ -372,7 +375,7 @@ export function SettingsServerSection({
               type="password"
               className="settings-input settings-input--compact"
               value={remoteTokenDraft}
-              placeholder="Token (required)"
+              placeholder={isMobileSimplified ? "Token (required)" : "Token"}
               onChange={(event) => onSetRemoteTokenDraft(event.target.value)}
               onBlur={() => {
                 void onCommitRemoteToken();
@@ -622,7 +625,7 @@ export function SettingsServerSection({
               onClick={handleAddRemoteConfirm}
               disabled={addRemoteBusy}
             >
-              {addRemoteBusy ? "Connecting..." : "Connect & add"}
+              {addRemoteBusy ? "Saving..." : isMobileSimplified ? "Connect & add" : "Save remote"}
             </button>
           </div>
         </ModalShell>

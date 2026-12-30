@@ -20,6 +20,7 @@ import {
   isMobileRuntime,
   getModelList,
   listWorkspaces,
+  probeRemoteWorkspaces,
 } from "@services/tauri";
 import { DEFAULT_COMMIT_MESSAGE_PROMPT } from "@utils/commitMessagePrompt";
 import { SettingsView } from "./SettingsView";
@@ -43,6 +44,7 @@ vi.mock("@services/tauri", async () => {
     getAgentsSettings: vi.fn(),
     isMobileRuntime: vi.fn(),
     listWorkspaces: vi.fn(),
+    probeRemoteWorkspaces: vi.fn().mockResolvedValue(0),
   };
 });
 
@@ -1128,6 +1130,8 @@ describe("SettingsView Codex section", () => {
 
   it.each(["local", "remote"] as const)("renders desktop server controls in %s mode", async (backendMode) => {
     cleanup();
+    const onUpdateAppSettings = vi.fn<(settings: AppSettings) => Promise<void>>().mockResolvedValue(undefined);
+    listWorkspacesMock.mockClear();
     render(
       <SettingsView
         workspaceGroups={[]}
@@ -1149,7 +1153,7 @@ describe("SettingsView Codex section", () => {
           remoteBackendProvider: "tcp",
         }}
         openAppIconById={{}}
-        onUpdateAppSettings={vi.fn().mockResolvedValue(undefined)}
+        onUpdateAppSettings={onUpdateAppSettings}
         onRunDoctor={vi.fn().mockResolvedValue(createDoctorResult())}
         onUpdateWorkspaceSettings={vi.fn().mockResolvedValue(undefined)}
         scaleShortcutTitle="Scale shortcut"
@@ -1172,6 +1176,33 @@ describe("SettingsView Codex section", () => {
       expect(screen.getByLabelText("Remote backend host")).toBeTruthy();
       expect(screen.getByLabelText("Remote backend token")).toBeTruthy();
     });
+    expect(within(screen.getByRole("list", { name: "Saved remotes" })).getByText("Primary remote")).toBeTruthy();
+    expect(screen.getByLabelText("Remote name")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add remote" }));
+    fireEvent.change(screen.getByLabelText("New remote name"), { target: { value: "Studio" } });
+    fireEvent.change(screen.getByLabelText("New remote host"), { target: { value: "studio.local:4732" } });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Add remote" })).getByRole("button", { name: "Save remote" }));
+
+    await waitFor(() => {
+      expect(onUpdateAppSettings).toHaveBeenCalledOnce();
+    });
+    expect(onUpdateAppSettings.mock.calls[0][0]).toMatchObject({
+      backendMode,
+      activeRemoteBackendId: baseSettings.activeRemoteBackendId,
+      remoteBackendHost: baseSettings.remoteBackendHost,
+      remoteBackends: [
+        baseSettings.remoteBackends[0],
+        { name: "Studio", host: "studio.local:4732", token: null, lastConnectedAtMs: null },
+      ],
+    });
+    expect(listWorkspacesMock).not.toHaveBeenCalled();
+
+    onUpdateAppSettings.mockRejectedValueOnce(new Error("Connection refused"));
+    fireEvent.change(screen.getByLabelText("Backend mode"), {
+      target: { value: backendMode === "local" ? "remote" : "local" },
+    });
+    expect(await screen.findByText("Connection refused")).toBeTruthy();
   });
 
   it("shows mobile-only server controls on iOS runtime", async () => {
@@ -1410,24 +1441,24 @@ describe("SettingsView Codex section", () => {
       fireEvent.change(screen.getByLabelText("New remote token"), {
         target: { value: "token-travel" },
       });
+      vi.mocked(probeRemoteWorkspaces).mockRejectedValueOnce(new Error("Offline"));
+      fireEvent.click(screen.getByRole("button", { name: "Connect & add" }));
+      await waitFor(() => expect(screen.getAllByText("Offline").length).toBeGreaterThan(0));
+      expect(onUpdateAppSettings).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Add remote" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Connect & add" }));
 
-      await waitFor(() => {
-        expect(onUpdateAppSettings).toHaveBeenCalledTimes(2);
-      });
-      const trialSettings = onUpdateAppSettings.mock.calls[0]?.[0] as AppSettings;
-      const connectedSettings = onUpdateAppSettings.mock.calls[1]?.[0] as AppSettings;
-      expect(trialSettings.remoteBackends).toHaveLength(3);
-      expect(trialSettings.activeRemoteBackendId).toBeTruthy();
-      expect(trialSettings.remoteBackendHost).toBe("travel-mac.tailnet.ts.net:4732");
-      expect(trialSettings.remoteBackendToken).toBe("token-travel");
+      await waitFor(() => expect(onUpdateAppSettings).toHaveBeenCalledTimes(1));
+      const connectedSettings = onUpdateAppSettings.mock.calls[0]?.[0] as AppSettings;
+      expect(connectedSettings.remoteBackendHost).toBe("travel-mac.tailnet.ts.net:4732");
+      expect(connectedSettings.remoteBackendToken).toBe("token-travel");
       expect(connectedSettings.remoteBackends).toHaveLength(3);
       const connectedEntry = connectedSettings.remoteBackends.find(
         (entry) => entry.id === connectedSettings.activeRemoteBackendId,
       );
       expect(connectedEntry?.lastConnectedAtMs).toEqual(expect.any(Number));
       expect(screen.queryByRole("dialog", { name: "Add remote" })).toBeNull();
-      expect(listWorkspacesMock).toHaveBeenCalled();
+      expect(probeRemoteWorkspaces).toHaveBeenCalledWith("travel-mac.tailnet.ts.net:4732", "token-travel");
 
       onUpdateAppSettings.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "Add remote" }));
@@ -1805,7 +1836,7 @@ describe("SettingsView Composer", () => {
       },
     });
 
-    const hintTitle = await screen.findByText("Show follow-up hint while processing");
+    const hintTitle = await screen.findByText("Show follow-up shortcuts in the menu");
     const hintRow = hintTitle.closest(".settings-toggle-row");
     expect(hintRow).not.toBeNull();
     fireEvent.click(within(hintRow as HTMLElement).getByRole("button"));

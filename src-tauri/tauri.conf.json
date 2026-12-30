@@ -21,10 +21,6 @@
         "dragDropEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": {
-          "x": 19,
-          "y": 24
-        },
         "transparent": true,
         "devtools": true
       }

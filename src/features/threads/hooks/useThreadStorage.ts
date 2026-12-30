@@ -1,3 +1,4 @@
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import {
@@ -34,8 +35,9 @@ type UseThreadStorageResult = {
 };
 
 export function useThreadStorage(): UseThreadStorageResult {
-  const threadActivityRef = useRef<ThreadActivityMap>(loadThreadActivity());
-  const pinnedThreadsRef = useRef<PinnedThreadsMap>(loadPinnedThreads());
+  const prefix = useMachinePrefix();
+  const threadActivityRef = useRef<ThreadActivityMap>(loadThreadActivity(prefix));
+  const pinnedThreadsRef = useRef<PinnedThreadsMap>(loadPinnedThreads(prefix));
   const [pinnedThreadsVersion, setPinnedThreadsVersion] = useState(0);
   const customNamesRef = useRef<CustomNamesMap>({});
 
@@ -43,15 +45,15 @@ export function useThreadStorage(): UseThreadStorageResult {
     if (typeof window === "undefined") {
       return undefined;
     }
-    customNamesRef.current = loadCustomNames();
+    customNamesRef.current = loadCustomNames(prefix);
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEY_CUSTOM_NAMES) {
-        customNamesRef.current = loadCustomNames();
+      if (event.key === prefix + STORAGE_KEY_CUSTOM_NAMES) {
+        customNamesRef.current = loadCustomNames(prefix);
       }
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, []);
+  }, [prefix]);
 
   const getCustomName = useCallback((workspaceId: string, threadId: string) => {
     const key = makeCustomNameKey(workspaceId, threadId);
@@ -69,26 +71,26 @@ export function useThreadStorage(): UseThreadStorageResult {
         [workspaceId]: nextForWorkspace,
       };
       threadActivityRef.current = next;
-      saveThreadActivity(next);
+      saveThreadActivity(next, prefix);
     },
-    [],
+    [prefix],
   );
 
   useEffect(() => {
     if (typeof window === "undefined") {
       return undefined;
     }
-    pinnedThreadsRef.current = loadPinnedThreads();
+    pinnedThreadsRef.current = loadPinnedThreads(prefix);
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY_PINNED_THREADS) {
+      if (event.key !== prefix + STORAGE_KEY_PINNED_THREADS) {
         return;
       }
-      pinnedThreadsRef.current = loadPinnedThreads();
+      pinnedThreadsRef.current = loadPinnedThreads(prefix);
       setPinnedThreadsVersion((version) => version + 1);
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, []);
+  }, [prefix]);
 
   const pinThread = useCallback((workspaceId: string, threadId: string): boolean => {
     const key = makePinKey(workspaceId, threadId);
@@ -105,10 +107,10 @@ export function useThreadStorage(): UseThreadStorageResult {
     }
     const next = { ...pinnedThreadsRef.current, [key]: Date.now() };
     pinnedThreadsRef.current = next;
-    savePinnedThreads(next);
+    savePinnedThreads(next, prefix);
     setPinnedThreadsVersion((version) => version + 1);
     return true;
-  }, []);
+  }, [prefix]);
 
   const unpinThread = useCallback((workspaceId: string, threadId: string) => {
     const key = makePinKey(workspaceId, threadId);
@@ -117,9 +119,9 @@ export function useThreadStorage(): UseThreadStorageResult {
     }
     const { [key]: _removed, ...rest } = pinnedThreadsRef.current;
     pinnedThreadsRef.current = rest;
-    savePinnedThreads(rest);
+    savePinnedThreads(rest, prefix);
     setPinnedThreadsVersion((version) => version + 1);
-  }, []);
+  }, [prefix]);
 
   const isThreadPinned = useCallback(
     (workspaceId: string, threadId: string): boolean => {

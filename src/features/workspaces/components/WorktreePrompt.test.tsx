@@ -22,6 +22,17 @@ const baseProps = {
 };
 
 describe("WorktreePrompt", () => {
+  it("keeps the copy option and omits the setup script when setup is unavailable", () => {
+    const { rerender } = render(<WorktreePrompt {...baseProps} />);
+    expect(screen.getByText("Environment setup script")).toBeTruthy();
+
+    rerender(<WorktreePrompt {...baseProps} showSetupScript={false} />);
+    expect(screen.queryByText("Environment setup script")).toBeNull();
+    expect(screen.queryByPlaceholderText("pnpm install")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Copy AGENTS.md/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
+  });
+
   it("guards backdrop cancel while busy", () => {
     const onCancel = vi.fn();
     const { container, rerender } = render(

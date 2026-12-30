@@ -433,6 +433,7 @@ export type RequestUserInputResponse = {
 };
 
 export type GitFileStatus = {
+  isBinary?: boolean;
   path: string;
   status: string;
   additions: number;
@@ -610,6 +611,7 @@ export type RateLimitSnapshot = {
 };
 
 export type AccountSnapshot = {
+  name?: string;
   type: "chatgpt" | "apikey" | "unknown";
   email: string | null;
   planType: string | null;

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerImages } from "./useComposerImages";
 
 vi.mock("../../../services/tauri", () => ({
@@ -56,6 +56,8 @@ function renderComposerImages(
     },
   };
 }
+
+beforeEach(() => localStorage.removeItem("codexmonitor.tabImages"));
 
 describe("useComposerImages", () => {
   it("attaches images and deduplicates paths", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 
 import type { ThreadSummary } from "../../../types";
+import { THREAD_PREVIEW_ROOT_COUNT } from "../components/sidebarTypes";
 
 type ThreadRow = {
   thread: ThreadSummary;
@@ -103,7 +104,7 @@ export function useThreadRows(threadParentById: Record<string, string>) {
         return aTime - bTime;
       });
 
-      const visibleRootCount = isExpanded ? unpinnedRoots.length : 3;
+      const visibleRootCount = isExpanded ? unpinnedRoots.length : THREAD_PREVIEW_ROOT_COUNT;
       const visibleRoots = unpinnedRoots.slice(0, visibleRootCount);
 
       const appendThread = (

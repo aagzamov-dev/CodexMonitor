@@ -1,0 +1,31 @@
+.pair-card {
+  width: min(420px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 22px;
+  border-radius: 18px;
+  font-size: 14px;
+}
+.pair-card :is(header,form,.pair-host) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pair-card :is(input,textarea) {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-control);
+  color: inherit;
+  padding: 10px;
+  font: inherit;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+.pair-card p, .pair-host span { color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+.pair-card [role=alert] { color: var(--text-danger, #f08173); overflow-wrap: anywhere; }
+.pair-host { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.pair-host span { margin-left: auto; }
+.pair-row { display:flex; gap:6px; margin-top:6px; }
+.pair-row > .ghost { display:grid; place-items:center; padding:8px; }
+.pair-status { position:fixed; top:40px; right:16px; z-index:30; background:var(--surface-popover); padding:12px; border-radius:10px; font-size:13px; }

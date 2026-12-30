@@ -224,3 +224,19 @@ fn stalled_workspace_check_reconnects_without_waiting_for_tcp_close() {
         assert_eq!(daemon.connections.load(Ordering::SeqCst), 2);
     });
 }
+
+#[test]
+fn candidate_probe_uses_its_own_socket_and_disconnects() {
+    run_test(async {
+        let (daemon, listener) = TestDaemon::bind(None).await;
+        let server = tokio::spawn(async move {
+            let (mut lines, mut writer) = accept(&listener).await;
+            let request = read_request(&mut lines, "list_workspaces").await;
+            reply(&mut writer, json!({ "id": request["id"], "result": [{}] })).await;
+            assert!(lines.next_line().await.unwrap().is_none());
+        });
+        let count = super::probe_remote_workspaces(daemon.config.host, None).await.unwrap();
+        assert_eq!(count, 1);
+        server.await.unwrap();
+    });
+}

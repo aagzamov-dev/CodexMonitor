@@ -1,3 +1,5 @@
+import { useMachineActive, useMachinePrefix } from "@app/hooks/machineSession";
+import { pairedHost } from "@services/pairedHost";
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type {
@@ -104,6 +106,8 @@ export function useThreadActions({
   onThreadResumeSnapshot,
   onThreadCodexMetadataDetected,
 }: UseThreadActionsOptions) {
+  const prefix = useMachinePrefix();
+  const machineActive = useMachineActive();
   const [readOnlyThreads, setReadOnlyThreads] = useState<ReadonlySet<string>>(new Set());
   const resumeRequestsRef = useRef(new Map<string, Promise<ThreadResumeResult>>());
   const itemsByThreadRef = useRef(itemsByThread);
@@ -255,17 +259,18 @@ export function useThreadActions({
         if (shouldReplace) {
           replaceOnResumeRef.current[threadId] = false;
         }
+        const hasEarlierTurns = response?.hasEarlierTurns === true;
         const hydrationPlan = buildResumeHydrationPlan({
           thread,
           workspaceId,
           threadId,
           replaceLocal: shouldReplace,
+          preserveEarlierItems: Boolean(pairedHost && hasEarlierTurns),
           localItems,
           localStatus: threadStatusByIdRef.current[threadId],
           localActiveTurnId: activeTurnIdByThreadRef.current[threadId] ?? null,
           getCustomName,
         });
-        const hasEarlierTurns = response?.hasEarlierTurns === true;
         if (!hydrationPlan.shouldHydrate) {
           loadedThreadsRef.current[threadId] = !readOnly;
           onThreadResumeSnapshot?.(workspaceId, threadId, hasEarlierTurns, false);
@@ -426,6 +431,7 @@ export function useThreadActions({
           });
         }
         loadedThreadsRef.current[forkedThreadId] = false;
+        if (!machineActive()) return null;
         await resumeThreadForWorkspace(workspaceId, forkedThreadId, true, true);
         return forkedThreadId;
       } catch (error) {
@@ -443,6 +449,7 @@ export function useThreadActions({
       dispatch,
       extractThreadId,
       loadedThreadsRef,
+      machineActive,
       onDebug,
       resumeThreadForWorkspace,
     ],
@@ -661,7 +668,7 @@ export function useThreadActions({
         });
         if (didChangeAnyActivity) {
           threadActivityRef.current = nextThreadActivity;
-          saveThreadActivity(nextThreadActivity);
+          saveThreadActivity(nextThreadActivity, prefix);
         }
       } catch (error) {
         onDebug?.({
@@ -691,6 +698,7 @@ export function useThreadActions({
       onDebug,
       activeThreadIdByWorkspace,
       threadParentById,
+      prefix,
       threadActivityRef,
       threadStatusById,
       threadSortKey,

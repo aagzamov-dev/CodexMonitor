@@ -1,3 +1,4 @@
+import { useMachineActive, useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import * as Sentry from "@sentry/react";
 import type {
@@ -104,6 +105,8 @@ export function useThreads({
   threadSortKey = "updated_at",
   onThreadCodexMetadataDetected,
 }: UseThreadsOptions) {
+  const prefix = useMachinePrefix();
+  const machineActive = useMachineActive();
   const maxItemsPerThread =
     chatHistoryScrollbackItems === undefined
       ? CHAT_SCROLLBACK_DEFAULT
@@ -212,7 +215,7 @@ export function useThreads({
 
   const renameThread = useCallback(
     (workspaceId: string, threadId: string, newName: string) => {
-      saveCustomName(workspaceId, threadId, newName);
+      saveCustomName(workspaceId, threadId, newName, prefix);
       const key = makeCustomNameKey(workspaceId, threadId);
       customNamesRef.current[key] = newName;
       dispatch({ type: "setThreadName", workspaceId, threadId, name: newName });
@@ -228,7 +231,7 @@ export function useThreads({
         });
       });
     },
-    [customNamesRef, dispatch, onDebug],
+    [customNamesRef, dispatch, onDebug, prefix],
   );
 
   const onSubagentThreadDetected = useCallback(
@@ -514,6 +517,7 @@ export function useThreads({
 
       void (async () => {
         for (const descendantId of descendants) {
+          if (!machineActive()) return;
           const descendantKey = buildWorkspaceThreadKey(workspaceId, descendantId);
           cascadeArchiveSkipRef.current[descendantKey] = Date.now();
           try {
@@ -536,7 +540,7 @@ export function useThreads({
         }
       })();
     },
-    [isSubagentThread, onDebug, threadHandlers, unpinThread],
+    [isSubagentThread, machineActive, onDebug, threadHandlers, unpinThread],
   );
 
   const handleThreadUnarchived = useCallback(
@@ -721,6 +725,12 @@ export function useThreads({
     return refreshThreadInternal(workspaceId, threadId);
   }, [isThreadResumePending, refreshThreadInternal]);
 
+  const restoreThreadAfterReconnect = useCallback(async (workspaceId: string, threadId: string) => {
+    if (!isThreadResumePending(threadId)) closedHistoryThreads.current.delete(threadId);
+    const { hasSnapshot } = await resumeThreadWithSnapshot(workspaceId, threadId, true, true);
+    return hasSnapshot;
+  }, [isThreadResumePending, resumeThreadWithSnapshot]);
+
   const ensureWorkspaceRuntimeCodexArgsBestEffort = useCallback(
     async (workspaceId: string, threadId: string | null, phase: string) => {
       if (!ensureWorkspaceRuntimeCodexArgs) {
@@ -786,10 +796,12 @@ export function useThreads({
 
   const startThreadForWorkspace = useCallback(
     async (workspaceId: string, options?: { activate?: boolean }) => {
+      if (!machineActive()) return null;
       await ensureWorkspaceRuntimeCodexArgsBestEffort(workspaceId, null, "start");
+      if (!machineActive()) return null;
       return startThreadForWorkspaceInternal(workspaceId, options);
     },
-    [ensureWorkspaceRuntimeCodexArgsBestEffort, startThreadForWorkspaceInternal],
+    [ensureWorkspaceRuntimeCodexArgsBestEffort, machineActive, startThreadForWorkspaceInternal],
   );
 
   const startThread = useCallback(async () => {
@@ -815,6 +827,7 @@ export function useThreads({
         threadId,
         "resume",
       );
+      if (!machineActive()) return null;
       return resumeThreadForWorkspace(activeWorkspace.id, threadId);
     }
     return threadId;
@@ -822,6 +835,7 @@ export function useThreads({
     activeWorkspace,
     activeThreadId,
     ensureWorkspaceRuntimeCodexArgsBestEffort,
+    machineActive,
     resumeThreadForWorkspace,
     startThreadForWorkspace,
   ]);
@@ -840,7 +854,7 @@ export function useThreads({
         }
       } else if (!loadedThreadsRef.current[threadId]) {
         await ensureWorkspaceRuntimeCodexArgsBestEffort(workspaceId, threadId, "resume");
-        if (!await resumeThreadForWorkspace(workspaceId, threadId)) return null;
+        if (!machineActive() || !await resumeThreadForWorkspace(workspaceId, threadId)) return null;
       }
       if (shouldActivate && currentActiveThreadId !== threadId) {
         dispatch({ type: "setActiveThreadId", workspaceId, threadId });
@@ -851,6 +865,7 @@ export function useThreads({
       activeWorkspaceId,
       dispatch,
       ensureWorkspaceRuntimeCodexArgsBestEffort,
+      machineActive,
       loadedThreadsRef,
       resumeThreadForWorkspace,
       startThreadForWorkspace,
@@ -1098,6 +1113,12 @@ export function useThreads({
   );
 
   const activeWriterElsewhere = Boolean(activeThreadId && readOnlyThreads.has(activeThreadId));
+  const invalidateThreadConnections = useCallback(() => {
+    for (const threadId of Object.keys(loadedThreadsRef.current)) {
+      loadedThreadsRef.current[threadId] = false;
+      replaceOnResumeRef.current[threadId] = true;
+    }
+  }, []);
   const activeThreadWritable = Boolean(
     activeThreadId && loadedThreadsRef.current[activeThreadId] && !activeWriterElsewhere,
   );
@@ -1113,6 +1134,8 @@ export function useThreads({
     activeThreadId,
     setActiveThreadId,
     releaseThreadForWorkspace,
+    invalidateThreadConnections,
+    restoreThreadAfterReconnect,
     activeWriterElsewhere,
     activeThreadWritable,
     activeThreadOpening: Boolean(activeThreadId && state.threadResumeLoadingById[activeThreadId]),

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import type { WorkspaceInfo } from "../../../types";
-import { isMobilePlatform } from "../../../utils/platformPaths";
+import { pairedHost } from "@services/pairedHost";
+import { useMachinePrefix } from "@app/hooks/machineSession";
 import { pickWorkspacePaths } from "../../../services/tauri";
 import type { AddWorkspacesFromPathsResult } from "../../workspaces/hooks/useWorkspaceCrud";
 
@@ -40,11 +41,11 @@ function appendPathIfMissing(value: string, path: string) {
   return [...entries, trimmedPath].join("\n");
 }
 
-function loadRecentRemoteWorkspacePaths(): string[] {
+function loadRecentRemoteWorkspacePaths(prefix: string): string[] {
   if (typeof window === "undefined") {
     return [];
   }
-  const raw = window.localStorage.getItem(RECENT_REMOTE_WORKSPACE_PATHS_STORAGE_KEY);
+  const raw = window.localStorage.getItem(prefix + RECENT_REMOTE_WORKSPACE_PATHS_STORAGE_KEY);
   if (!raw) {
     return [];
   }
@@ -63,12 +64,12 @@ function loadRecentRemoteWorkspacePaths(): string[] {
   }
 }
 
-function persistRecentRemoteWorkspacePaths(paths: string[]) {
+function persistRecentRemoteWorkspacePaths(paths: string[], prefix: string) {
   if (typeof window === "undefined") {
     return;
   }
   window.localStorage.setItem(
-    RECENT_REMOTE_WORKSPACE_PATHS_STORAGE_KEY,
+    prefix + RECENT_REMOTE_WORKSPACE_PATHS_STORAGE_KEY,
     JSON.stringify(paths),
   );
 }
@@ -96,9 +97,10 @@ type MobileRemoteWorkspacePathPromptState = {
 } | null;
 
 export function useWorkspaceDialogs() {
+  const prefix = useMachinePrefix();
   const [recentMobileRemoteWorkspacePaths, setRecentMobileRemoteWorkspacePaths] = useState<
     string[]
-  >(() => loadRecentRemoteWorkspacePaths());
+  >(() => loadRecentRemoteWorkspacePaths(prefix));
   const [mobileRemoteWorkspacePathPrompt, setMobileRemoteWorkspacePathPrompt] =
     useState<MobileRemoteWorkspacePathPromptState>(null);
   const mobileRemoteWorkspacePathResolveRef = useRef<((paths: string[]) => void) | null>(
@@ -161,7 +163,7 @@ export function useWorkspaceDialogs() {
   const rememberRecentMobileRemoteWorkspacePaths = useCallback((paths: string[]) => {
     setRecentMobileRemoteWorkspacePaths((prev) => {
       const next = mergeRecentRemoteWorkspacePaths(prev, paths);
-      persistRecentRemoteWorkspacePaths(next);
+      persistRecentRemoteWorkspacePaths(next, prefix);
       return next;
     });
     setMobileRemoteWorkspacePathPrompt((prev) =>
@@ -172,7 +174,7 @@ export function useWorkspaceDialogs() {
           }
         : prev,
     );
-  }, []);
+  }, [prefix]);
 
   const submitMobileRemoteWorkspacePathPrompt = useCallback(() => {
     if (!mobileRemoteWorkspacePathPrompt) {
@@ -201,7 +203,7 @@ export function useWorkspaceDialogs() {
   }, [resolveMobileRemoteWorkspacePathRequest]);
 
   const requestWorkspacePaths = useCallback(async (backendMode?: string) => {
-    if (isMobilePlatform() && backendMode === "remote") {
+    if (pairedHost || backendMode === "remote") {
       return requestMobileRemoteWorkspacePaths();
     }
     return pickWorkspacePaths();

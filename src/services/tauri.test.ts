@@ -852,6 +852,29 @@ describe("tauri invoke wrappers", () => {
     });
   });
 
+  it.each(["send_user_message", "turn_steer"])(
+    "blocks %s when the machine changes during image conversion",
+    async (method) => {
+      let active = true;
+      const machineActive = () => active;
+      const invokeMock = vi.mocked(invoke);
+      invokeMock.mockImplementation(async (command) => {
+        if (command === "get_app_settings") return { backendMode: "remote" };
+        if (command === "read_image_as_data_url") {
+          active = false;
+          return "data:image/jpeg;base64,xyz";
+        }
+        return false;
+      });
+      const images = ["/tmp/image.jpg"];
+      const request = method === "turn_steer"
+        ? steerTurn("ws", "thread", "turn", "continue", images, undefined, machineActive)
+        : sendUserMessage("ws", "thread", "hello", { images }, machineActive);
+      await expect(request).rejects.toThrow("Machine changed");
+      expect(invokeMock).not.toHaveBeenCalledWith(method, expect.anything());
+    },
+  );
+
   it("converts image paths before turn_steer in remote mode", async () => {
     const invokeMock = vi.mocked(invoke);
     invokeMock.mockImplementation(async (command: string) => {

@@ -1,4 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { pairedHost } from "./pairedHost";
+import { createPairedAdapter } from "./pairedAdapter";
+import { pairedGit } from "./pairedGit";
+import { invoke as nativeInvoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Options as NotificationOptions } from "@tauri-apps/plugin-notification";
 import type {
@@ -100,6 +103,10 @@ export async function exportMarkdownFile(
   }
   await invoke("write_text_file", { path: selection, content });
   return selection;
+}
+
+export function probeRemoteWorkspaces(host: string, token: string | null) {
+  return invoke<number>("probe_remote_workspaces", { host, token });
 }
 
 export async function listWorkspaces(): Promise<WorkspaceInfo[]> {
@@ -442,7 +449,7 @@ async function normalizeImagesForRpc(images?: string[]): Promise<string[] | null
     }
     throw error;
   }
-  if (settings.backendMode !== "remote" && !mobileRuntime) {
+  if (!pairedHost && settings.backendMode !== "remote" && !mobileRuntime) {
     return images;
   }
   return convertImagesToDataUrls(images);
@@ -461,8 +468,10 @@ export async function sendUserMessage(
     collaborationMode?: Record<string, unknown> | null;
     appMentions?: AppMention[];
   },
+  machineActive?: () => boolean,
 ) {
   const images = await normalizeImagesForRpc(options?.images);
+  if (machineActive && !machineActive()) throw new Error("Machine changed");
   const payload: Record<string, unknown> = {
     workspaceId,
     threadId,
@@ -499,8 +508,10 @@ export async function steerTurn(
   text: string,
   images?: string[],
   appMentions?: AppMention[],
+  machineActive?: () => boolean,
 ) {
   const normalizedImages = await normalizeImagesForRpc(images);
+  if (machineActive && !machineActive()) throw new Error("Machine changed");
   const payload: Record<string, unknown> = {
     workspaceId,
     threadId,
@@ -615,8 +626,10 @@ export async function listGitRoots(
 
 export async function getGitDiffs(
   workspace_id: string,
+  path?: string,
+  section?: string,
 ): Promise<GitFileDiff[]> {
-  return invoke("get_git_diffs", { workspaceId: workspace_id });
+  return invoke("get_git_diffs", { workspaceId: workspace_id, ...(pairedHost && { path, section }) });
 }
 
 export async function getGitLog(
@@ -664,12 +677,12 @@ export async function commitGit(
   return invoke("commit_git", { workspaceId, message });
 }
 
-export async function pushGit(workspaceId: string): Promise<void> {
-  return invoke("push_git", { workspaceId });
+export async function pushGit(workspaceId: string, branch?: string): Promise<void> {
+  return invoke("push_git", { workspaceId, ...(pairedHost && { branch }) });
 }
 
-export async function pullGit(workspaceId: string): Promise<void> {
-  return invoke("pull_git", { workspaceId });
+export async function pullGit(workspaceId: string, branch?: string): Promise<void> {
+  return invoke("pull_git", { workspaceId, ...(pairedHost && { branch }) });
 }
 
 export async function fetchGit(workspaceId: string): Promise<void> {
@@ -1221,4 +1234,89 @@ export async function sendNotification(
   }
 
   await attemptFallback();
+}
+
+export type PairedHost = { environmentId: string; name: string; online: boolean };
+export const paired = {
+  window: (host: PairedHost, keepCurrent: boolean) => nativeInvoke<void>("paired_window", {host, keepCurrent}),
+  returnToMain: (disconnect: boolean) => nativeInvoke<void>("paired_return", {disconnect}),
+  isAuthorized: () => nativeInvoke<boolean>("paired_is_authorized"),
+  authorize: () => nativeInvoke<void>("paired_authorize"),
+  hosts: () => nativeInvoke<PairedHost[]>("paired_hosts"),
+  pair: (code: string) => nativeInvoke<PairedHost[]>("paired_pair", { code }),
+  open: (environmentId: string) => nativeInvoke<void>("paired_open", { environmentId }),
+  close: (environmentId: string) => nativeInvoke<void>("paired_close", { environmentId }),
+  request: <T>(environmentId: string, method: string, params: Record<string, unknown>) =>
+    nativeInvoke<T>("paired_request", { environmentId, method, params }),
+};
+
+const pairedId = pairedHost?.environmentId;
+export const pairedAdapter = pairedId
+  ? createPairedAdapter(pairedId, paired.request, ({ cwd, ...options }) =>
+      nativeInvoke<string>("paired_git", {
+        environmentId: pairedId,
+        cwd,
+        operation: "worktree",
+        value: JSON.stringify(options),
+      }))
+  : null;
+
+async function invoke<T>(command: string, payload?: Record<string, unknown>): Promise<T> {
+  if (!pairedHost || !pairedAdapter) {
+    return payload === undefined ? nativeInvoke<T>(command) : nativeInvoke<T>(command, payload);
+  }
+  const args = payload ?? {};
+  const environmentId = pairedHost.environmentId;
+  // Only UI preferences and explicitly selected local attachments belong to this Mac.
+  switch (command) {
+    case "get_app_settings": {
+      const settings = await nativeInvoke<AppSettings>("get_app_settings");
+      const saved = localStorage.getItem(`codexmonitor.paired.${environmentId}.preferences`);
+      const preferences = saved ? JSON.parse(saved) as Partial<AppSettings> : {};
+      return {...settings, ...preferences, defaultAccessMode: "current", backendMode:"local", remoteBackends:[], remoteBackendToken:null,
+        activeRemoteBackendId:null, remoteBackendHost:""} as T;
+    }
+    case "update_app_settings": {
+      const settings = args.settings as AppSettings;
+      if (settings.backendMode !== "local") throw new Error("Manage TCP connections in the main window.");
+      const {remoteBackendToken: _token, remoteBackends: _targets, ...preferences} = settings;
+      localStorage.setItem(`codexmonitor.paired.${environmentId}.preferences`, JSON.stringify(preferences));
+      return settings as T;
+    }
+    case "app_build_type": case "is_macos_debug_build": case "is_mobile_runtime":
+    case "read_image_as_data_url": case "send_notification_fallback":
+      return nativeInvoke<T>(command,args);
+    case "get_open_app_icon": return null as T;
+    case "menu_set_accelerators": case "set_tray_recent_threads": case "set_tray_session_usage":
+      return undefined as T;
+    case "local_usage_snapshot":
+      return {updatedAt:Date.now(), days:[], topModels:[], totals:{last7DaysTokens:0,last30DaysTokens:0,
+        averageDailyTokens:0, cacheHitRatePercent:0, peakDay:null, peakDayTokens:0}} as T;
+  }
+  const cwd = pairedAdapter.path(String(args.workspaceId));
+  if (cwd && (command.includes("_git_") || command.endsWith("_git") || command === "list_workspace_files")) {
+    return await pairedGit(command, cwd, (operation, value) =>
+      nativeInvoke<string>("paired_git", { environmentId, cwd, operation, value }), args) as T;
+  }
+  if (cwd && command === "file_read" && args.scope === "workspace" && args.kind === "agents") {
+    const path = cwd + "/AGENTS.md";
+    const meta = await paired.request<{sizeBytes?: number | null}>(environmentId,"fs/getMetadata",{path}).catch(() => null);
+    if (!meta) return {exists:false,content:"",truncated:false} as T;
+    if ((meta.sizeBytes ?? Infinity) > 512000) throw new Error("AGENTS.md exceeds the remote preview limit.");
+    const file = await invoke<{content:string}>("read_workspace_file",{workspaceId:args.workspaceId,path:"AGENTS.md"});
+    return {...file,exists:true} as T;
+  }
+  if (cwd && command === "read_workspace_file") {
+    const path = String(args.path);
+    if (/^(?:[A-Za-z]:|[\\/])/.test(path) || path.split(/[\\/]/).includes("..")) {
+      throw new Error("Select a file within the remote project.");
+    }
+    const remotePath = cwd + "/" + path;
+    const metadata = await paired.request<{sizeBytes?: number | null}>(environmentId, "fs/getMetadata", {path:remotePath});
+    if ((metadata.sizeBytes ?? Infinity) > 512000) throw new Error("This file exceeds the remote preview limit.");
+    const result = await paired.request<{dataBase64:string}>(environmentId,"fs/readFile",{path:remotePath});
+    const bytes = Uint8Array.from(atob(result.dataBase64), c => c.charCodeAt(0));
+    return {content:new TextDecoder().decode(bytes), truncated:false} as T;
+  }
+  return await pairedAdapter.invoke(command,args) as T;
 }

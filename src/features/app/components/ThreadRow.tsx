@@ -166,7 +166,7 @@ export function ThreadRow({
       <span className={`thread-status ${statusClass}`} aria-hidden />
       <div className="thread-content">
         <div className="thread-headline">
-          <span className="thread-name">{thread.name}</span>
+          <span className="thread-name" title={contextLabel ? `${thread.name} · ${contextLabel}` : thread.name}>{thread.name}</span>
         </div>
         {hasDetails && (
           <div className="thread-details">

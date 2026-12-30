@@ -243,3 +243,17 @@ describe("useDesktopChatTabs", () => {
     expect(result.current.activeTabId).toBeNull();
   });
 });
+
+it("keeps the targeted tab when closing others and clears all in one step", () => {
+  window.localStorage.clear();
+  const props = options();
+  const { result, rerender } = renderHook(useDesktopChatTabs, { initialProps: props });
+  rerender({ ...props, activeWorkspaceId: "worktree" });
+  rerender({ ...props, activeThreadId: "second" });
+  const target = result.current.tabs[0];
+  act(() => {expect(result.current.closeTab(target, "others")).toEqual(target);});
+  rerender(props);
+  expect(result.current.tabs).toEqual([target]);
+  act(() => {expect(result.current.closeTab(target, "all")).toBeNull();});
+  expect(result.current.tabs).toEqual([]);
+});

@@ -83,3 +83,22 @@ it("keeps the Codex title after resuming a named fork", () => {
   expect(plan.threadName).toBe("Named fork");
   expect(plan.lastMessageText).toBe("Shared prompt");
 });
+
+it("keeps earlier visible messages while reconciling a recent history page", () => {
+  const plan = buildResumeHydrationPlan({
+    ...resumeContext,
+    localItems: [
+      { kind: "message", id: "old", role: "assistant", text: "Earlier reply" },
+      { kind: "message", id: "current", role: "assistant", text: "Partial reply" },
+    ],
+    replaceLocal: true,
+    preserveEarlierItems: true,
+    thread: { turns: [{ items: [
+      { id: "new", type: "agentMessage", text: "New message" },
+      { id: "current", type: "agentMessage", text: "Completed reply" },
+    ] }] },
+  });
+
+  expect(plan.mergedItems.map(item => item.id)).toEqual(["old", "new", "current"]);
+  expect(plan.lastMessageText).toBe("Completed reply");
+});

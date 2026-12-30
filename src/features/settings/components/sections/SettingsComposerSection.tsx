@@ -84,8 +84,8 @@ export function SettingsComposerSection({
           opposite behavior for one message.
         </div>
         <SettingsToggleRow
-          title="Show follow-up hint while processing"
-          subtitle="Displays queue/steer shortcut guidance above the composer."
+          title="Show follow-up shortcuts in the menu"
+          subtitle="Shows keyboard shortcuts under + → Follow-up behavior."
         >
           <SettingsToggleSwitch
             pressed={appSettings.composerFollowUpHintEnabled}

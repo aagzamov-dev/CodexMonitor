@@ -17,6 +17,7 @@ import {
 } from "./GitDiffPanel.utils";
 
 export type DiffFile = {
+  isBinary?: boolean;
   path: string;
   status: string;
   additions: number;
@@ -199,11 +200,11 @@ function DiffFileRow({
         {dir && <div className="diff-dir">{dir}</div>}
       </div>
       <div className="diff-row-meta">
-        <span className="diff-counts-inline" aria-label={`+${file.additions} -${file.deletions}`}>
+        {file.isBinary ? <span className="diff-counts-inline">Binary</span> : <span className="diff-counts-inline" aria-label={`+${file.additions} -${file.deletions}`}>
           <span className="diff-add">+{file.additions}</span>
           <span className="diff-sep">/</span>
           <span className="diff-del">-{file.deletions}</span>
-        </span>
+        </span>}
         <div className="diff-row-actions" role="group" aria-label="File actions">
           {showStage && (
             <button
@@ -262,7 +263,7 @@ type DiffSectionProps = {
   section: "staged" | "unstaged";
   selectedFiles: Set<string>;
   selectedPath: string | null;
-  onSelectFile?: (path: string) => void;
+  onSelectFile?: (path: string, section?: "staged" | "unstaged") => void;
   onStageAllChanges?: () => Promise<void> | void;
   onStageFile?: (path: string) => Promise<void> | void;
   onUnstageFile?: (path: string) => Promise<void> | void;
@@ -438,7 +439,7 @@ export function DiffSection({
               isActive={isActive}
               section={section}
               onClick={(event) => onFileClick(event, file.path, section)}
-              onKeySelect={() => onSelectFile?.(file.path)}
+              onKeySelect={() => onSelectFile?.(file.path, section)}
               onContextMenu={(event) => onShowFileMenu(event, file.path, section)}
               onStageFile={onStageFile}
               onUnstageFile={onUnstageFile}

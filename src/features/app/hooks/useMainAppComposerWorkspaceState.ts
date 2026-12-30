@@ -37,6 +37,7 @@ type UseMainAppComposerWorkspaceStateArgs = {
     threadsByWorkspace: Record<string, ThreadSummary[]>;
   };
   thread: {
+    reconnecting?: boolean;
     activeThreadId: string | null;
     activeItems: ConversationItem[];
     activeTurnIdByThread: Record<string, string | null | undefined>;
@@ -213,17 +214,20 @@ export function useMainAppComposerWorkspaceState({
     ],
   );
 
-  const queueFlushPaused = Boolean(
+  const pauseForResponse = Boolean(
     settings.pauseQueuedMessagesWhenResponseRequired &&
       activeThreadId &&
       (hasUserInputRequestForActiveThread || isPlanReadyAwaitingResponse),
   );
+  const queueFlushPaused = Boolean(thread.reconnecting || pauseForResponse);
 
   const queuePausedReason =
-    queueFlushPaused && hasUserInputRequestForActiveThread
-      ? "Paused — waiting for your answers."
-      : queueFlushPaused && isPlanReadyAwaitingResponse
-        ? "Paused — waiting for plan accept/changes."
+    thread.reconnecting
+      ? "Paused while reconnecting."
+      : pauseForResponse
+        ? hasUserInputRequestForActiveThread
+          ? "Paused — waiting for your answers."
+          : "Paused — waiting for plan accept/changes."
         : null;
 
   const composerState = useComposerController({
@@ -316,6 +320,7 @@ export function useMainAppComposerWorkspaceState({
   return {
     showWorkspaceHome,
     showComposer,
+    reconnecting: thread.reconnecting,
     files,
     isFilesLoading,
     setFileAutocompleteActive,

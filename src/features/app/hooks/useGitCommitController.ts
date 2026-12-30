@@ -180,7 +180,7 @@ export function useGitCommitController({
       commitSucceeded = true;
       setCommitMessage("");
       setCommitLoading(false);
-      await pushGit(activeWorkspace.id);
+      await pushGit(activeWorkspace.id, gitStatus.branchName);
       refreshGitStatus();
       refreshGitLog?.();
     } catch (error) {
@@ -198,6 +198,7 @@ export function useGitCommitController({
     activeWorkspace,
     commitLoading,
     pushLoading,
+    gitStatus.branchName,
     commitMessage,
     ensureStagedForCommit,
     hasWorktreeChanges,
@@ -258,7 +259,7 @@ export function useGitCommitController({
     setPullLoading(true);
     setPullError(null);
     try {
-      await pullGit(activeWorkspace.id);
+      await pullGit(activeWorkspace.id, gitStatus.branchName);
       setPushError(null);
       refreshGitStatus();
       refreshGitLog?.();
@@ -267,7 +268,7 @@ export function useGitCommitController({
     } finally {
       setPullLoading(false);
     }
-  }, [activeWorkspace, pullLoading, refreshGitLog, refreshGitStatus]);
+  }, [activeWorkspace, gitStatus.branchName, pullLoading, refreshGitLog, refreshGitStatus]);
 
   const handlePush = useCallback(async () => {
     if (!activeWorkspace || pushLoading) {
@@ -276,7 +277,7 @@ export function useGitCommitController({
     setPushLoading(true);
     setPushError(null);
     try {
-      await pushGit(activeWorkspace.id);
+      await pushGit(activeWorkspace.id, gitStatus.branchName);
       setPullError(null);
       refreshGitStatus();
       refreshGitLog?.();
@@ -285,7 +286,7 @@ export function useGitCommitController({
     } finally {
       setPushLoading(false);
     }
-  }, [activeWorkspace, pushLoading, refreshGitLog, refreshGitStatus]);
+  }, [activeWorkspace, gitStatus.branchName, pushLoading, refreshGitLog, refreshGitStatus]);
 
   const handleFetch = useCallback(async () => {
     if (!activeWorkspace || fetchLoading) {

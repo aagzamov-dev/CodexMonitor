@@ -40,6 +40,22 @@ const makeOptions = (
 });
 
 describe("useQueuedSend", () => {
+  it("drops a delayed local send after switching to a remote with the same workspace ID", async () => {
+    let connected = () => {};
+    const options = makeOptions({
+      activeWorkspace: { ...workspace, connected: false },
+      connectWorkspace: () => new Promise<void>(resolve => { connected = resolve; }),
+    });
+    const local = renderHook(() => useQueuedSend(options));
+    const pending = local.result.current.handleSend("local only");
+    local.unmount();
+    const remote = renderHook(() => useQueuedSend({ ...options, activeWorkspace: workspace }));
+    connected();
+    await pending;
+    expect(options.sendUserMessage).not.toHaveBeenCalled();
+    remote.unmount();
+  });
+
   it("sends queued messages one at a time after processing completes", async () => {
     const options = makeOptions();
     const { result, rerender } = renderHook(

@@ -19,6 +19,8 @@ export function useGitDiffs(
   files: GitFileStatus[],
   enabled: boolean,
   ignoreWhitespaceChanges: boolean,
+  path?: string,
+  section?: string,
 ) {
   const [state, setState] = useState<GitDiffState>(emptyState);
   const requestIdRef = useRef(0);
@@ -37,18 +39,19 @@ export function useGitDiffs(
     [files],
   );
 
+  const scope = JSON.stringify([ignoreWhitespaceChanges, path, section]);
   const refresh = useCallback(async () => {
     if (!activeWorkspace) {
       setState(emptyState);
       return;
     }
     const workspaceId = activeWorkspace.id;
-    const cacheKey = `${workspaceId}|ignoreWhitespaceChanges:${ignoreWhitespaceChanges ? "1" : "0"}`;
+    const cacheKey = `${workspaceId}|${scope}`;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
     try {
-      const diffs = await getGitDiffs(workspaceId);
+      const diffs = path ? await getGitDiffs(workspaceId, path, section) : await getGitDiffs(workspaceId);
       if (
         requestIdRef.current !== requestId ||
         cacheKeyRef.current !== cacheKey
@@ -56,7 +59,7 @@ export function useGitDiffs(
         return;
       }
       setState({ diffs, isLoading: false, error: null });
-      cachedDiffsRef.current.set(cacheKey, diffs);
+      if (!path) cachedDiffsRef.current.set(cacheKey, diffs);
     } catch (error) {
       console.error("Failed to load git diffs", error);
       if (
@@ -71,12 +74,12 @@ export function useGitDiffs(
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [activeWorkspace, ignoreWhitespaceChanges]);
+  }, [activeWorkspace, path, section, scope]);
 
   useEffect(() => {
     const workspaceId = activeWorkspace?.id ?? null;
     const nextCacheKey = workspaceId
-      ? `${workspaceId}|ignoreWhitespaceChanges:${ignoreWhitespaceChanges ? "1" : "0"}`
+      ? `${workspaceId}|${scope}`
       : null;
     if (cacheKeyRef.current !== nextCacheKey) {
       cacheKeyRef.current = nextCacheKey;
@@ -92,7 +95,7 @@ export function useGitDiffs(
         error: null,
       });
     }
-  }, [activeWorkspace?.id, ignoreWhitespaceChanges]);
+  }, [activeWorkspace?.id, scope]);
 
   useEffect(() => {
     if (!enabled) {

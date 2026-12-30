@@ -5,6 +5,7 @@ import type {
   GitHubPullRequestDiff,
   WorkspaceInfo,
 } from "../../../types";
+import { pairedHost } from "@services/pairedHost";
 import { useGitStatus } from "../../git/hooks/useGitStatus";
 import { useGitDiffs } from "../../git/hooks/useGitDiffs";
 import { useGitLog } from "../../git/hooks/useGitLog";
@@ -42,6 +43,7 @@ export function useGitPanelController({
   prDiffsError: string | null;
 }) {
   const [centerMode, setCenterMode] = useState<"chat" | "diff">("chat");
+  const [selectedSection, setSelectedSection] = useState<"staged" | "unstaged">("unstaged");
   const [selectedDiffPath, setSelectedDiffPath] = useState<string | null>(null);
   const [diffScrollRequestId, setDiffScrollRequestId] = useState(0);
   const pendingDiffScrollRef = useRef(false);
@@ -129,6 +131,22 @@ export function useGitPanelController({
   const shouldLoadGitLog =
     Boolean(activeWorkspace) && (gitPanelMode === "log" || diffUiVisible);
 
+  // Only fetch one paired patch. A project switch or commit may remove the
+  // selected file while the diff viewer is still open.
+  const remotePath = pairedHost && (
+    gitStatus.files.some(file => file.path === selectedDiffPath)
+      ? selectedDiffPath
+      : gitStatus.files[0]?.path
+  );
+  const staged = pairedHost && gitStatus.stagedFiles.find(file => file.path === remotePath);
+  const unstaged = pairedHost && gitStatus.unstagedFiles.find(file => file.path === remotePath);
+  const showIndex = staged && (selectedSection === "staged" || !unstaged);
+  const remoteFile = showIndex ? staged : unstaged;
+  const remoteSection = showIndex ? "staged" : unstaged?.status === "?" ? "new" : "unstaged";
+  const showRemoteDiff = Boolean(
+    remoteFile && diffSource === "local" && (centerMode === "diff" || splitChatDiffView),
+  );
+
   const {
     diffs: gitDiffs,
     isLoading: isDiffLoading,
@@ -136,9 +154,11 @@ export function useGitPanelController({
     refresh: refreshGitDiffs,
   } = useGitDiffs(
     activeWorkspace,
-    gitStatus.files,
-    shouldLoadLocalDiffs,
+    pairedHost ? (remoteFile ? [remoteFile] : []) : gitStatus.files,
+    pairedHost ? showRemoteDiff : shouldLoadLocalDiffs,
     gitDiffIgnoreWhitespaceChanges,
+    remoteFile?.path,
+    pairedHost ? remoteSection : undefined,
   );
 
   useEffect(() => {
@@ -207,7 +227,8 @@ export function useGitPanelController({
         : diffError;
 
   const handleSelectDiff = useCallback(
-    (path: string) => {
+    (path: string, section: "staged" | "unstaged" = "unstaged") => {
+      setSelectedSection(section);
       setSelectedDiffPath(path);
       pendingDiffScrollRef.current = true;
       setCenterMode("diff");
@@ -243,7 +264,8 @@ export function useGitPanelController({
   }, []);
 
   const handleSelectPerFileDiff = useCallback(
-    (path: string) => {
+    (path: string, section: "staged" | "unstaged" = "unstaged") => {
+      setSelectedSection(section);
       setSelectedDiffPath(path);
       pendingDiffScrollRef.current = true;
       setCenterMode("diff");

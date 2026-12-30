@@ -12,23 +12,27 @@ import type { MouseEvent, RefObject } from "react";
 import { ChevronDown, FolderOpen, SquarePen } from "lucide-react";
 import { SidebarBottomRail } from "./SidebarBottomRail";
 import { SidebarHeader } from "./SidebarHeader";
+import { SidebarMachineSelector, type SidebarMachineSelectorProps } from "./SidebarMachineSelector";
 import { SidebarSearchBar } from "./SidebarSearchBar";
 import { SidebarThreadsOnlySection } from "./SidebarThreadsOnlySection";
+import { WorkspaceGroup } from "./WorkspaceGroup";
 import { SidebarWorkspaceGroups } from "./SidebarWorkspaceGroups";
 import { PinnedThreadList } from "./PinnedThreadList";
+import { ThreadListExpandButton } from "./ThreadList";
 import {
   countRootRows,
   splitRowsByRoot,
   threadMatchesQuery,
   workspaceMatchesQuery,
 } from "./threadSearchUtils";
-import type {
-  FlatThreadRootGroup,
-  FlatThreadRow,
-  SidebarOverlayMenuAnchor,
-  SidebarWorkspaceAddMenuAnchor,
-  ThreadBucket,
-  WorkspaceGroupSection,
+import {
+  THREAD_PREVIEW_ROOT_COUNT,
+  type FlatThreadRootGroup,
+  type FlatThreadRow,
+  type SidebarOverlayMenuAnchor,
+  type SidebarWorkspaceAddMenuAnchor,
+  type ThreadBucket,
+  type WorkspaceGroupSection,
 } from "./sidebarTypes";
 import { useCollapsedGroups } from "../hooks/useCollapsedGroups";
 import { useMenuController } from "../hooks/useMenuController";
@@ -39,6 +43,13 @@ import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
 import { getUsageLabels } from "../utils/usageLabels";
 import { formatRelativeTimeShort } from "../../../utils/time";
 import type { ThreadStatusById } from "../../../utils/threadStatus";
+
+const NON_PROJECT_GROUP = "codexmonitor.non-project-chats";
+
+function isChatFolder(workspace: WorkspaceInfo) {
+  return !workspace.codexProject && !workspace.parentId &&
+    /\/Documents\/Codex\/\d{4}-\d{2}-\d{2}\/[^/]+\/?$/i.test(workspace.path.replace(/\\/g, "/"));
+}
 
 const COLLAPSED_GROUPS_STORAGE_KEY = "codexmonitor.collapsedGroups";
 const UNGROUPED_COLLAPSE_ID = "__ungrouped__";
@@ -97,6 +108,7 @@ function groupFlatThreadRowsByTimeBucket(
 }
 
 type SidebarProps = {
+  machineSelector?: SidebarMachineSelectorProps;
   workspaces: WorkspaceInfo[];
   groupedWorkspaces: WorkspaceGroupSection[];
   hasWorkspaceGroups: boolean;
@@ -124,7 +136,7 @@ type SidebarProps = {
   onSwitchAccount: () => void;
   onCancelSwitchAccount: () => void;
   accountSwitching: boolean;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: "shortcuts" | "about") => void;
   onOpenDebug: () => void;
   showDebugButton: boolean;
   onAddWorkspace: () => void;
@@ -158,6 +170,7 @@ type SidebarProps = {
 };
 
 export const Sidebar = memo(function Sidebar({
+  machineSelector,
   workspaces,
   groupedWorkspaces,
   hasWorkspaceGroups,
@@ -180,7 +193,6 @@ export const Sidebar = memo(function Sidebar({
   activeThreadId,
   userInputRequests = [],
   accountRateLimits,
-  usageShowRemaining,
   accountInfo,
   onSwitchAccount,
   onCancelSwitchAccount,
@@ -220,6 +232,7 @@ export const Sidebar = memo(function Sidebar({
   const [expandedWorkspaces, setExpandedWorkspaces] = useState(
     new Set<string>(),
   );
+  const [nonProjectChatsExpanded, setNonProjectChatsExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [addMenuAnchor, setAddMenuAnchor] =
@@ -256,11 +269,9 @@ export const Sidebar = memo(function Sidebar({
   const {
     sessionPercent,
     weeklyPercent,
-    sessionResetLabel,
-    weeklyResetLabel,
     creditsLabel,
     showWeekly,
-  } = getUsageLabels(accountRateLimits, usageShowRemaining);
+  } = getUsageLabels(accountRateLimits, true);
   const debouncedQuery = useDebouncedValue(searchQuery, 150);
   const normalizedQuery = debouncedQuery.trim().toLowerCase();
   const isSearchActive = Boolean(normalizedQuery);
@@ -601,14 +612,11 @@ export const Sidebar = memo(function Sidebar({
   }, [filteredGroupedWorkspaces, threadListOrganizeMode, workspaceActivityById]);
 
   const flatThreadRootGroups = useMemo(() => {
-    if (threadListOrganizeMode !== "threads_only") {
-      return [] as FlatThreadRootGroup[];
-    }
-
     const rootGroups: FlatThreadRootGroup[] = [];
 
     filteredGroupedWorkspaces.forEach((group) => {
       group.workspaces.forEach((workspace) => {
+        if (threadListOrganizeMode !== "threads_only" && !isChatFolder(workspace)) return;
         const threads = threadsByWorkspace[workspace.id] ?? [];
         if (!threads.length) {
           return;
@@ -669,19 +677,30 @@ export const Sidebar = memo(function Sidebar({
     threadListOrganizeMode,
     threadsByWorkspace,
   ]);
-  const flatThreadRows = useMemo(
-    () => flatThreadRootGroups.flatMap((group) => group.rows),
-    [flatThreadRootGroups],
-  );
+  const isThreadsOnlyMode = threadListOrganizeMode === "threads_only";
+  const showAllNonProjectChats = nonProjectChatsExpanded || isSearchActive;
+  const nonProjectChatRows = useMemo(() => {
+    if (isThreadsOnlyMode) {
+      return [];
+    }
+    const visibleGroups = showAllNonProjectChats
+      ? flatThreadRootGroups
+      : flatThreadRootGroups.slice(0, THREAD_PREVIEW_ROOT_COUNT);
+    return visibleGroups.flatMap((group) => group.rows);
+  }, [flatThreadRootGroups, isThreadsOnlyMode, showAllNonProjectChats]);
   const threadBuckets = useMemo(
-    () => groupFlatThreadRowsByTimeBucket(flatThreadRootGroups, Date.now()),
-    [flatThreadRootGroups],
+    () =>
+      isThreadsOnlyMode ? groupFlatThreadRowsByTimeBucket(flatThreadRootGroups, Date.now()) : [],
+    [flatThreadRootGroups, isThreadsOnlyMode],
   );
+  const showNonProjectExpandButton = !isSearchActive &&
+    (nonProjectChatsExpanded || flatThreadRootGroups.length > THREAD_PREVIEW_ROOT_COUNT);
 
   const scrollFadeDeps = useMemo(
     () => [
       sortedGroupedWorkspaces,
-      flatThreadRows,
+      nonProjectChatRows,
+      threadBuckets,
       threadsByWorkspace,
       expandedWorkspaces,
       normalizedQuery,
@@ -689,7 +708,8 @@ export const Sidebar = memo(function Sidebar({
     ],
     [
       sortedGroupedWorkspaces,
-      flatThreadRows,
+      nonProjectChatRows,
+      threadBuckets,
       threadsByWorkspace,
       expandedWorkspaces,
       normalizedQuery,
@@ -702,7 +722,7 @@ export const Sidebar = memo(function Sidebar({
   const workspaceNameById = useMemo(() => {
     const byId = new Map<string, string>();
     workspaces.forEach((workspace) => {
-      byId.set(workspace.id, workspace.name);
+      if (!isChatFolder(workspace)) byId.set(workspace.id, workspace.name);
     });
     return byId;
   }, [workspaces]);
@@ -711,11 +731,15 @@ export const Sidebar = memo(function Sidebar({
     [workspaceNameById],
   );
 
-  const groupedWorkspacesForRender =
+  const orderedGroups =
     threadListOrganizeMode === "by_project_activity"
       ? sortedGroupedWorkspaces
       : filteredGroupedWorkspaces;
-  const isThreadsOnlyMode = threadListOrganizeMode === "threads_only";
+  const groupedWorkspacesForRender = useMemo(() => orderedGroups.map(group => ({
+    ...group,
+    workspaces: group.workspaces.filter(workspace => !isChatFolder(workspace)),
+  })).filter(group => group.workspaces.length > 0), [orderedGroups]);
+  const projectChoices = workspaces.filter(workspace => !isChatFolder(workspace));
 
   const handleAllThreadsAddMenuToggle = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
@@ -811,8 +835,8 @@ export const Sidebar = memo(function Sidebar({
   }, [cloneChildIds, groupedWorkspacesForRender]);
 
   const chatWorkspace = activeWorkspaceId
-    ? workspaces.find((workspace) => workspace.id === activeWorkspaceId)
-    : workspaces.length === 1 ? workspaces[0] : null;
+    ? projectChoices.find((workspace) => workspace.id === activeWorkspaceId)
+    : projectChoices.length === 1 ? projectChoices[0] : null;
 
   const handleToggleExpanded = useCallback((workspaceId: string) => {
     setExpandedWorkspaces((prev) => {
@@ -892,7 +916,7 @@ export const Sidebar = memo(function Sidebar({
             <SquarePen size={16} aria-hidden />
             New chat
           </button>
-        ) : workspaces.length > 0 ? (
+        ) : projectChoices.length > 0 ? (
           <label className="project-new-chat">
             <SquarePen size={16} aria-hidden />
             New chat
@@ -906,7 +930,7 @@ export const Sidebar = memo(function Sidebar({
               }}
             >
               <option value="" disabled>Choose a project</option>
-              {workspaces.map((item) => (
+              {projectChoices.map((item) => (
                 <option key={item.id} value={item.id} disabled={deletingWorktreeIds.has(item.id)}>
                   {item.name} · {item.path}
                 </option>
@@ -915,6 +939,7 @@ export const Sidebar = memo(function Sidebar({
           </label>
         ) : null}
       </div>
+      {machineSelector && <SidebarMachineSelector {...machineSelector} />}
       <SidebarHeader
         onSelectHome={onSelectHome}
         onAddWorkspace={onAddWorkspace}
@@ -981,7 +1006,7 @@ export const Sidebar = memo(function Sidebar({
             </div>
           )}
           {isThreadsOnlyMode
-            ? groupedWorkspacesForRender.length > 0 && (
+            ? orderedGroups.length > 0 && (
                 <SidebarThreadsOnlySection
                   threadBuckets={threadBuckets}
                   activeWorkspaceId={activeWorkspaceId}
@@ -1054,7 +1079,35 @@ export const Sidebar = memo(function Sidebar({
                   onToggleAddMenu={setAddMenuAnchor}
                 />
               )}
-          {!groupedWorkspacesForRender.length && (
+          {nonProjectChatRows.length > 0 && (
+            <WorkspaceGroup
+              name="Non-Project Chats"
+              toggleId={NON_PROJECT_GROUP}
+              showHeader
+              isCollapsed={collapsedGroups.has(NON_PROJECT_GROUP)}
+              onToggleCollapse={toggleGroupCollapse}
+            >
+              <PinnedThreadList
+                rows={nonProjectChatRows}
+                activeWorkspaceId={activeWorkspaceId}
+                activeThreadId={activeThreadId}
+                threadStatusById={threadStatusById}
+                pendingUserInputKeys={pendingUserInputKeys}
+                getThreadTime={getThreadTime}
+                getThreadArgsBadge={getThreadArgsBadge}
+                isThreadPinned={isThreadPinned}
+                onSelectThread={onSelectThread}
+                onShowThreadMenu={showThreadMenu}
+              />
+              {showNonProjectExpandButton && (
+                <ThreadListExpandButton
+                  isExpanded={nonProjectChatsExpanded}
+                  onToggle={() => setNonProjectChatsExpanded((expanded) => !expanded)}
+                />
+              )}
+            </WorkspaceGroup>
+          )}
+          {!orderedGroups.length && (
             <div className="empty">
               {isSearchActive
                 ? "No conversations match your search."
@@ -1063,7 +1116,7 @@ export const Sidebar = memo(function Sidebar({
           )}
           {isThreadsOnlyMode &&
             groupedWorkspacesForRender.length > 0 &&
-            flatThreadRows.length === 0 &&
+            threadBuckets.length === 0 &&
             pinnedThreadRows.length === 0 && (
               <div className="empty">No conversations yet.</div>
             )}
@@ -1072,8 +1125,10 @@ export const Sidebar = memo(function Sidebar({
       <SidebarBottomRail
         sessionPercent={sessionPercent}
         weeklyPercent={weeklyPercent}
-        sessionResetLabel={sessionResetLabel}
-        weeklyResetLabel={weeklyResetLabel}
+        primary={accountRateLimits?.primary}
+        secondary={accountRateLimits?.secondary}
+        plan={accountInfo?.planType ?? accountRateLimits?.planType}
+        displayName={accountInfo?.name}
         creditsLabel={creditsLabel}
         showWeekly={showWeekly}
         onOpenSettings={onOpenSettings}
