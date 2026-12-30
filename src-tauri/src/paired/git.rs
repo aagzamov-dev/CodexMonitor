@@ -29,10 +29,11 @@ sys.stdout.buffer.write(data)
 
 // Keep the repository root and count pass in one request. The suffix protects
 // root paths that end in a newline from command substitution's newline removal.
-const NEW_STATS: &str = r#"root=$(git rev-parse --show-toplevel && printf .) || exit 1
+const REPO_ROOT: &str = r#"root=$(git rev-parse --show-toplevel && printf .) || exit 1
 root=${root%.}
 cd "${root%?}" || exit 1
-if command -v python3 >/dev/null 2>&1; then
+"#;
+const NEW_STATS: &str = r#"if command -v python3 >/dev/null 2>&1; then
   exec python3 -I -B -c "$1" "$2"
 fi
 (git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z || printf '\0') |
@@ -50,7 +51,7 @@ fn path_output(op: &str) -> bool {
 }
 
 fn output_cap(op: &str) -> usize {
-    if path_output(op) {
+    if path_output(op) || op == "snapshot" {
         PATH_OUTPUT_CAP
     } else {
         CAP
@@ -394,6 +395,20 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
         "pull" => &["pull","--autostash","--no-edit"],
         "create" => &["switch","--no-track","-c",branch_name(value)?],
         "checkout" => &["switch","--no-guess","--",branch_name(value)?],
+        "snapshot" => {
+            if !value.is_empty() && (value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit())) {
+                return Err("Invalid Git snapshot fingerprint".into());
+            }
+            let mut req = git_request(cwd, &[], false, false);
+            let script = r#"if command -v python3 >/dev/null 2>&1; then
+  exec python3 -I -B -c "$1" "$2" "$3"
+fi
+exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-renames -b -z --untracked-files=all"#;
+            req["command"] = json!(["sh", "-c", format!("{REPO_ROOT}{script}"), "_",
+                COUNT_NEW_FILES, MAX_LIST_BYTES.to_string(), value]);
+            req["outputBytesCap"] = json!(PATH_OUTPUT_CAP);
+            return Ok(req);
+        }
         "status" => &[
             "status",
             "--porcelain=v1",
@@ -437,7 +452,7 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
             req["command"] = json!([
                 "sh",
                 "-c",
-                NEW_STATS,
+                format!("{REPO_ROOT}{NEW_STATS}"),
                 "_",
                 COUNT_NEW_FILES,
                 MAX_LIST_BYTES.to_string()
@@ -517,7 +532,7 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
     if output.len() >= output_cap(op) {
         return Err(limit_error.into());
     }
-    if !path_output(op) {
+    if !path_output(op) && op != "snapshot" {
         return Ok(output.to_owned());
     }
     let rows = if let Some(encoded) = output.strip_prefix("gzip:") {
@@ -535,6 +550,9 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
     } else {
         output.to_owned()
     };
+    if op == "snapshot" && (rows == "same" || rows.starts_with('[')) {
+        return Ok(rows);
+    }
     if !rows.is_empty() && !rows.ends_with('\0') {
         return Err(limit_error.into());
     }
@@ -544,6 +562,22 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_is_read_only_and_only_accepts_fingerprints() {
+        let fingerprint = "a".repeat(64);
+        let req = request("/repo", "snapshot", Some(&fingerprint)).unwrap();
+        assert_eq!(req["sandboxPolicy"]["type"], "readOnly");
+        assert_eq!(
+            req["command"].as_array().unwrap().last().unwrap(),
+            &fingerprint
+        );
+        assert!(request("/repo", "snapshot", Some("--help")).is_err());
+        assert_eq!(
+            output("snapshot", json!({"exitCode":0,"stdout":"same"})).unwrap(),
+            "same"
+        );
+    }
 
     #[test]
     fn compressed_status_requires_a_complete_stream() {

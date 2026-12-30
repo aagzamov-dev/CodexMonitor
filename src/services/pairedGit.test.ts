@@ -16,7 +16,7 @@ it("marks the checked out remote worktree", () => {
 
 it("uses real counts for each side, including new and binary files", async () => {
   const output: Record<string,string> = {
-    status:"## main\0MM hello world\0?? new\0 M binary\0",
+    snapshot:"## main\0MM hello world\0?? new\0 M binary\0",
     stagedStats:"2\t1\thello world\0",
     stats:"3\t2\thello world\0-\t-\tbinary\0",
     newStats:"4\t0\t\0/dev/null\0new\0",
@@ -55,4 +55,45 @@ it("routes remote branch changes and network operations without mixing arguments
   ]) {
     expect(await pairedGit(command, "/repo", run, { name: "feature/one", branch: "main" })).toBe(expected);
   }
+});
+
+it("polls a paired folder once and reuses its exact file lists until it changes", async () => {
+  const calls: unknown[] = [];
+  const id = "a".repeat(64);
+  const rows = "## topic\0MM edit\0?? first\tfile\0?? image\0";
+  const responses = [
+    JSON.stringify([id, rows, "1\t2\tedit\0", "2\t1\tedit\0", [4, -1]]),
+    "same",
+    JSON.stringify(["b".repeat(64), rows, "", "", [5, -1]]),
+    "same",
+  ];
+  const run = async (op: string, value?: string) => {
+    calls.push([op, value]);
+    return responses.shift()!;
+  };
+  const first = await pairedGit("get_git_status", "/many", run);
+  expect(first).toMatchObject({
+    totalAdditions: 7, totalDeletions: 3,
+    unstagedFiles: [{ additions: 2 }, { path: "first\tfile", additions: 4 }, { isBinary: true }],
+  });
+  expect(await pairedGit("get_git_status", "/many", run)).toBe(first);
+  expect(await pairedGit("get_git_status", "/many", run)).toMatchObject({ totalAdditions: 5 });
+  await expect(pairedGit("get_git_status", "/other", run)).rejects.toThrow();
+  expect(calls).toEqual([["snapshot", undefined], ["snapshot", id], ["snapshot", id], ["snapshot", undefined]]);
+});
+
+it("rejects partial counts instead of showing missing files as zero", async () => {
+  const partial = JSON.stringify(["a".repeat(64), "## main\0?? x\0", "", "", []]);
+  await expect(pairedGit("get_git_status", "/partial", async () => partial)).rejects.toThrow();
+});
+
+it("matches compact staged and working counts to the right paths", async () => {
+  const rows = "## main\0A  a\0 M b\0MM c\0?? d\0";
+  const raw = JSON.stringify(["f".repeat(64), rows,
+    [[1, 0], null, [-1, -1], null], [null, [0, 3], [2, 1], null], [4]]);
+  expect(await pairedGit("get_git_status", "/compact", async () => raw)).toMatchObject({
+    totalAdditions: 7, totalDeletions: 4,
+    stagedFiles: [{path:"a", additions:1}, {path:"c", isBinary:true}],
+    unstagedFiles: [{path:"b", deletions:3}, {path:"c", additions:2}, {path:"d", additions:4}],
+  });
 });

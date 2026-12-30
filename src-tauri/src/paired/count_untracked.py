@@ -1,5 +1,10 @@
+import base64
+import gzip
+import hashlib
+import json
 import os
 import stat
+import struct
 import subprocess
 import sys
 
@@ -12,6 +17,19 @@ def config(*args):
     if result.returncode not in (0, 1):
         sys.exit(result.returncode)
     return result.stdout
+
+def git_output(*args, input=None, limit=None):
+    command = git + list(args)
+    if limit is None:
+        return subprocess.check_output(command, input=input)
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+        output = child.stdout.read(limit)
+        if len(output) >= limit:
+            child.terminate()
+            sys.exit(limit_error)
+        if child.wait():
+            sys.exit(child.returncode)
+    return output
 
 def text_stat(count):
     return str(count).encode() + b"\t0"
@@ -62,37 +80,23 @@ def count_file(path, binary, big_file_threshold):
     finally:
         os.close(directory)
 
-def main():
-    with subprocess.Popen(
-        git + ["ls-files", "--others", "--exclude-standard", "-z"],
-        stdout=subprocess.PIPE,
-    ) as files:
-        paths = files.stdout.read(cap)
-        if len(paths) >= cap:
-            files.terminate()
-            sys.exit(limit_error)
-        if files.wait() != 0:
-            sys.exit(files.returncode)
-    if not paths:
-        return
-
+def count_settings(paths):
     threshold = int(config("--type=int", "--get", "core.bigFileThreshold") or 512 * 1024 * 1024)
+    driver_config = config("--null", "--get-regexp", r"^diff\..*\.binary$")
     drivers = {}
-    for entry in config("--null", "--get-regexp", r"^diff\..*\.binary$").split(b"\0"):
+    for entry in driver_config.split(b"\0")[:-1]:
         key, sep, value = entry.partition(b"\n")
         drivers[key] = value.lower() if sep else b"true"
-    attributes = subprocess.run(
-        git + ["check-attr", "--stdin", "-z", "diff", "working-tree-encoding", "filter"],
-        input=paths,
-        stdout=subprocess.PIPE,
-        check=True,
-    ).stdout.split(b"\0")[:-1]
-    stdout = sys.stdout.buffer
-    total = 0
-    for index in range(0, len(attributes), 9):
-        path, _, diff, _, _, encoding, _, _, clean_filter = attributes[index:index + 9]
-        if path.endswith(b"/"):
-            continue
+    attributes = git_output(
+        "check-attr", "--stdin", "-z", "diff", "working-tree-encoding", "filter", input=paths,
+    )
+    return threshold, driver_config, drivers, attributes
+
+def path_settings(attributes, drivers):
+    fields = attributes.split(b"\0")[:-1]
+    no_value = (b"unspecified", b"unset", b"set")
+    for index in range(0, len(fields), 9):
+        path, _, diff, _, _, encoding, _, _, clean_filter = fields[index:index + 9]
         custom = False
         if diff == b"set":
             binary = False
@@ -106,8 +110,21 @@ def main():
                 binary = driver in (b"true", b"yes", b"on", b"1")
                 custom = not binary and driver not in (b"false", b"no", b"off", b"0", b"")
         # Git applies worktree encodings and clean filters even with --no-textconv.
-        no_value = (b"unspecified", b"unset", b"set")
-        if custom or encoding not in no_value or clean_filter not in no_value:
+        filtered = clean_filter not in no_value
+        yield path, binary, custom or encoding not in no_value or filtered, filtered
+
+def main():
+    paths = git_output("ls-files", "--others", "--exclude-standard", "-z", limit=cap)
+    if not paths:
+        return
+
+    threshold, _, drivers, attributes = count_settings(paths)
+    stdout = sys.stdout.buffer
+    total = 0
+    for path, binary, convert, _ in path_settings(attributes, drivers):
+        if path.endswith(b"/"):
+            continue
+        if convert:
             counts = converted_stat(path)
         else:
             counts = count_file(path, binary, threshold)
@@ -117,9 +134,110 @@ def main():
             sys.exit(limit_error)
         stdout.write(row)
 
+def numstat(*args):
+    return git_output(
+        "--no-pager", "diff", *args, "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--no-relative", "--numstat", "-z", "--", limit=cap,
+    ).decode("utf-8")
+
+def pack(data):
+    if len(data) <= 8192:
+        return data
+    return b"gzip:" + base64.b64encode(gzip.compress(data, compresslevel=9))
+
+def compact_stats(raw, rows):
+    # Align large numstats to the porcelain list by path, independent of Git's sort order.
+    if len(raw) <= 8192:
+        return raw
+    counts = {}
+    for entry in raw.split("\0")[:-1]:
+        added, deleted, path = entry.split("\t", 2)
+        counts[path] = [-1, -1] if added == "-" else [int(added), int(deleted)]
+    return [counts.get(row[3:].decode("utf-8")) for row in rows]
+
+def snapshot(previous):
+    status_data = git_output(
+        "status", "--porcelain=v1", "--no-renames", "-b", "-z", "--untracked-files=all", limit=cap,
+    )
+    status = status_data.decode("utf-8")
+    rows = status_data.split(b"\0")[1:-1]
+    tracked = [row for row in rows if not row.startswith(b"?? ")]
+    staged = numstat("--cached") if any(row[:1] != b" " for row in tracked) else ""
+    work = numstat() if any(row[1:2] != b" " for row in tracked) else ""
+    paths = [row[3:] for row in rows if row.startswith(b"?? ")]
+
+    fingerprint = hashlib.sha256()
+    for field in (status_data, staged.encode("utf-8"), work.encode("utf-8")):
+        fingerprint.update(struct.pack(">Q", len(field)))
+        fingerprint.update(field)
+
+    settings = []
+    filtered_counts = {}
+    if paths:
+        threshold, driver_config, drivers, attributes = count_settings(b"\0".join(paths) + b"\0")
+        conversion_config = config(
+            "--null", "--get-regexp",
+            r"^(filter\.|core\.(autocrlf|eol|safecrlf|checkroundtripencoding)$)",
+        )
+        for field in (str(threshold).encode(), driver_config, attributes, conversion_config):
+            fingerprint.update(struct.pack(">Q", len(field)))
+            fingerprint.update(field)
+
+        metadata = struct.Struct(">QQQQqq")
+        settings = list(path_settings(attributes, drivers))
+        if [path for path, _, _, _ in settings] != paths:
+            sys.exit("Unexpected Git attributes output")
+        for path, _, _, filtered in settings:
+            info = os.lstat(path.rstrip(b"/"))
+            fingerprint.update(metadata.pack(
+                info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns,
+            ))
+            # Clean filters can depend on files or state outside the worktree path.
+            if filtered and not path.endswith(b"/"):
+                counts = converted_stat(path)
+                filtered_counts[path] = counts
+                fingerprint.update(struct.pack(">Q", len(counts)))
+                fingerprint.update(counts)
+
+    digest = fingerprint.hexdigest()
+    if digest == previous:
+        sys.stdout.buffer.write(b"same")
+        return
+
+    additions = []
+    for path, binary, convert, _ in settings:
+        if path.endswith(b"/"):
+            additions.append(0)
+            continue
+        if path in filtered_counts:
+            counts = filtered_counts[path]
+        elif convert:
+            counts = converted_stat(path)
+        else:
+            counts = count_file(path, binary, threshold)
+        added = counts.split(b"\t", 1)[0]
+        additions.append(-1 if added == b"-" else int(added))
+
+    snapshot_data = [digest, status, compact_stats(staged, rows), compact_stats(work, rows), additions]
+    data = json.dumps(snapshot_data, ensure_ascii=False, separators=(",", ":"))
+    data = data.encode("utf-8")
+    # Preserve separate list limits for unusually large combined results.
+    wire_limit = min(cap, 512 * 1024)
+    data = pack(data) if len(data) < cap else None
+    if data is None or len(data) >= wire_limit:
+        data = pack(status_data)
+    if len(data) >= wire_limit:
+        sys.exit(limit_error)
+    sys.stdout.buffer.write(data)
+
 try:
-    main()
+    if len(sys.argv) > 2:
+        snapshot(sys.argv[2])
+    else:
+        main()
 except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)
 except OSError as error:
     sys.exit(str(error))
+except UnicodeDecodeError:
+    sys.exit("Remote Git output is not valid UTF-8")

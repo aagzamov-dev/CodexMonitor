@@ -15,7 +15,7 @@ it("routes shared components to their paired window without touching local works
       return {data:[{id:"chat",cwd:"/remote/only"}]};
     }
     if (command === "paired_git") {
-      if (args.operation === "status") return "## main\0 M readme\0";
+      if (args.operation === "snapshot") return "## main\0 M readme\0";
       if (args.operation === "stats") return "3\t1\treadme\0";
       if (args.operation === "stage") return "";
       if (args.operation === "worktree") return "/remote/linked";
@@ -26,7 +26,7 @@ it("routes shared components to their paired window without touching local works
   const [project] = await listWorkspaces();
   expect(project.path).toBe("/remote/only");
   expect((await getGitStatus(project.id)).unstagedFiles[0]).toMatchObject({path:"readme", additions:3, deletions:1});
-  expect(native).toHaveBeenCalledWith("paired_git", {environmentId:"office",cwd:"/remote/only",operation:"status"});
+  expect(native).toHaveBeenCalledWith("paired_git", {environmentId:"office",cwd:"/remote/only",operation:"snapshot"});
   await stageGitFile(project.id, "readme");
   expect(native).toHaveBeenCalledWith("paired_git", {environmentId:"office", cwd:"/remote/only", operation:"stage", value:"readme"});
   expect(native.mock.calls.some(([command]) => command === "stage_git_file")).toBe(false);

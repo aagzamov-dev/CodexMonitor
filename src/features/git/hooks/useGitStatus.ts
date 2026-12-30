@@ -24,6 +24,7 @@ const emptyStatus: GitStatusState = {
 };
 
 function sameFiles(previous: GitFileStatus[], next: GitFileStatus[]) {
+  if (previous === next) return true;
   return previous.length === next.length && previous.every((file, i) => {
     const other = next[i];
     return file.path === other.path && file.status === other.status &&

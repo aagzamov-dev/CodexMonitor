@@ -3,7 +3,21 @@ import type { GitFileStatus, GitWorktreeInfo } from "@/types";
 type Counts = Pick<GitFileStatus, "additions" | "deletions" | "isBinary">;
 const empty = { additions: 0, deletions: 0 };
 
-function parseStats(raw: string) {
+function parseStats(raw: string | unknown[], records: string[]) {
+  if (Array.isArray(raw)) {
+    if (raw.length !== records.length - 1) throw new Error("Incomplete Git counts");
+    const counts = new Map<string, Counts>();
+    raw.forEach((pair, index) => {
+      if (pair === null) return;
+      if (!Array.isArray(pair) || pair.length !== 2 ||
+          !pair.every(value => Number.isSafeInteger(value) && value >= -1) ||
+          (pair[0] === -1) !== (pair[1] === -1)) throw new Error("Invalid Git counts");
+      counts.set(records[index].slice(3), pair[0] === -1
+        ? { ...empty, isBinary: true }
+        : { additions: pair[0], deletions: pair[1] });
+    });
+    return counts;
+  }
   const counts = new Map<string, Counts>();
   const fields = raw.split("\0");
   for (let i = 0; i < fields.length; i++) {
@@ -18,14 +32,15 @@ function parseStats(raw: string) {
   return counts;
 }
 
-export function pairedStatus(output: string, staged = "", worktree = "") {
+export function pairedStatus(output: string, staged: string | unknown[] = "", worktree: string | unknown[] = "", untracked?: number[]) {
   const [header, ...records] = output.split("\0");
   const branchName = header.replace(/^## (?:No commits yet on |Initial commit on )?/, "").split("...")[0];
   const stagedFiles: GitFileStatus[] = [];
   const unstagedFiles: GitFileStatus[] = [];
   const files: GitFileStatus[] = [];
-  const indexCounts = parseStats(staged);
-  const workCounts = parseStats(worktree);
+  const indexCounts = parseStats(staged, records);
+  const workCounts = parseStats(worktree, records);
+  let nextNew = 0;
   let totalAdditions = 0;
   let totalDeletions = 0;
   for (let i = 0; i < records.length; i++) {
@@ -35,7 +50,12 @@ export function pairedStatus(output: string, staged = "", worktree = "") {
     const path = row.slice(3);
     if ("RC".includes(index) || "RC".includes(work)) i++;
     const a = indexCounts.get(path) ?? empty;
-    const b = workCounts.get(path) ?? empty;
+    let b: Counts = workCounts.get(path) ?? empty;
+    if (work === "?" && untracked) {
+      const count = untracked[nextNew++];
+      if (!Number.isSafeInteger(count) || count < -1) throw new Error("Invalid untracked file count");
+      b = count === -1 ? { ...empty, isBinary: true } : { additions: count, deletions: 0 };
+    }
     if (index !== " " && index !== "?") stagedFiles.push({ path, status: index, ...a });
     if (work !== " ") unstagedFiles.push({ path, status: work, ...b });
     const additions = a.additions + b.additions;
@@ -44,6 +64,7 @@ export function pairedStatus(output: string, staged = "", worktree = "") {
     totalAdditions += additions;
     totalDeletions += deletions;
   }
+  if (untracked && nextNew !== untracked.length) throw new Error("Unexpected untracked file count");
   return { branchName, files, stagedFiles, unstagedFiles, totalAdditions, totalDeletions };
 }
 
@@ -59,6 +80,26 @@ export function pairedBranches(names: string, output: string, cwd: string) {
   return {branches,worktrees};
 }
 
+// A paired window is bound to one host. Retain only its most recent directory.
+let lastSnapshot: {
+  cwd: string;
+  fingerprint: string;
+  result: ReturnType<typeof pairedStatus>;
+} | undefined;
+
+function parseSnapshot(raw: string) {
+  const data: unknown = JSON.parse(raw);
+  if (!Array.isArray(data) || data.length !== 5) throw new Error("Invalid Git snapshot");
+  const [fingerprint, status, staged, work, counts]: unknown[] = data;
+  if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) ||
+      typeof status !== "string" || !status.startsWith("## ") || !status.endsWith("\0") ||
+      (typeof staged !== "string" && !Array.isArray(staged)) ||
+      (typeof work !== "string" && !Array.isArray(work)) || !Array.isArray(counts)) {
+    throw new Error("Invalid Git snapshot");
+  }
+  return { fingerprint, result: pairedStatus(status, staged, work, counts) };
+}
+
 export async function pairedGit(
   command: string,
   cwd: string,
@@ -68,7 +109,16 @@ export async function pairedGit(
   const path = typeof args.path === "string" ? args.path : undefined;
   switch (command) {
     case "get_git_status": {
-      const status = await run("status");
+      const previous = lastSnapshot?.cwd === cwd ? lastSnapshot : undefined;
+      const status = await run("snapshot", previous?.fingerprint);
+      if (status === "same" && previous) return previous.result;
+      if (status.startsWith("[")) {
+        const snapshot = parseSnapshot(status);
+        lastSnapshot = { cwd, ...snapshot };
+        return snapshot.result;
+      }
+      // Oversized snapshots and hosts without Python use separate Git requests.
+      if (!status.startsWith("## ")) throw new Error("Missing paired Git status");
       const [staged, work, added] = await Promise.all([
         /\0[^ ?\0]/.test(status) ? run("stagedStats") : "",
         /\0.[^ ?\0]/.test(status) ? run("stats") : "",
