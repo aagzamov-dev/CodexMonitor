@@ -1126,7 +1126,8 @@ export function useThreads({
             const retryConnection = async (error: unknown) => {
               const message = error instanceof Error ? error.message : String(error);
               const closing = message.includes("is closing; retry thread/resume");
-              const disconnected = /workspace not connected|Codex session has closed|^request canceled$|^broken pipe/i.test(message);
+              const disconnected = message.startsWith("Codex app-server did not respond to initialize.") ||
+                /workspace not connected|Codex session has closed|^request canceled$|^broken pipe/i.test(message);
               if (retried || pairedHost || (!closing && !disconnected)) return false;
               retried = true;
               await new Promise(resolve => setTimeout(resolve, 300));

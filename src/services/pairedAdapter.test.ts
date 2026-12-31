@@ -64,6 +64,40 @@ describe("paired app command adapter", () => {
     expect(requests).toHaveBeenCalledTimes(3);
   });
 
+  it("starts the thread index alongside project discovery but waits for canonical roots", async () => {
+    let finish!: (result: unknown) => void;
+    const projectList = new Promise(resolve => { finish = resolve; });
+    const { adapter, requests } = setup(method => method === "project/list" ? projectList : {});
+    const loading = adapter.invoke("list_workspaces", {});
+    const started = requests.mock.calls.map(([, method]) => method);
+    finish({ data: [{ id: "p1", name: "Root", roots: [{ path: "/work" }] }] });
+    const projects = await loading as WorkspaceInfo[];
+    expect(started).toEqual(["project/list", "thread/list"]);
+    expect(projects.map(project => project.id)).toEqual(["paired-project:p1"]);
+    expect(adapter.path("paired-project:p1")).toBe("/work");
+  });
+
+  it("reuses a slow initial page when the sidebar loads after discovery", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      let finish!: (result: unknown) => void;
+      const projectList = new Promise(resolve => { finish = resolve; });
+      const { adapter, requests } = setup(method => method === "project/list" ? projectList : {});
+      const loading = adapter.invoke("list_workspaces", {});
+      clock.mockReturnValue(18000);
+      finish({ data: [{ id: "p1", roots: [{ path: "/work" }] }] });
+      await loading;
+      const args = { workspaceId: "paired-project:p1", limit: 40, sortKey: "updated_at" };
+      await adapter.invoke("list_threads", args);
+      expect(requests).toHaveBeenCalledTimes(2);
+      clock.mockReturnValue(24000);
+      await adapter.invoke("list_threads", args);
+      expect(requests).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("uses official project names and includes folders with no chats", async () => {
     const { adapter, requests } = setup(method => method === "project/list" ? {
       data: [

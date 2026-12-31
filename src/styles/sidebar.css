@@ -845,6 +845,11 @@
   pointer-events: none;
 }
 
+.sidebar-preview {
+  pointer-events: none;
+  opacity: 0.65;
+}
+
 .workspace-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

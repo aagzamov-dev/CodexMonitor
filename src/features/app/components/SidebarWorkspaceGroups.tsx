@@ -1,3 +1,4 @@
+import { PreviewTitles } from "./SidebarPreview";
 import { useProjectDrag } from "../hooks/useProjectDrag";
 import { createPortal } from "react-dom";
 import type { MouseEvent, MutableRefObject, ReactNode } from "react";
@@ -24,6 +25,7 @@ import type {
 } from "./sidebarTypes";
 
 type SidebarWorkspaceGroupsProps = {
+  previewTitles?: Map<string, string[]>;
   moveProject?: (groupId: string | null, source: number, destination: number) => void;
   groups: WorkspaceGroupSection[];
   hasWorkspaceGroups: boolean;
@@ -101,6 +103,7 @@ type SidebarWorkspaceEntryProps = Omit<
 };
 
 function SidebarWorkspaceEntry({
+  previewTitles,
   workspace,
   reorderProps,
   insertion,
@@ -180,7 +183,10 @@ function SidebarWorkspaceEntry({
   });
   const showThreadList = filteredThreadRows.length > 0 || Boolean(nextCursor);
   const isLoadingThreads = threadListLoadingByWorkspace[workspace.id] ?? false;
-  const showThreadLoader = isLoadingThreads && threads.length === 0;
+  const cached = !threads.length && (isLoadingThreads || (!threadsByWorkspace[workspace.id] && threadListLoadingByWorkspace[workspace.id] === undefined))
+    ? previewTitles?.get(workspace.id)
+    : undefined;
+  const showThreadLoader = isLoadingThreads && threads.length === 0 && !cached?.length;
   const isPaging = threadListPagingByWorkspace[workspace.id] ?? false;
   const clones = clonesBySource.get(workspace.id) ?? [];
   const visibleClones =
@@ -382,6 +388,7 @@ function SidebarWorkspaceEntry({
           onShowThreadMenu={onShowThreadMenu}
         />
       )}
+      {cached && cached.length > 0 && <PreviewTitles titles={cached} />}
       {showThreadLoader && <ThreadLoading />}
     </WorkspaceCard>
   );

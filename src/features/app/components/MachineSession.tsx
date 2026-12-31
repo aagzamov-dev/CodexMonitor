@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
 import type { AppSettings } from "@/types";
 import { MachineGuard, MachinePrefix, machineId, selectMachine, storagePrefix, ShowPairDialog } from "@app/hooks/machineSession";
@@ -12,6 +12,7 @@ import { PairDialog } from "./PairedRemote";
 import MainApp from "./MainApp";
 
 export default function MachineSession() {
+  const startup = useRef((pairedHost ? pairedHost.startupMs : window.__MONITOR_LAUNCH_MS__) ?? performance.timeOrigin);
   const [pairing, setPairing] = useState(false);
   const [declined, setDeclined] = useState(false);
   useEffect(() => {
@@ -31,7 +32,10 @@ export default function MachineSession() {
     if (!guard.active) throw new Error("Machine changed");
     const switching = machineId(next) !== guard.id;
     // Invalidate pending sends before native routing changes, even from Settings.
-    if (switching) guard.active = false;
+    if (switching) {
+      startup.current = Date.now();
+      guard.active = false;
+    }
     try {
       return await save(next);
     } catch (error) {
@@ -53,7 +57,7 @@ export default function MachineSession() {
       <MachinePrefix.Provider value={pairedHost ? pairedPrefix(pairedHost.scope, pairedHost.environmentId) : storagePrefix(id)}>
         <PairedScope.Provider value={scope}>
           <ShowPairDialog.Provider value={showPairing}>
-            <MainApp settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
+            <MainApp startupMs={startup.current} settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
           </ShowPairDialog.Provider>
         </PairedScope.Provider>
         {pairedHost && declined && <div role="alert" className="pair-status">

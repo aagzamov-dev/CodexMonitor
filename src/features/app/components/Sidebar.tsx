@@ -1,3 +1,4 @@
+import { PreviewTitles, useSidebarPreview } from "./SidebarPreview";
 import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import type {
   AccountSnapshot,
@@ -10,7 +11,7 @@ import type {
 } from "../../../types";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
-import { FolderOpen, SquarePen } from "lucide-react";
+import { Folder, FolderOpen, SquarePen } from "lucide-react";
 import { SidebarBottomRail } from "./SidebarBottomRail";
 import { useProjectOrder } from "../hooks/useProjectOrder";
 import { SidebarHeader } from "./SidebarHeader";
@@ -110,6 +111,7 @@ function groupFlatThreadRowsByTimeBucket(
 }
 
 type SidebarProps = {
+  hasLoadedWorkspaces?: boolean;
   machineSelector?: SidebarMachineSelectorProps;
   workspaces: WorkspaceInfo[];
   groupedWorkspaces: WorkspaceGroupSection[];
@@ -173,6 +175,7 @@ type SidebarProps = {
 };
 
 export const Sidebar = memo(function Sidebar({
+  hasLoadedWorkspaces = true,
   machineSelector,
   workspaces,
   groupedWorkspaces,
@@ -827,6 +830,16 @@ export const Sidebar = memo(function Sidebar({
   const { orderedGroups: manualGroups, moveProject, resetOrder, hasManualOrder } =
     useProjectOrder(projectGroups);
   const manualMode = threadListOrganizeMode === "by_project";
+  const visibleGroups = manualMode ? manualGroups : projectGroups;
+  const preview = useSidebarPreview(
+    hasLoadedWorkspaces && !isSearchActive,
+    visibleGroups,
+    collapsedGroups,
+    hasWorkspaceGroups ? UNGROUPED_COLLAPSE_ID : null,
+    threadsByWorkspace,
+    threadListLoadingByWorkspace,
+  );
+  const showPreview = !hasLoadedWorkspaces && !isSearchActive && !isThreadsOnlyMode;
   const projectOptionsForNewThread = useMemo(() => {
     const seen = new Set<string>();
     const projects: WorkspaceInfo[] = [];
@@ -1039,7 +1052,8 @@ export const Sidebar = memo(function Sidebar({
               )
             : (
                 <SidebarWorkspaceGroups
-                  groups={manualMode ? manualGroups : projectGroups}
+                  groups={visibleGroups}
+                  previewTitles={isSearchActive ? undefined : preview.titles}
                   moveProject={manualMode && !isSearchActive ? moveProject : undefined}
                   hasWorkspaceGroups={hasWorkspaceGroups}
                   collapsedGroups={collapsedGroups}
@@ -1118,7 +1132,19 @@ export const Sidebar = memo(function Sidebar({
               )}
             </WorkspaceGroup>
           )}
-          {!orderedGroups.length && (
+          {showPreview && preview.saved.map(row => (
+            <div className="workspace-card" key={row.id} aria-busy="true">
+              <div className="workspace-row sidebar-preview">
+                <span className="workspace-toggle" aria-hidden="true" />
+                <span className="project-row-title">
+                  <Folder size={16} aria-hidden />
+                  <span className="workspace-name">{row.name}</span>
+                </span>
+              </div>
+              <PreviewTitles titles={row.titles} />
+            </div>
+          ))}
+          {hasLoadedWorkspaces && !orderedGroups.length && (
             <div className="empty">
               {isSearchActive
                 ? "No conversations match your search."

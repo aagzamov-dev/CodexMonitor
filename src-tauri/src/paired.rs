@@ -140,6 +140,11 @@ pub(crate) async fn paired_window(
     scope: String,
     keep_current: bool,
 ) -> Result<(), String> {
+    // Include opening the broker, excluding time spent in the main window.
+    let startup_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_millis());
     validate_environment_id(&host.environment_id)?;
     let source = window;
     let sessions = app.state::<PairedSessions>();
@@ -157,7 +162,7 @@ pub(crate) async fn paired_window(
                 .cloned().ok_or("Missing main window configuration")?;
             config.label = label.clone();
             config.title = format!("Codex Monitor — {}", host.name);
-            let data = json!({"scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
+            let data = json!({"startupMs": startup_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
             sessions.profiles.lock().await.insert(label.clone(), profile);
             tauri::WebviewWindowBuilder::from_config(&app, &config)
                 .map_err(|e| e.to_string())?

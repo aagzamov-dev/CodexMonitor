@@ -12,6 +12,25 @@ vi.mock("@services/events", () => ({
 }));
 
 describe("useWorkspaceRefreshOnFocus", () => {
+  it("skips focus refresh during startup but still recovers an actual disconnect", async () => {
+    const refreshWorkspaces = vi.fn().mockResolvedValue([]);
+    const reopenBackend = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = renderHook((deferRefresh: boolean) => useWorkspaceRefreshOnFocus({
+      workspaces: [], refreshWorkspaces, reopenBackend, deferRefresh,
+      listThreadsForWorkspaces: async () => {},
+    }), { initialProps: true });
+    window.dispatchEvent(new Event("focus"));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(refreshWorkspaces).not.toHaveBeenCalled();
+    act(() => remote.disconnect());
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(reopenBackend).toHaveBeenCalledTimes(1);
+    rerender(false);
+    window.dispatchEvent(new Event("focus"));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(refreshWorkspaces).toHaveBeenCalledTimes(2);
+  });
+
   it("starts paired recovery while hidden without enabling background polling", async () => {
     visibilityState = "hidden";
     const reopenBackend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);

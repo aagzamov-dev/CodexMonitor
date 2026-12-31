@@ -95,9 +95,11 @@ const SettingsView = lazy(() =>
 );
 
 export default function MainApp({
+  startupMs = performance.timeOrigin,
   settings,
   onSwitchMachine,
 }: {
+  startupMs?: number;
   settings: Parameters<typeof useAppBootstrapOrchestration>[0];
   onSwitchMachine: (targetId: string | null) => Promise<void>;
 }) {
@@ -790,6 +792,20 @@ export default function MainApp({
     refreshAccountRateLimits,
     alertError,
   });
+  const startupSource = pairedHost ? "paired" : appSettings.backendMode === "remote" ? "tcp" : "local";
+  const measuredProjects = useRef(false);
+  useEffect(() => {
+    if (!hasLoaded || measuredProjects.current) return;
+    measuredProjects.current = true;
+    const timestamp = Date.now();
+    addDebugEntry({
+      id: `${timestamp}-startup-projects`,
+      timestamp,
+      source: "client",
+      label: `startup ${startupSource} projects ${Math.round(timestamp - startupMs)} ms`,
+    });
+  }, [addDebugEntry, hasLoaded, startupMs, startupSource]);
+
   const pendingOpen = useRef<{ id: string; start: number } | null>(null);
   const setActiveThreadId = useCallback((id: string | null, workspaceId?: string) => {
     pendingOpen.current = id ? { id, start: performance.now() } : null;
@@ -805,19 +821,18 @@ export default function MainApp({
       if (pendingOpen.current !== request) return;
       pendingOpen.current = null;
       const timestamp = Date.now();
-      const launch = (window as Window & { __MONITOR_LAUNCH_MS__?: number }).__MONITOR_LAUNCH_MS__;
-      const elapsed = request.start === 0 && launch
-        ? timestamp - launch
+      const elapsed = request.start === 0
+        ? Math.round(timestamp - startupMs)
         : Math.round(performance.now() - request.start);
       addDebugEntry({
         id: `${timestamp}-thread-open`,
         timestamp,
         source: "client",
-        label: `thread/open ${activeThreadWritable ? "writable" : "read-only"} ${elapsed} ms${request.start === 0 ? " (restore)" : ""}`,
+        label: `thread/open ${activeThreadWritable ? "writable" : "read-only"} ${elapsed} ms${request.start === 0 ? ` (restore ${startupSource})` : ""}`,
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeDraftId, activeThreadId, activeThreadOpening, activeThreadWritable, activeWriterElsewhere, addDebugEntry]);
+  }, [activeDraftId, activeThreadId, activeThreadOpening, activeThreadWritable, activeWriterElsewhere, addDebugEntry, startupMs, startupSource]);
 
   const desktopChatTabs = useDesktopChatTabs({
     enabled: !isCompact,
@@ -1829,6 +1844,7 @@ export default function MainApp({
         appSettings.gitDiffIgnoreWhitespaceChanges,
     },
     workspaces,
+    hasLoadedWorkspaces: hasLoaded,
     groupedWorkspaces,
     workspaceGroupsCount: workspaceGroups.length,
     deletingWorktreeIds,

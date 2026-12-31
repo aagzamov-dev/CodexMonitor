@@ -17,7 +17,7 @@ type CreateWorktree = (options: {
   copyAgentsMd: boolean;
   worktreesFolder?: string;
 }) => Promise<string>;
-type CachedPage = { response: Promise<Page>; at: number };
+type CachedPage = { response: Promise<Page>; expiresAt: number };
 
 const PAGE_SIZE = 40;
 const DISCOVERY_PAGES = 3;
@@ -221,16 +221,18 @@ export function createPairedAdapter(hostId: string, request: Request, createWork
     } while (cursor);
   }
 
-  async function threadPage(cursor: string | null, limit: number, sortKey: string) {
+  async function threadPage(cursor: string | null, limit: number, sortKey: string, rootsReady?: Promise<void>) {
     const key = JSON.stringify([cursor, limit, sortKey]);
     const cached = pages.get(key);
-    if (cached && Date.now() - cached.at < CACHE_MS) return cached.response;
+    if (cached && Date.now() < cached.expiresAt) return cached.response;
     for (const [pageKey, page] of pages) {
-      if (Date.now() - page.at >= CACHE_MS) pages.delete(pageKey);
+      if (Date.now() >= page.expiresAt) pages.delete(pageKey);
     }
-    const response = send<Page>("thread/list", {
+    const requestPage = send<Page>("thread/list", {
       cursor, limit, sortKey, sourceKinds: THREAD_SOURCES, archived: false, useStateDbOnly: true,
-    }).then(page => {
+    });
+    // Fetch both indexes concurrently, but assign chats only after project roots are known.
+    const response = Promise.all([requestPage, rootsReady]).then(([page]) => {
       const data = page.data.map(thread => {
         const owner = rememberThread(thread);
         const explicit = projectByRemoteId.get(string(thread.projectId ?? thread.project_id));
@@ -240,27 +242,28 @@ export function createPairedAdapter(hostId: string, request: Request, createWork
         }
         return thread;
       });
+      entry.expiresAt = Date.now() + CACHE_MS;
       return { ...page, data };
     }).catch(error => {
-      pages.delete(key);
+      if (pages.get(key) === entry) pages.delete(key);
       throw error;
     });
-    pages.set(key, { response, at: Date.now() });
+    const entry: CachedPage = { response, expiresAt: Infinity };
+    pages.set(key, entry);
     return response;
   }
 
   async function listProjects() {
     if (!discovering && Date.now() - discoveredAt >= CACHE_MS) {
       discovering = (async () => {
-        await discoverCanonicalProjects();
-        let cursor: string | null = null;
+        const roots = discoverCanonicalProjects();
+        const [, first] = await Promise.all([roots, threadPage(null, PAGE_SIZE, "updated_at", roots)]);
+        let cursor = first.nextCursor;
         const seen = new Set<string>();
-        const maxPages = projectByRemoteId.size > 0 ? 1 : DISCOVERY_PAGES;
-        for (let i = 0; i < maxPages; i++) {
-          const page = await threadPage(cursor, PAGE_SIZE, "updated_at");
-          cursor = page.nextCursor ?? null;
-          if (!cursor || seen.has(cursor)) break;
+        while (!projectByRemoteId.size && cursor && !seen.has(cursor) && seen.size < DISCOVERY_PAGES - 1) {
           seen.add(cursor);
+          const page = await threadPage(cursor, PAGE_SIZE, "updated_at");
+          cursor = page.nextCursor;
         }
         discoveredAt = Date.now();
       })().finally(() => { discovering = undefined; });

@@ -11,6 +11,7 @@ type GitStatusState = {
   unstagedFiles: GitFileStatus[];
   totalAdditions: number;
   totalDeletions: number;
+  isRepository: boolean;
   error: string | null;
 };
 
@@ -21,6 +22,7 @@ const emptyStatus: GitStatusState = {
   unstagedFiles: [],
   totalAdditions: 0,
   totalDeletions: 0,
+  isRepository: false,
   error: null,
 };
 
@@ -35,7 +37,8 @@ function sameFiles(previous: GitFileStatus[], next: GitFileStatus[]) {
 }
 
 const REFRESH_INTERVAL_MS = 3000;
-export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boolean | "once" = true) {
+const MISSING_REPO_INTERVAL_MS = 30000;
+export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boolean | "once" | "verify" = true) {
   const [status, setStatus] = useState<GitStatusState>(emptyStatus);
   const requestIdRef = useRef(0);
   const pendingRequestIdsRef = useRef(new Set<number>());
@@ -79,6 +82,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
         const nextStatus = {
           ...data,
           branchName: resolvedBranchName,
+          isRepository: true,
           error: null,
         };
         setStatus(nextStatus);
@@ -129,29 +133,29 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
     }
   }, [key, workspaceId]);
 
-  useEffect(() => {
-    if (!workspaceId || !key) {
-      setStatus(emptyStatus);
-      return;
-    }
-
-    if (!enabled) return;
-    if (enabled === "once" && cachedStatusRef.current.has(key)) return;
-    const fetchStatus = () => {
-      if (pendingRequestIdsRef.current.size === 0) {
-        refresh()?.catch(() => {});
-      }
-    };
-
-    fetchStatus();
-    if (enabled === "once") return;
-    const interval = window.setInterval(fetchStatus, REFRESH_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [enabled, key, refresh, workspaceId]);
-
   const visible = keyRef.current === key ? status : (key && cachedStatusRef.current.get(key)) || emptyStatus;
+  const missingRepo = isMissingRepo(visible.error);
+  const fetchStatus = useCallback(() => {
+    if (pendingRequestIdsRef.current.size === 0) {
+      refresh()?.catch(() => {});
+    }
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!workspaceId || !key || !enabled) return;
+    if (enabled !== true && cachedStatusRef.current.has(key)) return;
+    fetchStatus();
+  }, [enabled, key, fetchStatus, workspaceId]);
+
+  const poll = enabled === true || (enabled === "verify" && !visible.isRepository);
+  useEffect(() => {
+    if (!workspaceId || !key || !poll) return;
+    const interval = window.setInterval(
+      fetchStatus,
+      missingRepo ? MISSING_REPO_INTERVAL_MS : REFRESH_INTERVAL_MS,
+    );
+    return () => window.clearInterval(interval);
+  }, [poll, key, fetchStatus, missingRepo, workspaceId]);
+
   return { status: visible, refresh };
 }

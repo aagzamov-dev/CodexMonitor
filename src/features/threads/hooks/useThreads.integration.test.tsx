@@ -90,11 +90,13 @@ describe("useThreads UX integration", () => {
     return { result: { thread } };
   }
 
-  it.each(["connect", "resume", "closing"])("recovers a temporary %s failure when opening a saved chat", async stage => {
+  it.each(["connect", "initialize", "resume", "closing"])("recovers a temporary %s failure when opening a saved chat", async stage => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const connectOnSelect = vi.fn().mockResolvedValue(undefined);
     if (stage === "connect") {
       connectOnSelect.mockRejectedValueOnce(new Error("Codex session has closed"));
+    } else if (stage === "initialize") {
+      connectOnSelect.mockRejectedValueOnce(new Error("Codex app-server did not respond to initialize. Check that `codex app-server` works in Terminal."));
     } else if (stage === "closing") {
       vi.mocked(resumeThread).mockResolvedValueOnce({
         error: { message: "thread saved is closing; retry thread/resume" },

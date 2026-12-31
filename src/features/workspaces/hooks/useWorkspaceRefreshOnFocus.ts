@@ -21,6 +21,7 @@ type WorkspaceRefreshOptions = {
   restoreActiveThread?: () => Promise<boolean>;
   initialLoadFailed?: boolean;
   pollIntervalMs?: number;
+  deferRefresh?: boolean;
 };
 
 export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
@@ -83,6 +84,10 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
 
     async function runRefreshCycle() {
       if (disposed || busy || !canRefresh()) return;
+      if (!recovering && optionsRef.current.deferRefresh) {
+        if (remote) schedule(pollIntervalMs);
+        return;
+      }
       const attempt = generation;
       busy = true;
       try {

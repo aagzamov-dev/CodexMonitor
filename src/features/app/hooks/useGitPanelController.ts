@@ -81,11 +81,12 @@ export function useGitPanelController({
   const pollStatus = isWindowFocused &&
     (changesVisible || filesVisible || (viewerVisible && diffSource === "local"));
   // The folder picker or paired webview can receive a selection before native focus returns.
-  const loadOnce = (isWindowFocused && (!isCompact || compactTab === "codex")) ||
+  const loadOnce = (isWindowFocused && (!isCompact || compactTab === "codex" || panelVisible)) ||
     (changesVisible && Boolean(parseGitTarget(activeWorkspace?.id ?? "")));
+  const logVisible = isWindowFocused && panelVisible && gitPanelMode === "log";
   const { status: gitStatus, refresh: refreshGitStatus } = useGitStatus(
     activeWorkspace,
-    pollStatus || (loadOnce ? "once" : false),
+    pollStatus || (logVisible ? "verify" : loadOnce ? "once" : false),
   );
   const gitStatusRefreshTimeoutRef = useRef<number | null>(null);
   const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
@@ -124,12 +125,12 @@ export function useGitPanelController({
     }, 500);
   }, [pollStatus, refreshGitStatus]);
 
-  const shouldLoadLocalDiffs = Boolean(activeWorkspace) && diffUiVisible &&
+  const shouldLoadLocalDiffs = gitStatus.isRepository && diffUiVisible &&
     (gitDiffPreloadEnabled || (viewerVisible && diffSource === "local" && (splitChatDiffView || Boolean(selectedDiffPath))));
   const shouldLoadDiffs =
     Boolean(activeWorkspace) &&
     (diffSource === "local" ? shouldLoadLocalDiffs : diffUiVisible);
-  const shouldLoadGitLog = Boolean(activeWorkspace) && isWindowFocused &&
+  const shouldLoadGitLog = gitStatus.isRepository && isWindowFocused &&
     panelVisible && (gitPanelMode === "log" || gitPanelMode === "diff");
 
   // Only fetch one paired patch. A project switch or commit may remove the
@@ -174,7 +175,7 @@ export function useGitPanelController({
     isLoading: gitLogLoading,
     error: gitLogError,
     refresh: refreshGitLog,
-  } = useGitLog(activeWorkspace, shouldLoadGitLog);
+  } = useGitLog(gitStatus.isRepository ? activeWorkspace : null, shouldLoadGitLog);
 
   const {
     diffs: gitCommitDiffs,
@@ -351,8 +352,8 @@ export function useGitPanelController({
     gitLogAheadEntries,
     gitLogBehindEntries,
     gitLogUpstream,
-    gitLogLoading,
-    gitLogError,
+    gitLogLoading: gitLogLoading || (logVisible && !gitStatus.isRepository && !gitStatus.error),
+    gitLogError: gitStatus.isRepository ? gitLogError : gitStatus.error,
     refreshGitLog,
     gitCommitDiffs,
     gitCommitDiffsLoading,

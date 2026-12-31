@@ -48,7 +48,8 @@ export function useDebugLog() {
   const addDebugEntry = useCallback(
     (entry: DebugEntry) => {
       const isAlert = isAlertEntry(entry);
-      const timing = entry.source === "client" && entry.label.startsWith("thread/open ") && entry.payload === undefined;
+      const timing = entry.source === "client" && entry.payload === undefined &&
+        (entry.label.startsWith("thread/open ") || entry.label.startsWith("startup "));
       if (!debugOpenRef.current && !isAlert && !timing) {
         return;
       }

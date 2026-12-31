@@ -68,6 +68,7 @@ function getLastEnabledArg() {
 beforeEach(() => {
   useGitStatusMock.mockReturnValue({
     status: {
+      isRepository: true,
       branchName: "main",
       files: [],
       stagedFiles: [],
@@ -241,7 +242,7 @@ describe("useGitPanelController preload behavior", () => {
 
 it("keeps a paired diff visible when the selected path disappears after switching projects", () => {
   const other = { path: "other.txt", status: "?", additions: 1, deletions: 0 };
-  const status = { files: [other], stagedFiles: [], unstagedFiles: [other] };
+  const status = { isRepository: true, files: [other], stagedFiles: [], unstagedFiles: [other] };
   useGitStatusMock.mockReturnValue({ status, refresh: vi.fn() });
   pairedWindow.active = true;
   try {
@@ -329,4 +330,27 @@ it("loads a selected chat repository once when panel interaction precedes window
   rerender({ ...props, rightPanelCollapsed: true });
   expect(useGitStatusMock).toHaveBeenLastCalledWith(selected, false);
   unmount();
+});
+
+it("does not poll history or preload patches for a non-repository folder", () => {
+  useGitStatusMock.mockReturnValue({
+    status: { isRepository: false, files: [], stagedFiles: [], unstagedFiles: [] },
+    refresh: vi.fn(),
+  });
+  renderHook(() => useGitPanelController(makeProps({ gitDiffPreloadEnabled: true })));
+  expect(useGitLogMock).toHaveBeenLastCalledWith(null, false);
+  expect(getLastEnabledArg()).toBe(false);
+});
+
+it("surfaces a failed status check in Git Log and loads history after recovery", () => {
+  const status = { files: [], stagedFiles: [], unstagedFiles: [], isRepository: false, error: "offline" };
+  useGitStatusMock.mockReturnValue({ status, refresh: vi.fn() });
+  const { result, rerender } = renderHook(() => useGitPanelController(makeProps()));
+  act(() => result.current.setGitPanelMode("log"));
+  expect(result.current.gitLogError).toBe("offline");
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, "verify");
+  useGitStatusMock.mockReturnValue({ status: { ...status, isRepository: true, error: null }, refresh: vi.fn() });
+  rerender();
+  expect(useGitLogMock).toHaveBeenLastCalledWith(workspace, true);
+  expect(result.current.gitLogError).toBeNull();
 });

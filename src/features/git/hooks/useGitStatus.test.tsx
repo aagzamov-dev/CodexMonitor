@@ -72,6 +72,18 @@ describe("useGitStatus", () => {
     unmount();
   });
 
+  it("retries detection for a visible log and stops after confirming the repository", async () => {
+    vi.mocked(getGitStatus).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(makeStatus("main"));
+    const { result, unmount } = renderHook(() => useGitStatus(workspace, "verify"));
+    await act(async () => {});
+    expect(result.current.status.error).toBe("offline");
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(result.current.status.isRepository).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(30000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
   it("polls on interval and updates status", async () => {
     const getGitStatusMock = vi.mocked(getGitStatus);
     getGitStatusMock
@@ -255,6 +267,21 @@ describe("useGitStatus", () => {
       [secondaryWorkspace.id],
     ]);
     expect(result.current.status.branchName).toBe("updated");
+  });
+
+  it("checks missing repositories slowly and resumes polling after external initialization", async () => {
+    vi.mocked(getGitStatus)
+      .mockRejectedValueOnce(new Error("not a git repository"))
+      .mockResolvedValue(makeStatus("main"));
+    const { result, unmount } = renderHook(() => useGitStatus(workspace));
+    await act(async () => {});
+    await act(async () => { vi.advanceTimersByTime(29000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(result.current.status.branchName).toBe("main");
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(3);
+    unmount();
   });
 
   it("drops cached changes when a project stops being a Git repository", async () => {

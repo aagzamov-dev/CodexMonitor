@@ -36,6 +36,7 @@ type UseMainAppLayoutSurfacesArgs = {
   onSelectFollowUpBehavior?: (mode: AppSettings["followUpMessageBehavior"]) => void;
   machineSelector: SidebarProps["machineSelector"];
   workspaces: WorkspaceInfo[];
+  hasLoadedWorkspaces?: boolean;
   groupedWorkspaces: Array<{ id: string | null; name: string; workspaces: WorkspaceInfo[] }>;
   workspaceGroupsCount: number;
   deletingWorktreeIds: Set<string>;
@@ -246,6 +247,7 @@ function buildPrimarySurface({
   machineSelector,
   appSettings,
   workspaces,
+  hasLoadedWorkspaces,
   groupedWorkspaces,
   workspaceGroupsCount,
   deletingWorktreeIds,
@@ -396,6 +398,7 @@ function buildPrimarySurface({
     sidebarProps: {
       machineSelector,
       workspaces,
+      hasLoadedWorkspaces,
       groupedWorkspaces,
       hasWorkspaceGroups: workspaceGroupsCount > 0,
       deletingWorktreeIds,
@@ -992,6 +995,7 @@ export function useMainAppLayoutSurfaces({
   machineSelector,
   appSettings,
   workspaces,
+  hasLoadedWorkspaces,
   groupedWorkspaces,
   workspaceGroupsCount,
   deletingWorktreeIds,
@@ -1167,6 +1171,7 @@ export function useMainAppLayoutSurfaces({
     machineSelector,
     appSettings,
     workspaces,
+    hasLoadedWorkspaces,
     groupedWorkspaces,
     workspaceGroupsCount,
     deletingWorktreeIds,

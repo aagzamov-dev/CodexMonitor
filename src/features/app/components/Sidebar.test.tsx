@@ -79,6 +79,35 @@ describe("Sidebar", () => {
     settings: { sidebarCollapsed: false },
   };
 
+  it("shows read-only startup labels until live results replace them", () => {
+    const live = {
+      ...baseProps,
+      workspaces: [project],
+      groupedWorkspaces: [{ id: null, name: "Projects", workspaces: [project] }],
+    };
+    render(<Sidebar {...live} threadsByWorkspace={{
+      root: [{ id: "recent", name: "Recent chat", updatedAt: 100 }],
+    }} />).unmount();
+    const view = render(<Sidebar {...baseProps} hasLoadedWorkspaces={false} />);
+    expect(screen.getByText("Recent chat").closest("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Project" })).toBeNull();
+    view.rerender(
+      <MachinePrefix.Provider value="another-machine.">
+        <Sidebar {...baseProps} hasLoadedWorkspaces={false} />
+      </MachinePrefix.Provider>,
+    );
+    expect(screen.queryByText("Recent chat")).toBeNull();
+    view.rerender(<Sidebar {...live} threadListLoadingByWorkspace={{ root: true }} />);
+    expect(screen.getByText("Recent chat")).toBeTruthy();
+    view.rerender(<Sidebar {...live} threadsByWorkspace={{ root: [] }} />);
+    expect(screen.queryByText("Recent chat")).toBeNull();
+    view.unmount();
+    const reopened = render(<Sidebar {...baseProps} hasLoadedWorkspaces={false} />);
+    expect(screen.queryByText("Recent chat")).toBeNull();
+    reopened.rerender(<Sidebar {...baseProps} />);
+    expect(screen.getByText("Add a workspace to start.")).toBeTruthy();
+  });
+
   it("saves manual project order and appends new projects after reopening", () => {
     const second = { ...project, id: "second", name: "Second" };
     const third = { ...project, id: "third", name: "Third" };

@@ -258,7 +258,6 @@ export function useMainAppGitState({
     resetGitHubPanelState();
   }, [activeWorkspaceId, resetGitHubPanelState]);
 
-  const { remote: gitRemoteUrl, refresh: refreshGitRemote } = useGitRemote(activeWorkspace);
   const {
     repos: gitRootCandidates,
     isLoading: gitRootScanLoading,
@@ -332,6 +331,9 @@ export function useMainAppGitState({
     prDiffsError: gitPullRequestDiffsError,
   });
 
+  const repository = gitStatus.isRepository ? activeWorkspace : null;
+  const { remote: gitRemoteUrl, refresh: refreshGitRemote } = useGitRemote(repository);
+
   const shouldLoadGitHubPanelData = resolveShouldLoadGitHubPanelData({
     gitPanelMode,
     shouldLoadDiffs,
@@ -348,7 +350,7 @@ export function useMainAppGitState({
     handleCheckoutPullRequest,
     handleCreateBranch,
   } = useMainAppGitBranchActions({
-    activeWorkspace,
+    activeWorkspace: repository,
     addDebugEntry,
     refreshGitStatus,
     refreshGitLog,
