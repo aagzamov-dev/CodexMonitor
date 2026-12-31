@@ -1,5 +1,10 @@
-import { useCallback, useSyncExternalStore } from "react";
-import { saveRemoteFile, type RemoteFileTarget } from "@services/pairedFiles";
+import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { saveRemoteFile, type RemoteFileTarget, type RemoteSaveOptions } from "@services/pairedFiles";
+
+export const DownloadChat = createContext<Pick<RemoteSaveOptions, "threadId" | "chatTitle">>({
+  threadId: null,
+  chatTitle: null,
+});
 
 type Transfer = {
   controller: AbortController;
@@ -16,7 +21,8 @@ function report(key: string) {
 }
 
 export function useRemoteDownload(file: RemoteFileTarget) {
-  const key = JSON.stringify([file.root, file.path]);
+  const chat = useContext(DownloadChat);
+  const key = JSON.stringify([file.root, file.path, chat.threadId ?? chat.chatTitle]);
   const subscribe = useCallback((listener: () => void) => {
     const group = listeners.get(key) ?? new Set();
     group.add(listener);
@@ -28,7 +34,7 @@ export function useRemoteDownload(file: RemoteFileTarget) {
   }, [key]);
   const transfer = useSyncExternalStore(subscribe, () => transfers.get(key));
 
-  async function download() {
+  async function download(saveAs: boolean) {
     if (transfers.has(key)) return;
     const controller = new AbortController();
     transfers.set(key, { controller, progress: null });
@@ -41,7 +47,7 @@ export function useRemoteDownload(file: RemoteFileTarget) {
         if (percent === active.progress?.percent) return;
         transfers.set(key, { controller, progress: { percent, done, total } });
         report(key);
-      }, controller.signal);
+      }, controller.signal, { ...chat, saveAs });
     } finally {
       transfers.delete(key);
       report(key);

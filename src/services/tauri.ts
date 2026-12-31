@@ -1261,6 +1261,9 @@ export async function sendNotification(
 
 export type PairedHost = { environmentId: string; name: string; online: boolean };
 export const paired = {
+  downloadFolder: () => nativeInvoke<string>("paired_download_folder"),
+  chooseDownloadFolder: (reset: boolean) =>
+    nativeInvoke<string>("choose_paired_download_folder", { reset }),
   scope: () => nativeInvoke<string>("paired_scope"),
   window: (host: PairedHost, keepCurrent: boolean, scope: string) => nativeInvoke<void>("paired_window", {host, keepCurrent, scope}),
   returnToMain: (disconnect: boolean) => nativeInvoke<void>("paired_return", {disconnect}),

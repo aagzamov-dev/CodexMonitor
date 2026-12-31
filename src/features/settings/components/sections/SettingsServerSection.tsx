@@ -7,6 +7,8 @@ import type {
   TailscaleStatus,
   TcpDaemonStatus,
 } from "@/types";
+import { isMacPlatform } from "@utils/platformPaths";
+import { SettingsDownloadFolder } from "./SettingsDownloadFolder";
 import { ModalShell } from "@/features/design-system/components/modal/ModalShell";
 import {
   SettingsSection,
@@ -187,6 +189,8 @@ export function SettingsServerSection({
           : "Choose where Codex runs. Remote mode uses projects, chats, models and agents from your server."
       }
     >
+
+      {!isMobileSimplified && isMacPlatform() && <SettingsDownloadFolder />}
 
       {!isMobileSimplified && (
         <div className="settings-field">

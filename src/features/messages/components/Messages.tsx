@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useCallback, useLayoutEffect } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo } from "react";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
@@ -11,6 +11,7 @@ import type {
 } from "../../../types";
 import { PlanReadyFollowupMessage } from "../../app/components/PlanReadyFollowupMessage";
 import { RequestUserInputMessage } from "../../app/components/RequestUserInputMessage";
+import { DownloadChat } from "../hooks/useRemoteDownload";
 import { useFileLinkOpener } from "../hooks/useFileLinkOpener";
 import { formatCount, parseReasoning } from "../utils/messageRenderUtils";
 import {
@@ -31,6 +32,7 @@ const ROW_GAP = 14;
 type MessagesProps = {
   items: ConversationItem[];
   threadId: string | null;
+  chatTitle?: string | null;
   workspaceId?: string | null;
   isThinking: boolean;
   isLoadingMessages?: boolean;
@@ -58,6 +60,7 @@ type MessagesProps = {
 export const Messages = memo(function Messages({
   items,
   threadId,
+  chatTitle = null,
   workspaceId = null,
   isThinking,
   isLoadingMessages = false,
@@ -78,6 +81,7 @@ export const Messages = memo(function Messages({
   onQuoteMessage,
   onForkChat,
 }: MessagesProps) {
+  const downloadChat = useMemo(() => ({ chatTitle, threadId }), [chatTitle, threadId]);
   const activeUserInputRequestId =
     threadId && userInputRequests.length
       ? (userInputRequests.find(
@@ -322,6 +326,7 @@ export const Messages = memo(function Messages({
       ref={containerRef}
       onScroll={updateAutoScroll}
     >
+      <DownloadChat.Provider value={downloadChat}>
       <div className="messages-inner">
         {windowed ? history.getVirtualItems().map((row, index, rows) => (
           <div
@@ -362,6 +367,7 @@ export const Messages = memo(function Messages({
         )}
         <div ref={bottomRef} />
       </div>
+      </DownloadChat.Provider>
     </div>
   );
 });

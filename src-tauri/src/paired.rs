@@ -280,6 +280,11 @@ pub(crate) async fn paired_request(
         return Err("Expected a Codex request with object parameters.".into());
     }
     let client = window_client(&state, window.label(), &environment_id).await?;
+    let _priority = if method.starts_with("thread/") || method.starts_with("turn/") {
+        Some(state.transfers.chat(window.label()).await)
+    } else {
+        None
+    };
     client.request(&method, params).await
 }
 

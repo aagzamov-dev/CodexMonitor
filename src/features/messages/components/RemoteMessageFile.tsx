@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Download from "lucide-react/dist/esm/icons/download";
 import Copy from "lucide-react/dist/esm/icons/copy";
 import Check from "lucide-react/dist/esm/icons/check";
@@ -18,19 +18,19 @@ function fileSize(bytes: number) {
 export function SaveFile({ file, children }: { file: RemoteFileTarget; children?: ReactNode }) {
   const { transfer, download } = useRemoteDownload(file);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [savedPath, setSavedPath] = useState("");
 
   useEffect(() => {
-    if (!saved) return;
-    const timer = window.setTimeout(() => setSaved(false), 1800);
+    if (!savedPath) return;
+    const timer = window.setTimeout(() => setSavedPath(""), 1800);
     return () => window.clearTimeout(timer);
-  }, [saved]);
+  }, [savedPath]);
 
-  const save = async () => {
+  const save = async (event: MouseEvent<HTMLButtonElement>) => {
     setError(null);
-    setSaved(false);
+    setSavedPath("");
     try {
-      if (await download()) setSaved(true);
+      setSavedPath(await download(event.shiftKey) ?? "");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -57,10 +57,10 @@ export function SaveFile({ file, children }: { file: RemoteFileTarget; children?
   return (
     <span className="remote-file-actions">
       <button type="button" className="ghost" onClick={save} aria-label={`Save ${file.name}`}
-        title={`Save ${file.path}`}>
+        title={savedPath || `Save ${file.name} to this chat’s folder · Shift-click to Save As…`}>
         {children}
-        {saved ? <Check size={14} aria-hidden /> : <Download size={14} aria-hidden />}
-        {saved && <span role="status">Saved</span>}
+        {savedPath ? <Check size={14} aria-hidden /> : <Download size={14} aria-hidden />}
+        {savedPath && <span role="status" title={savedPath}>Saved</span>}
       </button>
       {error && <span role="alert">{error} <button type="button" className="ghost" onClick={save}>Retry</button></span>}
     </span>

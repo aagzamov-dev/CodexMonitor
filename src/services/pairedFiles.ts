@@ -25,9 +25,16 @@ export function remoteFileTarget(href: string, cwd?: string | null): RemoteFileT
   return { path, root, name, image: /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i.test(name) };
 }
 
+export type RemoteSaveOptions = {
+  chatTitle: string | null;
+  threadId: string | null;
+  saveAs: boolean;
+};
+
 async function transfer(
   file: RemoteFileTarget, save: boolean, signal: AbortSignal,
   onProgress?: (done: number, total: number) => void,
+  destination?: RemoteSaveOptions,
 ) {
   if (!pairedHost) throw new Error("No paired computer.");
   signal.throwIfAborted();
@@ -38,6 +45,7 @@ async function transfer(
   try {
     const result = await invoke<ArrayBuffer>("paired_file", {
       environmentId: pairedHost.environmentId, path: file.path, root: file.root, id, progress, save,
+      ...destination,
     });
     if (!save) signal.throwIfAborted();
     return result;
@@ -48,8 +56,9 @@ async function transfer(
 
 export async function saveRemoteFile(
   file: RemoteFileTarget, onProgress: (done: number, total: number) => void, signal: AbortSignal,
+  destination: RemoteSaveOptions,
 ) {
-  return (await transfer(file, true, signal, onProgress)).byteLength > 0;
+  return new TextDecoder().decode(await transfer(file, true, signal, onProgress, destination));
 }
 
 function imageType(bytes: ArrayBuffer) {

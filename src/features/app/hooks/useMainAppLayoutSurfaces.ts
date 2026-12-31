@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import type { AppSettings, ComposerEditorSettings, WorkspaceInfo } from "@/types";
 import type { ThreadState } from "@/features/threads/hooks/useThreadsReducer";
 import type { WorkspaceLaunchScriptsState } from "@app/hooks/useWorkspaceLaunchScripts";
@@ -234,11 +234,13 @@ type UseMainAppLayoutSurfacesArgs = {
 };
 
 type MainAppLayoutSurfacesContext = UseMainAppLayoutSurfacesArgs & {
+  chatTitle: string | undefined;
   sidebarRateLimits: SidebarProps["accountRateLimits"];
   sidebarAccount: SidebarProps["accountInfo"];
 };
 
 function buildPrimarySurface({
+  chatTitle,
   machineSelector,
   appSettings,
   workspaces,
@@ -451,6 +453,7 @@ function buildPrimarySurface({
     },
     messagesProps: {
       items: activeItems,
+      chatTitle,
       threadId: activeThreadId ?? null,
       workspaceId: activeWorkspace?.id ?? null,
       workspacePath: activeWorkspace?.path ?? null,
@@ -1149,7 +1152,13 @@ export function useMainAppLayoutSurfaces({
 }: UseMainAppLayoutSurfacesArgs): LayoutNodesOptions {
   const sidebarRateLimits = activeWorkspace ? activeRateLimits : homeRateLimits;
   const sidebarAccount = activeWorkspace ? activeAccount : homeAccount;
+  const activeThreads = activeWorkspaceId ? threadsByWorkspace[activeWorkspaceId] : undefined;
+  const chatTitle = useMemo(
+    () => activeThreadId ? activeThreads?.find(thread => thread.id === activeThreadId)?.name : undefined,
+    [activeThreads, activeThreadId],
+  );
   const context: MainAppLayoutSurfacesContext = {
+    chatTitle,
     machineSelector,
     appSettings,
     workspaces,

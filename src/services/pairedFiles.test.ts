@@ -15,6 +15,18 @@ describe("paired files", () => {
     }
   });
 
+  it("passes the active chat and decodes the final local filename", async () => {
+    const file = remoteFileTarget("archive.zip", "/project")!;
+    const path = "/Downloads/CodexManitor/Review 🧪/archive (2).zip";
+    invoke.mockResolvedValueOnce(new TextEncoder().encode(path).buffer);
+    const destination = { chatTitle: "Review 🧪", threadId: "thread", saveAs: false };
+    expect(await saveRemoteFile(file, vi.fn(), new AbortController().signal, destination)).toBe(path);
+    expect(invoke).toHaveBeenCalledWith("paired_file", expect.objectContaining({
+      ...destination, save: true, environmentId: "pc", path: "/project/archive.zip",
+    }));
+    invoke.mockClear();
+  });
+
   it("caches validated previews but never returns a stale partial download", async () => {
     const file = remoteFileTarget("/project/a.png", "/project")!;
     invoke.mockResolvedValueOnce(Uint8Array.of(137,80,78,71,13,10,26,10).buffer);
@@ -26,6 +38,6 @@ describe("paired files", () => {
     invoke.mockResolvedValueOnce(Uint8Array.of(137,80,78,71,13,10,26,10).buffer);
     expect(await loadPreview(file, signal, true)).not.toBe(image);
     invoke.mockResolvedValueOnce(new ArrayBuffer(0));
-    expect(await saveRemoteFile(file, vi.fn(), signal)).toBe(false);
+    expect(await saveRemoteFile(file, vi.fn(), signal, { threadId: null, chatTitle: null, saveAs: true })).toBe("");
   });
 });

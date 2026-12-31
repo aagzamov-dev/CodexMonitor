@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyPreview, loadPreview, saveRemoteFile } from "@services/pairedFiles";
 import { Markdown } from "./Markdown";
+import { Messages } from "./Messages";
 
 const host = vi.hoisted(() => ({ pairedHost: { environmentId: "pc", scope: "account" } }));
 vi.mock("@services/pairedHost", () => host);
@@ -24,7 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(loadPreview).mockResolvedValue(blob);
   vi.mocked(copyPreview).mockResolvedValue(undefined);
-  vi.mocked(saveRemoteFile).mockResolvedValue(true);
+  vi.mocked(saveRemoteFile).mockResolvedValue("/Downloads/CodexManitor/Chat/all.zip");
   class VisibleObserver {
     constructor(onChange: IntersectionObserverCallback) {
       enterViewport = (visible = true) => onChange(
@@ -59,7 +60,7 @@ describe("paired chat files", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy image" }));
     expect(copyPreview).toHaveBeenCalledWith(blob);
     fireEvent.click(screen.getByRole("button", { name: "Save screen.png" }));
-    expect(saveRemoteFile).toHaveBeenCalledWith(image, expect.any(Function), expect.any(AbortSignal));
+    expect(saveRemoteFile).toHaveBeenCalledWith(image, expect.any(Function), expect.any(AbortSignal), expect.objectContaining({ saveAs: false }));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     view.rerender(<Markdown value="![Screenshot](/work/project/screen.png)\n\nMore text" workspacePath={root} />);
@@ -85,6 +86,25 @@ describe("paired chat files", () => {
     expect(await screen.findByAltText("Mobile")).toBeTruthy();
   });
 
+  it("saves under the sending chat and isolates the same file in another chat", async () => {
+    const chat = {
+      items: [{ id: "message", kind: "message", role: "assistant", text: "[ZIP download](all.zip)" }] as const,
+      workspacePath: root, isThinking: false, openTargets: [], selectedOpenAppId: "",
+    };
+    let finish!: (path: string) => void;
+    vi.mocked(saveRemoteFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<Messages {...chat} items={[...chat.items]} threadId="a" chatTitle="First issue" />);
+    fireEvent.click(screen.getByText("ZIP download"));
+    expect(saveRemoteFile).toHaveBeenCalledWith(zip, expect.any(Function), expect.any(AbortSignal),
+      { chatTitle: "First issue", threadId: "a", saveAs: false });
+    view.rerender(<Messages {...chat} items={[...chat.items]} threadId="b" chatTitle="Second issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save all.zip" }), { shiftKey: true });
+    expect(saveRemoteFile).toHaveBeenLastCalledWith(zip, expect.any(Function), expect.any(AbortSignal),
+      { chatTitle: "Second issue", threadId: "b", saveAs: true });
+    expect((await screen.findByText("Saved")).title).toBe("/Downloads/CodexManitor/Chat/all.zip");
+    await act(async () => finish("/Downloads/CodexManitor/First issue/all.zip"));
+  });
+
   it("keeps progress through chat changes and lets the user cancel and retry", async () => {
     const props = { value: "[ZIP download](all.zip)", workspacePath: root };
     let report!: (done: number, total: number) => void;
@@ -92,7 +112,7 @@ describe("paired chat files", () => {
     vi.mocked(saveRemoteFile).mockImplementationOnce((_file, progress, signal) => {
       report = progress;
       transfer = signal;
-      return new Promise(resolve => signal.addEventListener("abort", () => resolve(false)));
+      return new Promise(resolve => signal.addEventListener("abort", () => resolve("")));
     });
     const view = render(<Markdown {...props} />);
     fireEvent.click(screen.getByText("ZIP download"));
@@ -129,7 +149,7 @@ describe("paired chat files", () => {
     />);
     fireEvent.click(screen.getByText("All screenshots"));
     expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(saveRemoteFile).toHaveBeenCalledWith(zip, expect.any(Function), expect.any(AbortSignal));
+    expect(saveRemoteFile).toHaveBeenCalledWith(zip, expect.any(Function), expect.any(AbortSignal), expect.objectContaining({ saveAs: false }));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Saved")).toBeTruthy();
     fireEvent.click(screen.getByText("Source"));
