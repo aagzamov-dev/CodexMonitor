@@ -816,6 +816,26 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     spawn_configured_session(entry, default_codex_bin, codex_args, codex_home, client_version, event_sink, vec![]).await
 }
 
+#[cfg(target_os = "macos")]
+fn workspace_access_error(path: &Path, error: std::io::Error) -> String {
+    if error.kind() == ErrorKind::PermissionDenied {
+        return format!(
+            "Cannot access {}. Allow folder access in System Settings → Privacy & Security → Files and Folders, then reconnect.",
+            path.display()
+        );
+    }
+    format!("Cannot open workspace folder {}: {error}", path.display())
+}
+
+#[cfg(target_os = "macos")]
+async fn preflight_workspace(path: &Path) -> Result<(), String> {
+    // Resolve the macOS folder permission prompt before the child starts its initialize deadline.
+    tokio::fs::read_dir(path)
+        .await
+        .map(drop)
+        .map_err(|error| workspace_access_error(path, error))
+}
+
 pub(crate) async fn spawn_configured_session<E: EventSink>(
     entry: WorkspaceEntry,
     default_codex_bin: Option<String>,
@@ -833,6 +853,8 @@ pub(crate) async fn spawn_configured_session<E: EventSink>(
             command.env_remove(name);
         }
     }
+    #[cfg(target_os = "macos")]
+    preflight_workspace(Path::new(&entry.path)).await?;
     command.current_dir(&entry.path);
     if let Some(path) = codex_home.as_ref() {
         command.env("CODEX_HOME", path);
@@ -1201,6 +1223,32 @@ mod tests {
     };
     use std::collections::HashMap;
     use serde_json::json;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workspace_preflight_checks_directory_access() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            super::preflight_workspace(std::path::Path::new(".")).await.unwrap();
+            let error = super::preflight_workspace(std::path::Path::new("Cargo.toml"))
+                .await
+                .unwrap_err();
+            assert!(error.contains("Cargo.toml"));
+            assert!(!error.contains("Files and Folders"));
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workspace_preflight_explains_denied_access() {
+        for code in [libc::EPERM, libc::EACCES] {
+            let error = super::workspace_access_error(
+                std::path::Path::new("/example/Desktop"),
+                std::io::Error::from_raw_os_error(code),
+            );
+            assert!(error.contains("/example/Desktop"));
+            assert!(error.contains("Files and Folders"));
+        }
+    }
 
     #[test]
     fn account_switch_waits_for_completion_in_either_submission_order() {

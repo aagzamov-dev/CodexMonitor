@@ -115,6 +115,17 @@ It still validates the returned account user, scope and freshness before enrollm
 If OpenAI declines access, cancel the browser request. A pairing code cannot resolve a consent failure.
 Standard builds can use a broker-compatible rcodex in `~/.cargo/bin`.
 
+### Local macOS Preview
+
+Keep the same local signing identity and bundle identifier across Preview builds so macOS can
+remember folder access. The first launch may ask for access again. Before installing the app,
+run these commands with your own local identity. Signing here is only for local testing.
+
+```bash
+bash scripts/build-paired-mac.sh --no-sign --config '{"identifier":"dev.aagzamov.codexmonitor.preview"}'
+CODESIGN_IDENTITY="Your local code signing identity" bash scripts/sign-preview-mac.sh "src-tauri/target/release/bundle/macos/Codex Monitor.app"
+```
+
 ### iOS + Tailscale Setup (TCP)
 
 Use this when connecting the iOS app to a desktop-hosted daemon over your Tailscale tailnet.
