@@ -33,7 +33,7 @@ async fn read_account() -> Result<CodexAuth> {
     let mut input = child.stdin.take().context("Missing Codex input")?;
     let mut lines = BufReader::new(child.stdout.take().context("Missing Codex output")?).lines();
     for request in [
-        json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_monitor","version":"0.7.68"}}}),
+        json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_monitor","version":"0.7.69"}}}),
         json!({"method":"initialized"}),
         json!({"id":2,"method":"getAuthStatus","params":{"includeToken":true,"refreshToken":false}}),
     ] {
