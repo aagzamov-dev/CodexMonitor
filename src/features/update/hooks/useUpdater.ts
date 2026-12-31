@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
@@ -97,6 +98,11 @@ export function useUpdater({
     }
     let update: Awaited<ReturnType<typeof check>> | null = null;
     try {
+      if (import.meta.env.VITE_MANUAL_UPDATES === "true") {
+        await openUrl("https://github.com/aagzamov-dev/CodexMonitor/releases/latest");
+        setState({ stage: "idle" });
+        return;
+      }
       clearLatestTimeout();
       setState({ stage: "checking" });
       update = await check();
@@ -211,6 +217,9 @@ export function useUpdater({
   }, [checkForUpdates, enabled, onDebug]);
 
   useEffect(() => {
+    if (import.meta.env.VITE_MANUAL_UPDATES === "true") {
+      return;
+    }
     if (!enabled || !autoCheckOnMount || import.meta.env.DEV || !isTauri()) {
       return;
     }
@@ -222,7 +231,7 @@ export function useUpdater({
   }, [autoCheckOnMount, checkForUpdates, enabled]);
 
   useEffect(() => {
-    if (!enabled || !isTauri()) {
+    if (import.meta.env.VITE_MANUAL_UPDATES === "true" || !enabled || !isTauri()) {
       return;
     }
     const pendingVersion = loadPendingPostUpdateVersion();

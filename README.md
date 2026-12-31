@@ -115,6 +115,26 @@ It still validates the returned account user, scope and freshness before enrollm
 If OpenAI declines access, cancel the browser request. A pairing code cannot resolve a consent failure.
 Standard builds can use a broker-compatible rcodex in `~/.cargo/bin`.
 
+### Desktop installers on GitHub
+
+Run [Desktop release](https://github.com/aagzamov-dev/CodexMonitor/actions/workflows/release.yml)
+on `main`. Leave **Create a draft release** unchecked for a build-only run. Download
+`desktop-installers` from the run summary within 14 days. It includes SHA256SUMS and three installers.
+
+| Platform | Installer | Notes |
+| --- | --- | --- |
+| Apple Silicon | DMG | Includes the Codex Remote helper. Ad-hoc signed, without Apple notarization. |
+| CachyOS x86_64 | AppImage | Mark the downloaded AppImage executable with `chmod +x` before opening it. |
+| Windows x64 | NSIS EXE | Unsigned. Windows may display a trust warning. |
+
+These builds use `dev.aagzamov.codexmonitor` for app settings, separate from Preview.
+Install the Codex CLI for local sessions. **Check for Updates** opens this fork's GitHub
+releases page. No signing keys or automatic updates are required.
+
+To prepare a release, set a new matching version in the app manifests and lockfiles,
+then run the workflow on `main` with the draft option checked. Only the draft job has
+release write access. Review the files and notes on GitHub before publishing manually.
+
 ### Local macOS Preview
 
 Keep the same local signing identity and bundle identifier across Preview builds so macOS can

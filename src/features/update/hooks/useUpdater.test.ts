@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type { DebugEntry } from "../../../types";
@@ -9,6 +10,10 @@ import { STORAGE_KEY_PENDING_POST_UPDATE_VERSION } from "../utils/postUpdateRele
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: vi.fn(() => true),
+}));
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-updater", () => ({
@@ -34,6 +39,24 @@ describe("useUpdater", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("opens the fork release only on request in manual update builds", async () => {
+    vi.stubEnv("VITE_MANUAL_UPDATES", "true");
+    vi.stubEnv("DEV", false);
+    const { result } = renderHook(() => useUpdater({}));
+
+    expect(openUrl).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.checkForUpdates({ announceNoUpdate: true });
+    });
+
+    expect(checkMock).not.toHaveBeenCalled();
+    expect(openUrl).toHaveBeenCalledWith(
+      "https://github.com/aagzamov-dev/CodexMonitor/releases/latest",
+    );
+    expect(result.current.state.stage).toBe("idle");
   });
 
   it("sets error state when update check fails", async () => {

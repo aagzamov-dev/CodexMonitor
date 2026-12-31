@@ -1,701 +1,176 @@
-name: Release
+name: Desktop release
 
 on:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Create a draft release after all three installers pass validation
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  build_macos:
-    runs-on: macos-latest
-    environment: release
-    env:
-      CODESIGN_IDENTITY: ${{ vars.CODESIGN_IDENTITY }}
-      NOTARY_PROFILE_NAME: ${{ vars.NOTARY_PROFILE_NAME }}
-      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      TAURI_SIGNING_PRIVATE_KEY_B64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_B64 }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: Install CMake
-        run: brew install cmake
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Import signing certificate
-        env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN=build.keychain
-          CERT_PATH=cert.p12
-
-          echo "$APPLE_CERTIFICATE_P12" | base64 --decode > "$CERT_PATH" 2>/dev/null || \
-            echo "$APPLE_CERTIFICATE_P12" | base64 -D > "$CERT_PATH"
-
-          security create-keychain -p "" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "" "$KEYCHAIN"
-          security import "$CERT_PATH" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security list-keychains -d user -s "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
-
-      - name: Configure notarytool credentials
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          APPLE_API_PRIVATE_KEY_B64: ${{ secrets.APPLE_API_PRIVATE_KEY_B64 }}
-        run: |
-          set -euo pipefail
-          mkdir -p private_keys
-          echo "$APPLE_API_PRIVATE_KEY_B64" | base64 --decode > private_keys/AuthKey.p8
-          xcrun notarytool store-credentials "$NOTARY_PROFILE_NAME" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --key "private_keys/AuthKey.p8"
-
-      - name: Write Tauri signing key
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.tauri"
-          echo "$TAURI_SIGNING_PRIVATE_KEY_B64" | base64 --decode > "$HOME/.tauri/codexmonitor.key"
-
-      - name: Build app bundle
-        run: |
-          set -euo pipefail
-          export TAURI_SIGNING_PRIVATE_KEY
-          TAURI_SIGNING_PRIVATE_KEY="$(cat "$HOME/.tauri/codexmonitor.key")"
-          npm run tauri -- build --bundles app
-
-      - name: Build daemon binaries
-        run: |
-          set -euo pipefail
-          cd src-tauri
-          cargo build --release --bin codex_monitor_daemon --bin codex_monitor_daemonctl
-
-      - name: Bundle OpenSSL and re-sign
-        run: |
-          set -euo pipefail
-          CODESIGN_IDENTITY="$CODESIGN_IDENTITY" \
-            scripts/macos-fix-openssl.sh
-
-      - name: Notarize and staple
-        run: |
-          set -euo pipefail
-          ditto -c -k --keepParent \
-            "src-tauri/target/release/bundle/macos/Codex Monitor.app" \
-            CodexMonitor.zip
-
-          xcrun notarytool submit CodexMonitor.zip \
-            --keychain-profile "$NOTARY_PROFILE_NAME" \
-            --wait
-
-          xcrun stapler staple \
-            "src-tauri/target/release/bundle/macos/Codex Monitor.app"
-
-      - name: Package artifacts
-        run: |
-          set -euo pipefail
-          VERSION=$(python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("src-tauri/tauri.conf.json").read_text())
-          print(data["version"])
-          PY
-          )
-
-          mkdir -p release-artifacts release-artifacts/dmg-root
-          rm -rf "release-artifacts/dmg-root/Codex Monitor.app"
-          ditto "src-tauri/target/release/bundle/macos/Codex Monitor.app" \
-            "release-artifacts/dmg-root/Codex Monitor.app"
-
-          ditto -c -k --keepParent \
-            "src-tauri/target/release/bundle/macos/Codex Monitor.app" \
-            release-artifacts/CodexMonitor.zip
-
-          hdiutil create -volname "Codex Monitor" \
-            -srcfolder release-artifacts/dmg-root \
-            -ov -format UDZO \
-            release-artifacts/CodexMonitor_${VERSION}_aarch64.dmg
-
-          COPYFILE_DISABLE=1 tar -czf \
-            "src-tauri/target/release/bundle/macos/Codex Monitor.app.tar.gz" \
-            -C src-tauri/target/release/bundle/macos "Codex Monitor.app"
-
-          npm run tauri signer sign -- \
-            -f "$HOME/.tauri/codexmonitor.key" \
-            -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
-            "src-tauri/target/release/bundle/macos/Codex Monitor.app.tar.gz"
-
-          cp "src-tauri/target/release/bundle/macos/Codex Monitor.app.tar.gz" \
-            release-artifacts/CodexMonitor.app.tar.gz
-          cp "src-tauri/target/release/bundle/macos/Codex Monitor.app.tar.gz.sig" \
-            release-artifacts/CodexMonitor.app.tar.gz.sig
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-artifacts
-          path: |
-            release-artifacts/CodexMonitor.zip
-            release-artifacts/CodexMonitor_*_aarch64.dmg
-            release-artifacts/CodexMonitor.app.tar.gz
-            release-artifacts/CodexMonitor.app.tar.gz.sig
-
-  build_linux:
-    name: linux bundles (${{ matrix.arch }})
-    runs-on: ${{ matrix.platform }}
-    environment: release
-    env:
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      TAURI_SIGNING_PRIVATE_KEY_B64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_B64 }}
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-24.04
-            arch: x86_64
-          - platform: ubuntu-24.04-arm
-            arch: aarch64
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: install dependencies (linux only)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 xdg-utils libasound2-dev rpm
-
-      - name: setup node
-        uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: install frontend dependencies
-        run: npm ci
-
-      - name: Write Tauri signing key
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.tauri"
-          echo "$TAURI_SIGNING_PRIVATE_KEY_B64" | base64 --decode > "$HOME/.tauri/codexmonitor.key"
-
-      - name: build AppImage and RPM
-        run: |
-          set -euo pipefail
-          export TAURI_SIGNING_PRIVATE_KEY
-          TAURI_SIGNING_PRIVATE_KEY="$(cat "$HOME/.tauri/codexmonitor.key")"
-          npm run tauri -- build --bundles appimage,rpm
-
-      - name: Validate Linux bundle outputs
-        run: |
-          set -euo pipefail
-          mapfile -t appimages < <(find src-tauri/target/release/bundle/appimage -type f -name '*.AppImage*' | sort)
-          mapfile -t rpms < <(find src-tauri/target/release/bundle/rpm -type f -name '*.rpm' | sort)
-          if [ ${#appimages[@]} -eq 0 ]; then
-            echo "No AppImage output found"
-            exit 1
-          fi
-          if [ ${#rpms[@]} -eq 0 ]; then
-            echo "No RPM output found"
-            exit 1
-          fi
-
-      - name: Upload Linux bundles
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-bundles-${{ matrix.arch }}
-          path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage*
-            src-tauri/target/release/bundle/rpm/*.rpm
-
-  build_windows:
-    runs-on: windows-latest
-    environment: release
+          - os: macos-15
+            target: macos-arm64
+            file: macos-arm64.dmg
+          - os: ubuntu-24.04
+            target: cachyos-x86_64
+            file: cachyos-x86_64.AppImage
+          - os: windows-2025
+            target: windows-x64
+            file: windows-x64.exe
     env:
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      TAURI_SIGNING_PRIVATE_KEY_B64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_B64 }}
+      VITE_MANUAL_UPDATES: "true"
+      MONITOR_RELEASE_IDENTIFIER: dev.aagzamov.codexmonitor
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v4
-
-      - name: setup node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: lts/*
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
           cache: npm
-
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: Install LLVM (bindgen)
-        run: choco install llvm -y --no-progress
-
-      - name: Configure LLVM (bindgen)
-        run: |
-          echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> $env:GITHUB_ENV
-          echo "C:\\Program Files\\LLVM\\bin" >> $env:GITHUB_PATH
-
-      - name: install frontend dependencies
-        run: npm ci
-
-      - name: Write Tauri signing key
+      - name: Set up Rust and verify release metadata
         shell: bash
         run: |
           set -euo pipefail
-          python - <<'PY'
-          import base64
-          import os
-          from pathlib import Path
-
-          raw = base64.b64decode(os.environ["TAURI_SIGNING_PRIVATE_KEY_B64"])
-          home = Path.home()
-          target = home / ".tauri"
-          target.mkdir(parents=True, exist_ok=True)
-          (target / "codexmonitor.key").write_bytes(raw)
-          PY
-
-      - name: build windows bundles
-        shell: bash
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc -vV
+          node -e 'const app = require("./src-tauri/tauri.conf.json"); const overlay = require("./src-tauri/tauri.release.conf.json"); if (app.version !== require("./package.json").version || overlay.identifier !== process.env.MONITOR_RELEASE_IDENTIFIER) throw Error("Inconsistent release metadata")'
+          mkdir -p installers
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
         run: |
-          set -euo pipefail
-          export TAURI_SIGNING_PRIVATE_KEY
-          TAURI_SIGNING_PRIVATE_KEY="$(cat "$HOME/.tauri/codexmonitor.key")"
-          npm run tauri:build:win
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-artifacts
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe*
-            src-tauri/target/release/bundle/msi/*.msi*
-
-  release:
-    runs-on: ubuntu-latest
-    environment: release
-    needs:
-      - build_macos
-      - build_linux
-      - build_windows
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Download macOS artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-artifacts
-          path: release-artifacts
-
-      - name: Download Linux bundles
-        uses: actions/download-artifact@v4
-        with:
-          pattern: linux-bundles-*
-          path: release-artifacts
-          merge-multiple: true
-
-      - name: Download Windows artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-artifacts
-          path: release-artifacts
-
-      - name: Normalize release artifact filenames
-        run: |
-          set -euo pipefail
-          while IFS= read -r -d '' artifact; do
-            dir=$(dirname "$artifact")
-            file=$(basename "$artifact")
-            normalized="${file// /.}"
-            if [ "$file" = "$normalized" ]; then
-              continue
-            fi
-            target="${dir}/${normalized}"
-            if [ -e "$target" ]; then
-              echo "Cannot normalize filename because target already exists: $target"
-              exit 1
-            fi
-            echo "Renaming $artifact -> $target"
-            mv "$artifact" "$target"
-          done < <(find release-artifacts -type f -name '* *' -print0)
-
-      - name: Validate RPM artifacts
-        run: |
-          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm
-          mapfile -t rpms < <(find release-artifacts -type f -name '*.rpm' | sort)
-          if [ ${#rpms[@]} -eq 0 ]; then
-            echo "No RPM artifacts found"
-            find release-artifacts -type f | sort
-            exit 1
-          fi
-          for rpm_file in "${rpms[@]}"; do
-            rpm -qip "$rpm_file"
-            rpm -qp --requires "$rpm_file"
+          sudo apt-get install -y cmake clang libclang-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 xdg-utils libasound2-dev libssl-dev pkg-config
+      - name: Configure Windows bindgen
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) {
+            choco install llvm -y --no-progress
+          }
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+      - run: npm ci
+      - name: Bundle Apple Silicon app with the pinned Codex Remote helper
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          command -v cmake || brew install cmake
+          bash scripts/build-paired-mac.sh --no-sign --config src-tauri/tauri.release.conf.json
+          app="src-tauri/target/release/bundle/macos/Codex Monitor.app"
+          for bin in codex-monitor codex_monitor_daemon codex_monitor_daemonctl rcodex; do
+            test -x "$app/Contents/MacOS/$bin"
+            lipo -verify_arch arm64 "$app/Contents/MacOS/$bin"
+            codesign --force --sign - "$app/Contents/MacOS/$bin"
           done
-
-      - name: Build latest.json
-        run: |
-          set -euo pipefail
-          VERSION=$(python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("src-tauri/tauri.conf.json").read_text())
-          print(data["version"])
-          PY
-          )
-
-          SIGNATURE=$(cat release-artifacts/CodexMonitor.app.tar.gz.sig)
-          LAST_TAG=$(git tag --sort=-version:refname \
-            | grep -v "^v${VERSION}$" \
-            | head -n 1 || true)
-          RANGE_END="${GITHUB_SHA}"
-          if [ -n "$LAST_TAG" ]; then
-            git log "${LAST_TAG}..${RANGE_END}" --pretty=format:"%s" > release-artifacts/release-commits.txt
-          else
-            git log "${RANGE_END}" --pretty=format:"%s" > release-artifacts/release-commits.txt
-          fi
-
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          lines = Path("release-artifacts/release-commits.txt").read_text().splitlines()
-          pattern = re.compile(r"^(feat|fix|perf)(?:\([^)]*\))?:\s*(.+)$", re.IGNORECASE)
-          groups = {"feat": [], "fix": [], "perf": []}
-          for line in lines:
-              match = pattern.match(line.strip())
-              if not match:
-                  continue
-              kind = match.group(1).lower()
-              message = match.group(2).strip()
-              if message:
-                  groups[kind].append(message)
-
-          sections = [
-              ("## New Features", "feat"),
-              ("## Fixes", "fix"),
-              ("## Performance Improvements", "perf"),
-          ]
-          output = []
-          for title, key in sections:
-              items = groups[key]
-              if not items:
-                  continue
-              output.append(title)
-              output.extend([f"- {item}" for item in items])
-              output.append("")
-
-          notes = "\n".join(output).strip()
-          if not notes:
-              notes = "- No user-facing changes."
-
-          Path("release-artifacts/release-notes.md").write_text(notes + "\n")
-          PY
-
-          python3 - <<PY
-          import json
-          from datetime import datetime, timezone
-          from pathlib import Path
-          from urllib.parse import quote
-
-          notes = Path("release-artifacts/release-notes.md").read_text().strip()
-          artifacts_dir = Path("release-artifacts")
-
-          def release_url(filename):
-            return f"https://github.com/Dimillian/CodexMonitor/releases/download/v${VERSION}/{quote(filename)}"
-
-          platforms = {
-            "darwin-aarch64": {
-              "url": release_url("CodexMonitor.app.tar.gz"),
-              "signature": "${SIGNATURE}",
-            }
-          }
-
-          appimages = list(artifacts_dir.rglob("*.AppImage.tar.gz"))
-          if not appimages:
-            appimages = list(artifacts_dir.rglob("*.AppImage"))
-          if not appimages:
-            raise SystemExit("No AppImage artifacts found for latest.json")
-
-          def detect_arch(name):
-            lowered = name.lower()
-            if "aarch64" in lowered or "arm64" in lowered:
-              return "aarch64"
-            if "x86_64" in lowered or "amd64" in lowered:
-              return "x86_64"
-            return None
-
-          for appimage in appimages:
-            arch = detect_arch(appimage.name)
-            if not arch:
-              continue
-            sig_path = appimage.with_suffix(appimage.suffix + ".sig")
-            if not sig_path.exists():
-              raise SystemExit(f"Missing signature for {appimage.name}")
-            platforms[f"linux-{arch}"] = {
-              "url": release_url(appimage.name),
-              "signature": sig_path.read_text().strip(),
-            }
-
-          exe_candidates = sorted(artifacts_dir.rglob("*.exe"), key=lambda p: p.name.lower())
-          windows_installer = None
-          preferred_installers = []
-          for candidate in exe_candidates:
-            lowered = candidate.name.lower()
-            if "codexmonitor" in lowered and ("setup" in lowered or "installer" in lowered):
-              preferred_installers.append(candidate)
-          if preferred_installers:
-            windows_installer = preferred_installers[0]
-          else:
-            for candidate in exe_candidates:
-              lowered = candidate.name.lower()
-              if "setup" in lowered or "installer" in lowered:
-                windows_installer = candidate
-                break
-            if windows_installer is None and exe_candidates:
-              windows_installer = exe_candidates[0]
-          if windows_installer is None:
-            raise SystemExit("No Windows installer (.exe) found for latest.json")
-
-          print(f"Selected Windows installer for latest.json: {windows_installer.name}")
-
-          win_sig_path = windows_installer.with_suffix(windows_installer.suffix + ".sig")
-          if not win_sig_path.exists():
-            raise SystemExit(f"Missing signature for {windows_installer.name}")
-
-          platforms["windows-x86_64"] = {
-            "url": release_url(windows_installer.name),
-            "signature": win_sig_path.read_text().strip(),
-          }
-
-          payload = {
-            "version": "${VERSION}",
-            "notes": notes,
-            "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "platforms": platforms,
-          }
-
-          Path("release-artifacts/latest.json").write_text(json.dumps(payload, indent=2) + "\n")
-          PY
-
-      - name: Validate latest.json artifact references
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          from urllib.parse import unquote, urlparse
-
-          artifacts_dir = Path("release-artifacts")
-          latest_path = artifacts_dir / "latest.json"
-          payload = json.loads(latest_path.read_text())
-          available_files = {path.name for path in artifacts_dir.rglob("*") if path.is_file()}
-
-          missing = []
-          for platform, metadata in payload.get("platforms", {}).items():
-            url = metadata.get("url", "")
-            filename = Path(unquote(urlparse(url).path)).name
-            if filename not in available_files:
-              missing.append((platform, filename))
-
-          if missing:
-            print("latest.json references missing artifacts:")
-            for platform, filename in missing:
-              print(f"- {platform}: {filename}")
-            raise SystemExit(1)
-
-          print(f"Validated {len(payload.get('platforms', {}))} latest.json platform URL(s).")
-          PY
-
-      - name: Create GitHub release
+          codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir dmg-root
+          ditto "$app" "dmg-root/Codex Monitor.app"
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "Codex Monitor" -srcfolder dmg-root -format UDZO installers/macos-arm64.dmg
+          hdiutil verify installers/macos-arm64.dmg
+      - name: Bundle CachyOS AppImage
+        if: runner.os == 'Linux'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: "1"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
-          VERSION=$(python3 - <<'PY'
-          import json
-          from pathlib import Path
+          npm run tauri -- build --ci --no-sign --config src-tauri/tauri.release.conf.json --bundles appimage
+          cp src-tauri/target/release/bundle/appimage/*.AppImage installers/cachyos-x86_64.AppImage
+          file installers/cachyos-x86_64.AppImage | grep -q 'x86-64'
+          installers/cachyos-x86_64.AppImage --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+      - name: Bundle Windows NSIS installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run tauri -- build --ci --no-sign --config src-tauri/tauri.release.conf.json --bundles nsis
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe installers/windows-x64.exe
+          test "$(head -c 2 installers/windows-x64.exe)" = MZ
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.target }}
+          path: installers/${{ matrix.file }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
 
-          data = json.loads(Path("src-tauri/tauri.conf.json").read_text())
-          print(data["version"])
-          PY
-          )
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+      - name: Validate and checksum installers
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir packages
+          for file in macos-arm64.dmg cachyos-x86_64.AppImage windows-x64.exe; do
+            test -s "installers/$file"
+            mv "installers/$file" "packages/CodexMonitor-$version-$file"
+          done
+          cd packages
+          sha256sum CodexMonitor-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-installers
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
 
-          shopt -s nullglob globstar
-          appimages=(release-artifacts/**/*.AppImage*)
-          mapfile -t rpms < <(find release-artifacts -type f -name '*.rpm' | sort)
-          mapfile -t windows_exes < <(find release-artifacts -type f -name '*.exe*' | sort)
-          mapfile -t windows_msis < <(find release-artifacts -type f -name '*.msi*' | sort)
-          if [ ${#rpms[@]} -eq 0 ]; then
-            echo "No RPM artifacts found for release upload"
-            find release-artifacts -type f | sort
-            exit 1
-          fi
-          if [ ${#windows_exes[@]} -eq 0 ]; then
-            echo "No Windows .exe artifacts found for release upload"
-            find release-artifacts -type f | sort
-            exit 1
-          fi
-          if [ ${#windows_msis[@]} -eq 0 ]; then
-            echo "No Windows .msi artifacts found for release upload"
-            find release-artifacts -type f | sort
-            exit 1
-          fi
-
-          gh release create "v${VERSION}" \
-            --title "v${VERSION}" \
-            --notes-file release-artifacts/release-notes.md \
-            --target "$GITHUB_SHA" \
-            release-artifacts/CodexMonitor.zip \
-            release-artifacts/CodexMonitor_*_aarch64.dmg \
-            release-artifacts/CodexMonitor.app.tar.gz \
-            release-artifacts/CodexMonitor.app.tar.gz.sig \
-            "${appimages[@]}" \
-            "${rpms[@]}" \
-            "${windows_exes[@]}" \
-            "${windows_msis[@]}" \
-            release-artifacts/latest.json
-
-      - name: Bump version and open PR
+  draft:
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: desktop-release-draft
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-installers
+      - name: Create unpublished draft
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("src-tauri/tauri.conf.json").read_text())
-          print(data["version"])
-          PY
-          )
-
-          NEXT_VERSION=$(python3 - <<'PY' "$VERSION"
-          import sys
-
-          version = sys.argv[1]
-          parts = version.split(".")
-          if len(parts) != 3:
-              raise SystemExit("Expected version like 0.X.Y")
-
-          major, minor, patch = (int(p) for p in parts)
-          print(f"{major}.{minor}.{patch + 1}")
-          PY
-          )
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          npm version "$NEXT_VERSION" --no-git-tag-version
-
-          python3 - <<PY
-          import json
-          from pathlib import Path
-
-          path = Path("src-tauri/tauri.conf.json")
-          data = json.loads(path.read_text())
-          data["version"] = "$NEXT_VERSION"
-          path.write_text(json.dumps(data, indent=2) + "\n")
-          PY
-
-          python3 - <<PY
-          import re
-          from pathlib import Path
-
-          path = Path("src-tauri/Cargo.toml")
-          content = path.read_text()
-          content, count = re.subn(
-            r'(?m)^version = ".*"$',
-            'version = "$NEXT_VERSION"',
-            content,
-            count=1,
-          )
-          if count != 1:
-            raise SystemExit("Failed to update src-tauri/Cargo.toml version")
-          path.write_text(content)
-          PY
-
-          python3 - <<PY
-          import re
-          from pathlib import Path
-
-          path = Path("src-tauri/Cargo.lock")
-          content = path.read_text()
-          content, count = re.subn(
-            r'(?ms)(\[\[package\]\]\nname = "codex-monitor"\nversion = ")[^"]+(")',
-            r'\g<1>$NEXT_VERSION\2',
-            content,
-            count=1,
-          )
-          if count != 1:
-            raise SystemExit("Failed to update codex-monitor version in src-tauri/Cargo.lock")
-          path.write_text(content)
-          PY
-
-          python3 - <<PY
-          import plistlib
-          from pathlib import Path
-
-          path = Path("src-tauri/gen/apple/codex-monitor_iOS/Info.plist")
-          with path.open("rb") as f:
-            data = plistlib.load(f)
-
-          data["CFBundleShortVersionString"] = "$NEXT_VERSION"
-          data["CFBundleVersion"] = "$NEXT_VERSION"
-
-          with path.open("wb") as f:
-            plistlib.dump(data, f, sort_keys=False)
-          PY
-
-          git checkout -b "chore/bump-version-${NEXT_VERSION}"
-          git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/gen/apple/codex-monitor_iOS/Info.plist
-          git commit -m "chore: bump version to ${NEXT_VERSION}"
-          git push origin "chore/bump-version-${NEXT_VERSION}"
-
-          gh pr create \
-            --title "chore: bump version to ${NEXT_VERSION}" \
-            --body "Post-release version bump to ${NEXT_VERSION}." \
-            --base main \
-            --head "chore/bump-version-${NEXT_VERSION}"
+          sha256sum --check SHA256SUMS
+          mac=(CodexMonitor-*-macos-arm64.dmg)
+          [[ "${mac[0]}" =~ ^CodexMonitor-([0-9]+\.[0-9]+\.[0-9]+)-macos-arm64\.dmg$ ]]
+          version="${BASH_REMATCH[1]}"
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "Codex Monitor $version" --generate-notes \
+            --notes "Manual updates. macOS is ad-hoc signed and unnotarized. Windows is unsigned. On CachyOS, mark the AppImage executable before running." \
+            CodexMonitor-* SHA256SUMS
