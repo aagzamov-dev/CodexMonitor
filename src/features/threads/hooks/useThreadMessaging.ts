@@ -1,3 +1,4 @@
+import { withPanelRequest } from "@/features/git/chatRepositories";
 import { useMachineActive } from "@app/hooks/machineSession";
 import { useCallback } from "react";
 import type { Dispatch, MutableRefObject } from "react";
@@ -240,7 +241,7 @@ export function useThreadMessaging({
             workspace.id,
             threadId,
             activeTurnId ?? "",
-            finalText,
+            withPanelRequest(finalText, workspace.id, threadId),
             images,
             appMentions.length > 0 ? appMentions : undefined,
             machineActive,
@@ -248,7 +249,7 @@ export function useThreadMessaging({
           : (await sendUserMessageService(
             workspace.id,
             threadId,
-            finalText,
+            withPanelRequest(finalText, workspace.id, threadId),
             buildTurnStartPayload({
               model: resolvedModel,
               effort: resolvedEffort,

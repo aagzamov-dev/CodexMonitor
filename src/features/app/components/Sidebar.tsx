@@ -10,7 +10,7 @@ import type {
 } from "../../../types";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
-import { ChevronDown, FolderOpen, SquarePen } from "lucide-react";
+import { FolderOpen, SquarePen } from "lucide-react";
 import { SidebarBottomRail } from "./SidebarBottomRail";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarMachineSelector, type SidebarMachineSelectorProps } from "./SidebarMachineSelector";
@@ -905,25 +905,24 @@ export const Sidebar = memo(function Sidebar({
     >
       <div className="sidebar-drag-strip" />
       <div className="project-navigation">
-        <button className="project-home" onClick={onSelectHome} title="Home">
-          <img src="/app-icon.png" width={22} height={22} alt="" />
-          Codex Monitor
+        <button className="project-home" onClick={onSelectHome} title="Home" aria-label="Codex Monitor">
+          <img src="/app-icon.png" width={20} height={20} alt="" />
+          {!machineSelector && "Codex Monitor"}
         </button>
+        {machineSelector && <SidebarMachineSelector {...machineSelector} />}
         {chatWorkspace ? (
           <button
             className="project-new-chat"
             onClick={() => onAddAgent(chatWorkspace)}
             disabled={deletingWorktreeIds.has(chatWorkspace.id)}
+            aria-label="New chat"
             title={`New chat in ${chatWorkspace.name}`}
           >
             <SquarePen size={16} aria-hidden />
-            New chat
           </button>
         ) : projectChoices.length > 0 ? (
-          <label className="project-new-chat">
+          <label className="project-new-chat" title="New chat in project">
             <SquarePen size={16} aria-hidden />
-            New chat
-            <ChevronDown size={14} aria-hidden />
             <select
               aria-label="New chat in project"
               value=""
@@ -942,7 +941,6 @@ export const Sidebar = memo(function Sidebar({
           </label>
         ) : null}
       </div>
-      {machineSelector && <SidebarMachineSelector {...machineSelector} />}
       <SidebarHeader
         onSelectHome={onSelectHome}
         onAddWorkspace={onAddWorkspace}

@@ -543,6 +543,21 @@ describe("Markdown file-like href behavior", () => {
     expect(screen.getByText("Split helpers by concern.")).toBeTruthy();
   });
 
+  it("copies a one-line command without the Markdown fence", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const command = "git@ssh.dev.azure.com:v3/team/project/repo";
+      render(<Markdown value={["```", command, "```"].join("\n")} className="markdown"
+        codeBlockStyle="message" codeBlockCopyUseModifier />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+      expect(writeText).toHaveBeenCalledWith(command);
+      expect(await screen.findByTitle("Copied")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("copies only the selected table with headers and tab-separated cells", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });

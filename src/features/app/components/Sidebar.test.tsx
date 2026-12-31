@@ -194,6 +194,18 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: "More..." })).toBeNull();
   });
 
+  it("keeps the machine and icon-only chat action together", () => {
+    render(
+      <Sidebar {...baseProps} workspaces={[project]} activeWorkspaceId={project.id}
+        machineSelector={{ activeMachineId: null, remoteMachines, onSwitchMachine: vi.fn(), onManageConnections: vi.fn() }} />
+    );
+    const button = screen.getByRole("button", { name: "New chat" });
+    expect(button.textContent).toBe("");
+    expect(button.closest(".project-navigation")?.contains(
+      screen.getByRole("button", { name: /Switch machine/ }),
+    )).toBe(true);
+  });
+
   it("lists the current machine above Projects and switches to the selected remote", async () => {
     const onSwitchMachine = vi.fn(async () => {});
     const onManageConnections = vi.fn();

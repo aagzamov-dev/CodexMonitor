@@ -210,7 +210,7 @@ export function useDesktopChatTabs({
         });
       }
     }
-    if (activeWorkspace && activeWorkspaceId && !activeThreadId) {
+    if (activeWorkspace && activeWorkspaceId && !activeThreadId && !activeDraftId) {
       tabs.unshift({
         id: chatTabId(activeWorkspaceId, null),
         workspaceId: activeWorkspaceId,

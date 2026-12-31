@@ -46,7 +46,7 @@ export function useComposerInputLayout({
     if (!textarea) {
       return;
     }
-    const minTextareaHeight = isExpanded ? (isPhoneLayout ? 152 : 180) : isPhoneLayout ? 40 : 32;
+    const minTextareaHeight = isExpanded ? (isPhoneLayout ? 152 : 180) : isPhoneLayout ? 40 : 28;
     const maxTextareaHeight = isExpanded ? (isPhoneLayout ? 280 : 320) : isPhoneLayout ? 168 : 120;
     textarea.style.height = "auto";
     textarea.style.minHeight = `${minTextareaHeight}px`;

@@ -1587,3 +1587,48 @@
 .layout-desktop .diff-section + .diff-section {
   padding-top: 8px;
 }
+
+.chat-repositories {
+  flex: none;
+  padding: 2px 0 5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chat-repositories .git-reference-list {
+  max-height: min(24vh, 190px);
+  overflow-y: auto;
+}
+
+.chat-repo-row, .chat-repositories form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-repo-row .git-reference-row, .chat-repositories input {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-repo-row .git-reference-row[aria-current] {
+  background: var(--surface-active);
+  color: var(--text-strong);
+}
+
+.chat-repositories input {
+  background: var(--surface-control);
+  color: inherit;
+  border: 1px solid var(--border-subtle);
+  padding: 5px;
+  border-radius: 5px;
+}
+
+.chat-repositories [role="alert"] {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-danger);
+}
+
+.git-tree-item .diff-dir { display: none; }
+.git-tree-item .git-reference-row { padding-inline-start: 4px; }
+.git-tree-item [aria-expanded="true"] svg { transform: rotate(90deg); }

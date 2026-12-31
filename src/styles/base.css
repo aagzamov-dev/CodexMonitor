@@ -105,6 +105,18 @@ body {
   -webkit-app-region: no-drag !important;
 }
 
+.app.layout-desktop {
+  --main-topbar-height: 38px;
+  --titlebar-toggle-size: 26px;
+  --titlebar-collapsed-left-extra: 0px;
+  --chat-tabs-height: 36px;
+}
+
+.app.layout-desktop:has(.desktop-main.has-chat-tabs) .titlebar-controls {
+  height: var(--chat-tabs-height);
+  --titlebar-toggle-offset: 0px;
+}
+
 .titlebar-controls {
   position: absolute;
   top: 0;

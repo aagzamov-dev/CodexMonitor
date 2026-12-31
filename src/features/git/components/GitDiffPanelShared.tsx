@@ -1,6 +1,9 @@
+import { fileRows, type TreeRow } from "./gitFileTree";
+import ListTree from "lucide-react/dist/esm/icons/list-tree";
+import List from "lucide-react/dist/esm/icons/list";
 import type { GitLogEntry } from "../../../types";
 import ChevronRight from "lucide-react/dist/esm/icons/chevron-right";
-import { useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { useMemo, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import Minus from "lucide-react/dist/esm/icons/minus";
 import Plus from "lucide-react/dist/esm/icons/plus";
@@ -292,9 +295,9 @@ const ROW_HEIGHT = 48;
 const OVERSCAN = 10;
 
 // Both sections share the panel scroller. A section can move when its sibling collapses.
-function WindowedFiles({ files, children }: {
-  files: DiffFile[];
-  children: (file: DiffFile) => ReactNode;
+function WindowedFiles<T extends {path:string}>({ files, children }: {
+  files: T[];
+  children: (file: T) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ start: 0, end: OVERSCAN });
@@ -354,6 +357,9 @@ export function DiffSection({
   onShowFileMenu,
 }: DiffSectionProps) {
   const [expanded, setExpanded] = useState(true);
+  const [tree, setTree] = useState(false);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const rows = useMemo(() => tree && expanded ? fileRows(files,folded) : null, [tree,expanded,files,folded]);
 
   const canStageAll =
     section === "unstaged" &&
@@ -390,6 +396,22 @@ export function DiffSection({
     );
   };
 
+  const renderTree = ({file,path,depth}:TreeRow) => (
+    <div key={path} className="git-tree-item" style={{paddingInlineStart:Math.min(depth,8)*10}}>
+      {file ? renderFile(file) : (
+        <button type="button" className="git-reference-row" aria-expanded={!folded.has(path)}
+          title={path} onClick={()=>setFolded(previous=>{
+            const next = new Set(previous);
+            if (next.has(path)) next.delete(path);
+            else next.add(path);
+            return next;
+          })}>
+          <ChevronRight size={13} aria-hidden /> <span>{path.slice(0,-1).split("/").pop()}</span>
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="diff-section">
       <div className="diff-section-title diff-section-title--row">
@@ -403,6 +425,10 @@ export function DiffSection({
           <ChevronRight size={14} aria-hidden />
           <span className="diff-section-label">{title}</span>
           <span className="diff-section-count">{files.length}</span>
+        </button>
+        <button type="button" className="diff-row-action" aria-label={tree ? "Show as list" : "Show as tree"}
+          title={tree ? "Show as list" : "Show as tree"} onClick={()=>setTree(!tree)}>
+          {tree ? <List size={14} /> : <ListTree size={14} />}
         </button>
         {showSectionActions && (
           <div className="diff-section-actions" role="group" aria-label={`${title} actions`}>
@@ -488,7 +514,9 @@ export function DiffSection({
           </div>
         )}
       </div>
-      {expanded && (files.length > 150 ? (
+      {rows && (rows.length > 150 ? <WindowedFiles files={rows}>{renderTree}</WindowedFiles>
+        : <div className="diff-section-list">{rows.map(renderTree)}</div>)}
+      {expanded && !tree && (files.length > 150 ? (
         <WindowedFiles files={files}>{renderFile}</WindowedFiles>
       ) : (
         <div className="diff-section-list">{files.map(renderFile)}</div>

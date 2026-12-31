@@ -1,3 +1,4 @@
+import type { ChatTargets } from "./ChatRepositories";
 import { useState, type ReactNode } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import ChevronRight from "lucide-react/dist/esm/icons/chevron-right";
@@ -9,6 +10,7 @@ import { pushErrorToast } from "@/services/toasts";
 import { normalizeRootPath, splitPath } from "./GitDiffPanel.utils";
 
 export type GitRepositoryActions = {
+  targets?: ChatTargets;
   branches: BranchInfo[];
   worktrees: GitWorktreeInfo[];
   onRefresh: () => void;

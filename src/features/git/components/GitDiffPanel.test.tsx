@@ -452,3 +452,16 @@ it("offers first push without inventing outgoing commits and hides it when track
   view.rerender(<GitDiffPanel {...props} logUpstream="origin/main" />);
   expect(within(view.container).queryByText("Publish branch")).toBeNull();
 });
+
+it("collapses folder rows and keeps file actions scoped to the full path in tree mode", () => {
+  const onStageFile = vi.fn();
+  const {container} = render(<GitDiffPanel {...baseProps} onStageFile={onStageFile}
+    unstagedFiles={[{path:"src/lib/file.ts",status:"M",additions:1,deletions:0}]} />);
+  const panel = within(container);
+  fireEvent.click(panel.getByRole("button",{name:"Show as tree"}));
+  fireEvent.click(panel.getByRole("button",{name:"src"}));
+  expect(panel.queryByRole("button",{name:"lib"})).toBeNull();
+  fireEvent.click(panel.getByRole("button",{name:"src"}));
+  fireEvent.click(panel.getByRole("button",{name:/^Stage file/}));
+  expect(onStageFile).toHaveBeenCalledWith("src/lib/file.ts");
+});

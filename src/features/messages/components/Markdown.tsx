@@ -431,20 +431,26 @@ function CodeBlock({ className, value, copyUseModifier }: CodeBlockProps) {
     }
   };
 
+  const copyButton = (
+    <button
+      type="button"
+      className={`ghost markdown-codeblock-copy${copied ? " is-copied" : ""}`}
+      onClick={handleCopy}
+      aria-label="Copy code block"
+      title={copied ? "Copied" : "Copy"}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+  const singleLine = !value.includes("\n");
   return (
-    <div className="markdown-codeblock">
-      <div className="markdown-codeblock-header">
-        <span className="markdown-codeblock-language">{languageLabel}</span>
-        <button
-          type="button"
-          className={`ghost markdown-codeblock-copy${copied ? " is-copied" : ""}`}
-          onClick={handleCopy}
-          aria-label="Copy code block"
-          title={copied ? "Copied" : "Copy"}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
+    <div className={singleLine ? "markdown-codeblock markdown-codeblock-single" : "markdown-codeblock"}>
+      {singleLine ? copyButton : (
+        <div className="markdown-codeblock-header">
+          <span className="markdown-codeblock-language">{languageLabel}</span>
+          {copyButton}
+        </div>
+      )}
       <pre>
         <code className={className}>{value}</code>
       </pre>
@@ -460,14 +466,6 @@ function PreBlock({ node, children, copyUseModifier }: PreProps) {
   const urlLines = extractUrlLines(value);
   if (urlLines) {
     return <LinkBlock urls={urlLines} />;
-  }
-  const isSingleLine = !value.includes("\n");
-  if (isSingleLine) {
-    return (
-      <pre className="markdown-codeblock-single">
-        <code className={className}>{value}</code>
-      </pre>
-    );
   }
   return (
     <CodeBlock

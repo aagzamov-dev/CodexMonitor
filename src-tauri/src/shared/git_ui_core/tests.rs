@@ -666,3 +666,49 @@ fn collect_ignored_paths_with_git_handles_large_ignored_output() {
 
     assert_eq!(ignored_paths.len(), total);
 }
+
+#[test]
+fn chat_git_targets_isolate_staging_and_linked_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    let other = dir.path().join("other repo");
+    let original = Repository::init(&main).unwrap();
+    let second = Repository::init(&other).unwrap();
+    let workspace = WorkspaceEntry {
+        id: "project".into(),
+        name: "project".into(),
+        path: main.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let runtime = Runtime::new().unwrap();
+    let id = |root: &Path| format!("monitor-git:{}", json!(["project", root]));
+    #[cfg(unix)]
+    {
+        let spaced = dir.path().join("main ");
+        let adjacent = Repository::init(&spaced).unwrap();
+        fs::write(spaced.join("only-here"), "target").unwrap();
+        runtime
+            .block_on(super::stage_git_all_core(&workspaces, id(&spaced)))
+            .unwrap();
+        assert_eq!(adjacent.index().unwrap().len(), 1);
+        assert!(original.index().unwrap().is_empty());
+    }
+    fs::write(other.join("test.txt"), "target").unwrap();
+    runtime.block_on(super::stage_git_all_core(&workspaces, id(&other))).unwrap();
+    assert!(original.index().unwrap().is_empty());
+    let mut index = second.index().unwrap();
+    assert_eq!(index.len(), 1);
+    let tree = second.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+    second.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[]).unwrap();
+    let linked = dir.path().join("linked");
+    second.worktree("test", &linked, None).unwrap();
+    let refs = runtime.block_on(super::list_git_branches_core(&workspaces, id(&linked))).unwrap();
+    assert_eq!(refs["worktrees"].as_array().unwrap().len(), 2);
+    assert!(runtime.block_on(super::list_git_branches_core(&workspaces, id(dir.path()))).is_err());
+    assert!(workspaces.blocking_lock()["project"].settings.git_root.is_none());
+}

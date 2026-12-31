@@ -1,3 +1,4 @@
+import { transferDraftTargets } from "@/features/git/hooks/useChatRepositories";
 import { isMacPlatform } from "@utils/platformPaths";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -589,10 +590,27 @@ export default function MainApp({
     successSoundUrl,
     errorSoundUrl,
   });
-  const gitState = useMainAppGitState({
-    rightPanelCollapsed,
+  const {
+    newAgentDraftWorkspaceId,
+    startingDraftThreadWorkspaceId,
+    pendingDrafts,
+    activeDraftId,
+    isDraftSelected,
+    isDraftModeForActiveWorkspace: isNewAgentDraftMode,
+    startNewAgentDraft,
+    clearDraftState,
+    clearDraftStateIfDifferentWorkspace,
+    runWithDraftStart,
+  } = useNewAgentDraft({
     activeWorkspace,
     activeWorkspaceId,
+    activeThreadId,
+  });
+  const gitState = useMainAppGitState({
+    processing: Boolean(activeThreadId && threadStatusById[activeThreadId]?.isProcessing),
+    activeDraftId,
+    rightPanelCollapsed,
+    activeWorkspace,
     activeItems,
     activeThreadId,
     activeTab,
@@ -607,7 +625,6 @@ export default function MainApp({
       reviewDeliveryMode: appSettings.reviewDeliveryMode,
     },
     addDebugEntry,
-    updateWorkspaceSettings,
     commitMessageModelId,
     connectWorkspace,
     startThreadForWorkspace,
@@ -769,22 +786,6 @@ export default function MainApp({
     refreshAccountRateLimits,
     alertError,
   });
-  const {
-    newAgentDraftWorkspaceId,
-    startingDraftThreadWorkspaceId,
-    pendingDrafts,
-    activeDraftId,
-    isDraftSelected,
-    isDraftModeForActiveWorkspace: isNewAgentDraftMode,
-    startNewAgentDraft,
-    clearDraftState,
-    clearDraftStateIfDifferentWorkspace,
-    runWithDraftStart,
-  } = useNewAgentDraft({
-    activeWorkspace,
-    activeWorkspaceId,
-    activeThreadId,
-  });
   const pendingOpen = useRef<{ id: string; start: number } | null>(null);
   const setActiveThreadId = useCallback((id: string | null, workspaceId?: string) => {
     pendingOpen.current = id ? { id, start: performance.now() } : null;
@@ -841,6 +842,7 @@ export default function MainApp({
     }
     const threadId = await startThreadForWorkspace(activeWorkspaceId, { activate: false });
     if (threadId) {
+      transferDraftTargets(activeWorkspaceId, activeDraftId, threadId);
       convertDraft(activeDraftId, activeWorkspaceId, threadId);
       if (
         isDraftSelected(activeDraftId) &&
@@ -1383,7 +1385,6 @@ export default function MainApp({
 
   const {
     handleAddWorkspace,
-    handleAddWorkspaceFromPath,
     handleAddWorkspaceFromGitUrl,
     handleAddAgent,
     handleAddWorktreeAgent,
@@ -1700,7 +1701,7 @@ export default function MainApp({
     Boolean(activeWorkspace?.connected) &&
     appSettings.backendMode === "remote" &&
     remoteThreadConnectionState === "polling";
-  const gitRootOverride = activeWorkspace?.settings.gitRoot;
+  const gitRootOverride = gitState.activeGitRoot;
   const hasGitRootOverride =
     typeof gitRootOverride === "string" && gitRootOverride.trim().length > 0;
   const showGitInitBanner =
@@ -1923,7 +1924,6 @@ export default function MainApp({
     openInitGitRepoPrompt: modalActions.openInitGitRepoPrompt,
     startUncommittedReview,
     handleAddWorkspace,
-    handleAddWorkspaceFromPath,
     openWorkspaceFromUrlPrompt,
     handleAddAgent,
     handleAddWorktreeAgent,

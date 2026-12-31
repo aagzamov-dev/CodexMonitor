@@ -1,7 +1,3 @@
-.desktop-main.has-chat-tabs {
-  --chat-tabs-height: 40px;
-}
-
 .desktop-workspace-chrome {
   grid-column: 1;
   grid-row: 1;

@@ -79,11 +79,20 @@ async fn execute(client: &super::Client, mut request: Value, op: &str) -> Result
     output(op, client.request("command/exec", request).await?)
 }
 
+fn checked_root<'a>(cwd: &str, output: &'a str, exact: bool) -> Result<&'a str, String> {
+    let root = output.strip_suffix('\n').filter(|s| !s.is_empty()).ok_or("Missing Git root")?;
+    if exact && root != cwd {
+        return Err("The selected Git repository is no longer at this path.".into());
+    }
+    Ok(root)
+}
+
 pub(super) async fn run(
     client: &super::Client,
     cwd: &str,
     op: &str,
     value: Option<&str>,
+    exact_root: bool,
 ) -> Result<String, String> {
     // Porcelain status and numstat paths are relative to the repository root.
     let root;
@@ -105,9 +114,7 @@ pub(super) async fn run(
             | "newDiff"
     ) {
         root = execute(client, request(cwd, "root", None)?, "root").await?;
-        root.strip_suffix('\n')
-            .filter(|s| !s.is_empty())
-            .ok_or("Missing Git root")?
+        checked_root(cwd, &root, exact_root)?
     } else {
         cwd
     };
@@ -169,7 +176,13 @@ pub(super) async fn run(
         let req = push_request(cwd, source, &destination, publish)?;
         return execute(client, req, "push").await;
     }
-    execute(client, request(cwd, op, value)?, op).await
+    let mut req = request(cwd, op, value)?;
+    if exact_root {
+        // Check in the same round trip, including status reads and staging.
+        let argv = req["command"].as_array_mut().ok_or("Missing Git command")?;
+        argv.splice(..0, [json!("sh"), json!("-c"), json!(r#"test -e .git || { echo 'Selected Git repository is missing' >&2; exit 1; }; exec "$@""#), json!("_")]);
+    }
+    execute(client, req, op).await
 }
 
 fn branch_name(name: &str) -> Result<&str, String> {
@@ -578,6 +591,13 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_target_does_not_fall_back_to_parent() {
+        assert!(checked_root("/a/b", "/a\n", true).is_err());
+        assert_eq!(checked_root("/a/b", "/a\n", false).unwrap(), "/a");
+        assert_eq!(checked_root("/a/b", "/a/b\n", true).unwrap(), "/a/b");
+    }
 
     #[test]
     fn unstage_all_uses_an_index_only_git_command() {

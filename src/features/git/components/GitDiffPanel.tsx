@@ -1,3 +1,4 @@
+import { ChatRepositories } from "./ChatRepositories";
 import type { GitHubIssue, GitHubPullRequest, GitLogEntry } from "../../../types";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Menu, MenuItem } from "@tauri-apps/api/menu";
@@ -674,6 +675,7 @@ export function GitDiffPanel({
         </div>
       }
     >
+      {repository?.targets && <ChatRepositories key={repository.targets.chatKey} targets={repository.targets} branch={branchName} />}
       {!missingRepo && (
         <div className="git-panel-overview">
           <div className="git-panel-overview-status">

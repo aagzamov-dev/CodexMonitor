@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { buildThreadTranscript } from "@utils/threadText";
+import { buildThreadContext, buildThreadTranscript } from "@utils/threadText";
 import type { ConversationItem, DebugEntry } from "@/types";
 
 type CopyThreadOptions = {
@@ -8,11 +8,11 @@ type CopyThreadOptions = {
 };
 
 export function useCopyThread({ activeItems, onDebug }: CopyThreadOptions) {
-  const handleCopyThread = useCallback(async () => {
+  const handleCopyThread = useCallback(async (full = false) => {
     if (!activeItems.length) {
       return;
     }
-    const transcript = buildThreadTranscript(activeItems);
+    const transcript = full ? buildThreadTranscript(activeItems) : buildThreadContext(activeItems);
     if (!transcript) {
       return;
     }

@@ -42,6 +42,7 @@ function buildGitDiffPanelNode(options: GitLayoutNodesOptions) {
   }
   return (
     <GitDiffPanel
+      key={options.gitDiffPanelProps.repository?.targets?.workspace?.id}
       {...options.gitDiffPanelProps}
       {...(pairedHost && {
         allowPublish: true,

@@ -129,21 +129,25 @@ describe("useDesktopChatTabs", () => {
     expect(result.current.activeTabId).toBe(result.current.tabs[0].id);
   });
 
-  it("shows a separate draft tab and returns to the workspace when the draft closes", () => {
-    const props = { ...options(), activeThreadId: null, activeDraftId: "draft-one" };
-    const { result } = renderHook(useDesktopChatTabs, { initialProps: props });
+  it("opens just one new tab alongside an existing chat and returns to it on close", () => {
+    const props = options();
+    const { result, rerender } = renderHook(useDesktopChatTabs, { initialProps: props });
+    const chat = result.current.tabs[0];
+    rerender({ ...props, activeThreadId: null, activeDraftId: "draft-one" });
 
-    expect(result.current.tabs).toMatchObject([
-      { title: "Project", kind: "workspace" },
-      { title: "New chat", kind: "draft" },
-    ]);
+    expect(result.current.tabs).toMatchObject([chat, { title: "New chat", kind: "draft" }]);
     const draft = result.current.tabs[1];
     expect(result.current.activeTabId).toBe(draft.id);
+    act(() => expect(result.current.closeTab(draft)).toEqual(chat));
+    expect(result.current.tabs).toEqual([chat]);
+  });
 
-    act(() => expect(result.current.closeTab(draft)).toMatchObject({
-      kind: "workspace",
-      workspaceId: "project",
-    }));
+  it("returns to the workspace when its only draft closes", () => {
+    const props = { ...options(), activeThreadId: null, activeDraftId: "draft-one" as string | null };
+    const { result, rerender } = renderHook(useDesktopChatTabs, { initialProps: props });
+    expect(result.current.tabs).toMatchObject([{ kind: "draft" }]);
+    act(() => expect(result.current.closeTab(result.current.tabs[0])).toBeNull());
+    rerender({ ...props, activeDraftId: null });
     expect(result.current.tabs).toMatchObject([{ kind: "workspace" }]);
   });
 
@@ -178,23 +182,21 @@ describe("useDesktopChatTabs", () => {
 
     act(() => result.current.convertDraft("first", "project", "new-thread"));
     expect(result.current.tabs).toMatchObject([
-      { kind: "workspace" },
       { kind: "chat", threadId: "new-thread" },
       { kind: "draft", draftId: "second" },
     ]);
-    expect(result.current.activeTabId).toBe(result.current.tabs[2].id);
+    expect(result.current.activeTabId).toBe(result.current.tabs[1].id);
   });
 
   it("does not reopen a closed draft when a pending send creates its thread", () => {
     const props = { ...options(), activeThreadId: null, activeDraftId: "first" };
     const { result, rerender } = renderHook(useDesktopChatTabs, { initialProps: props });
     rerender({ ...props, activeDraftId: "second" });
-    const first = result.current.tabs[1];
+    const first = result.current.tabs[0];
     act(() => result.current.closeTab(first));
     act(() => result.current.convertDraft("first", "project", "new-thread"));
 
     expect(result.current.tabs).toMatchObject([
-      { kind: "workspace" },
       { kind: "draft", draftId: "second" },
     ]);
   });

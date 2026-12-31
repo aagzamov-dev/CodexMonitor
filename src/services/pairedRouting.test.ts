@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { gitTargetId } from "@/features/git/chatRepositories";
 import { expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => vi.fn());
@@ -26,10 +27,14 @@ it("routes shared components to their paired window without touching local works
   const [project] = await listWorkspaces();
   expect(project.path).toBe("/remote/only");
   expect((await getGitStatus(project.id)).unstagedFiles[0]).toMatchObject({path:"readme", additions:3, deletions:1});
-  expect(native).toHaveBeenCalledWith("paired_git", {environmentId:"office",cwd:"/remote/only",operation:"snapshot"});
+  expect(native).toHaveBeenCalledWith("paired_git", {exactRoot:false,environmentId:"office",cwd:"/remote/only",operation:"snapshot"});
   await stageGitFile(project.id, "readme");
-  expect(native).toHaveBeenCalledWith("paired_git", {environmentId:"office", cwd:"/remote/only", operation:"stage", value:"readme"});
+  expect(native).toHaveBeenCalledWith("paired_git", {exactRoot:false,environmentId:"office", cwd:"/remote/only", operation:"stage", value:"readme"});
   expect(native.mock.calls.some(([command]) => command === "stage_git_file")).toBe(false);
+  await stageGitFile(gitTargetId(project.id, "/remote/nested"), "readme");
+  expect(native).toHaveBeenCalledWith("paired_git", {
+    environmentId:"office", cwd:"/remote/nested", operation:"stage", value:"readme", exactRoot:true,
+  });
   const linked = await addWorktree(project.id, "feature/test", null, false);
   expect(linked).toMatchObject({path: "/remote/linked", kind: "worktree", parentId: project.id});
   expect(native).toHaveBeenCalledWith("paired_git", {

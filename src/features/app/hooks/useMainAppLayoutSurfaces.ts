@@ -1,3 +1,4 @@
+import { pairedHost } from "@/services/pairedHost";
 import { useMemo, type RefObject } from "react";
 import type { AppSettings, ComposerEditorSettings, WorkspaceInfo } from "@/types";
 import type { ThreadState } from "@/features/threads/hooks/useThreadsReducer";
@@ -126,7 +127,6 @@ type UseMainAppLayoutSurfacesArgs = {
   openInitGitRepoPrompt: GitDiffPanelProps["onInitGitRepo"];
   startUncommittedReview: (workspaceId: string | null) => void;
   handleAddWorkspace: () => void;
-  handleAddWorkspaceFromPath: (path: string) => Promise<void>;
   openWorkspaceFromUrlPrompt: () => void;
   handleAddAgent: SidebarProps["onAddAgent"];
   handleAddWorktreeAgent: SidebarProps["onAddWorktreeAgent"];
@@ -694,9 +694,6 @@ function buildPrimarySurface({
 }
 
 function buildGitSurface({
-  workspaces,
-  sidebarHandlers,
-  handleAddWorkspaceFromPath,
   handleAddWorktreeAgent,
   appSettings,
   activeWorkspace,
@@ -757,17 +754,11 @@ function buildGitSurface({
         worktrees: gitState.gitWorktrees,
         onRefresh: gitState.refreshBranches,
         onCheckout: activeWorkspace.kind !== "worktree" ? gitState.handleCheckoutBranch : undefined,
-        onAddWorktree: activeWorkspace.kind !== "worktree" && !activeWorkspace.settings.gitRoot
+        onAddWorktree: activeWorkspace.kind !== "worktree" && !gitState.activeGitRoot
           ? () => handleAddWorktreeAgent(activeWorkspace)
           : undefined,
-        onOpenWorktree: (path) => {
-          const workspace = workspaces.find((item) => item.path === path);
-          if (workspace) {
-            sidebarHandlers.onSelectWorkspace(workspace.id);
-          } else {
-            void handleAddWorkspaceFromPath(path);
-          }
-        },
+        onOpenWorktree: (path) => gitState.repositories.select(path),
+        targets: gitState.repositories,
       } : undefined,
       workspaceId: activeWorkspace?.id ?? null,
       workspacePath: activeWorkspace?.path ?? null,
@@ -788,7 +779,7 @@ function buildGitSurface({
       worktreeApplySuccess: worktreeState.isWorktreeWorkspace
         ? gitState.worktreeApplySuccess
         : false,
-      onApplyWorktreeChanges: worktreeState.isWorktreeWorkspace
+      onApplyWorktreeChanges: worktreeState.isWorktreeWorkspace && !gitState.repositories.selected
         ? gitState.handleApplyWorktreeChanges
         : undefined,
       branchName: gitState.gitStatus.branchName || "unknown",
@@ -837,15 +828,15 @@ function buildGitSurface({
       gitRootScanError: gitState.gitRootScanError,
       gitRootScanHasScanned: gitState.gitRootScanHasScanned,
       onGitRootScanDepthChange: gitState.setGitRootScanDepth,
-      onScanGitRoots: gitState.scanGitRoots,
+      onScanGitRoots: pairedHost ? undefined : gitState.scanGitRoots,
       onSelectGitRoot: (path) => {
         void gitState.handleSetGitRoot(path);
       },
       onClearGitRoot: () => {
         void gitState.handleSetGitRoot(null);
       },
-      onPickGitRoot: gitState.handlePickGitRoot,
-      onInitGitRepo: openInitGitRepoPrompt,
+      onPickGitRoot: pairedHost ? undefined : gitState.handlePickGitRoot,
+      onInitGitRepo: gitState.repositories.selected ? undefined : openInitGitRepoPrompt,
       initGitRepoLoading: gitState.initGitRepoLoading,
       onStageAllChanges: gitState.handleStageGitAll,
       onStageFile: gitState.handleStageGitFile,
@@ -853,7 +844,7 @@ function buildGitSurface({
       onUnstageAllChanges: gitState.handleUnstageGitAll,
       onRevertFile: gitState.handleRevertGitFile,
       onRevertAllChanges: gitState.handleRevertAllGitChanges,
-      onReviewUncommittedChanges: (workspaceId) =>
+      onReviewUncommittedChanges: gitState.repositories.selected ? undefined : (workspaceId) =>
         startUncommittedReview(workspaceId ?? activeWorkspace?.id ?? null),
       commitMessage: gitState.commitMessage,
       commitMessageLoading: gitState.commitMessageLoading,
@@ -1053,7 +1044,6 @@ export function useMainAppLayoutSurfaces({
   openInitGitRepoPrompt,
   startUncommittedReview,
   handleAddWorkspace,
-  handleAddWorkspaceFromPath,
   openWorkspaceFromUrlPrompt,
   handleAddAgent,
   handleAddWorktreeAgent,
@@ -1227,7 +1217,6 @@ export function useMainAppLayoutSurfaces({
     openInitGitRepoPrompt,
     startUncommittedReview,
     handleAddWorkspace,
-    handleAddWorkspaceFromPath,
     openWorkspaceFromUrlPrompt,
     handleAddAgent,
     handleAddWorktreeAgent,

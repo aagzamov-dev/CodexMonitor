@@ -1,3 +1,4 @@
+import { parseGitTarget } from "@/features/git/chatRepositories";
 import { pairedPrefix } from "./pairedStorage";
 import { pairedHost } from "./pairedHost";
 import { createPairedAdapter } from "./pairedAdapter";
@@ -1320,10 +1321,13 @@ async function invoke<T>(command: string, payload?: Record<string, unknown>): Pr
       return {updatedAt:Date.now(), days:[], topModels:[], totals:{last7DaysTokens:0,last30DaysTokens:0,
         averageDailyTokens:0, cacheHitRatePercent:0, peakDay:null, peakDayTokens:0}} as T;
   }
-  const cwd = pairedAdapter.path(String(args.workspaceId));
+  const workspace = String(args.workspaceId);
+  const target = parseGitTarget(workspace);
+  const project = pairedAdapter.path(target?.[0] ?? workspace);
+  const cwd = project && target ? target[1] : project;
   if (cwd && (command.includes("_git_") || command.endsWith("_git") || command === "list_workspace_files")) {
     return await pairedGit(command, cwd, (operation, value) =>
-      nativeInvoke<string>("paired_git", { environmentId, cwd, operation, value }), args) as T;
+      nativeInvoke<string>("paired_git", { environmentId, cwd, operation, value, exactRoot: Boolean(target) }), args) as T;
   }
   if (cwd && command === "file_read" && args.scope === "workspace" && args.kind === "agents") {
     const path = cwd + "/AGENTS.md";

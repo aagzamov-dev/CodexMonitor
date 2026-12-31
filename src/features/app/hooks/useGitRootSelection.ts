@@ -1,71 +1,30 @@
-import { useCallback } from "react";
-import { pickWorkspacePath } from "../../../services/tauri";
-import type { WorkspaceInfo } from "../../../types";
+import { pickWorkspacePath } from "@/services/tauri";
+import { validRoot } from "@/features/git/chatRepositories";
+import type { useChatRepositories } from "@/features/git/hooks/useChatRepositories";
 
-type UseGitRootSelectionOptions = {
-  activeWorkspace: WorkspaceInfo | null;
-  updateWorkspaceSettings: (
-    workspaceId: string,
-    settings: { gitRoot?: string | null },
-  ) => Promise<unknown> | unknown;
-  clearGitRootCandidates: () => void;
-  refreshGitStatus: () => void;
-};
-
-function normalizePath(value: string): string {
-  return value.replace(/\\/g, "/").replace(/\/+$/, "");
-}
-
-export function useGitRootSelection({
-  activeWorkspace,
-  updateWorkspaceSettings,
-  clearGitRootCandidates,
-  refreshGitStatus,
-}: UseGitRootSelectionOptions) {
-  const activeGitRoot = activeWorkspace?.settings.gitRoot ?? null;
-
-  const handleSetGitRoot = useCallback(
-    async (path: string | null) => {
-      if (!activeWorkspace) {
-        return;
-      }
-      await updateWorkspaceSettings(activeWorkspace.id, {
-        gitRoot: path,
-      });
-      clearGitRootCandidates();
-      refreshGitStatus();
-    },
-    [
-      activeWorkspace,
-      clearGitRootCandidates,
-      refreshGitStatus,
-      updateWorkspaceSettings,
-    ],
-  );
-
-  const handlePickGitRoot = useCallback(async () => {
-    if (!activeWorkspace) {
-      return;
+export function useGitRootSelection(
+  repositories: ReturnType<typeof useChatRepositories>,
+  projectPath: string | undefined,
+  clearCandidates: () => void,
+  onError: (error: unknown) => void,
+) {
+  async function handleSetGitRoot(path: string | null) {
+    if (!projectPath) return;
+    try {
+      if (!path) repositories.select(projectPath);
+      else await repositories.add([validRoot(path) ? path : projectPath + "/" + path]);
+      clearCandidates();
+    } catch (error) {
+      onError(error);
     }
+  }
+
+  async function handlePickGitRoot() {
     const selection = await pickWorkspacePath();
-    if (!selection) {
-      return;
-    }
-    const workspacePath = normalizePath(activeWorkspace.path);
-    const selectedPath = normalizePath(selection);
-    let nextRoot: string | null = null;
-    if (selectedPath === workspacePath) {
-      nextRoot = null;
-    } else if (selectedPath.startsWith(`${workspacePath}/`)) {
-      nextRoot = selectedPath.slice(workspacePath.length + 1);
-    } else {
-      nextRoot = selectedPath;
-    }
-    await handleSetGitRoot(nextRoot);
-  }, [activeWorkspace, handleSetGitRoot]);
-
+    if (selection) await handleSetGitRoot(selection);
+  }
   return {
-    activeGitRoot,
+    activeGitRoot: repositories.workspace?.settings.gitRoot ?? null,
     handleSetGitRoot,
     handlePickGitRoot,
   };

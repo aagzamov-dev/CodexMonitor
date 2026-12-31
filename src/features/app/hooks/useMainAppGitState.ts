@@ -1,5 +1,6 @@
+import { useChatRepositories } from "@/features/git/hooks/useChatRepositories";
 import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type {
   ConversationItem,
   DebugEntry,
@@ -18,8 +19,9 @@ import { useGitBranches } from "@/features/git/hooks/useGitBranches";
 import { useSyncSelectedDiffPath } from "@app/hooks/useSyncSelectedDiffPath";
 
 type UseMainAppGitStateOptions = {
+  processing?: boolean;
+  activeDraftId?: string | null;
   activeWorkspace: WorkspaceInfo | null;
-  activeWorkspaceId: string | null;
   activeItems: ConversationItem[];
   activeThreadId: string | null;
   activeTab: "home" | "projects" | "codex" | "git" | "log";
@@ -35,7 +37,6 @@ type UseMainAppGitStateOptions = {
     reviewDeliveryMode: "inline" | "detached";
   };
   addDebugEntry: (entry: DebugEntry) => void;
-  updateWorkspaceSettings: Parameters<typeof useGitRootSelection>[0]["updateWorkspaceSettings"];
   commitMessageModelId: string | null;
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
   startThreadForWorkspace: (
@@ -201,8 +202,9 @@ function useMainAppPullRequestReviewState({
 
 export function useMainAppGitState({
   rightPanelCollapsed,
-  activeWorkspace,
-  activeWorkspaceId,
+  activeWorkspace: project,
+  processing,
+  activeDraftId,
   activeItems,
   activeThreadId,
   activeTab,
@@ -212,12 +214,20 @@ export function useMainAppGitState({
   setActiveTab,
   appSettings,
   addDebugEntry,
-  updateWorkspaceSettings,
   commitMessageModelId,
   connectWorkspace,
   startThreadForWorkspace,
   sendUserMessageToThread,
 }: UseMainAppGitStateOptions) {
+  const repositories = useChatRepositories(project, activeDraftId ?? activeThreadId, activeItems, processing);
+  const activeWorkspace = repositories.workspace;
+  const activeWorkspaceId = activeWorkspace?.id ?? null;
+  const projectRef = useRef(project);
+  const projectIdRef = useRef(project?.id ?? null);
+  useEffect(() => {
+    projectRef.current = project;
+    projectIdRef.current = project?.id ?? null;
+  }, [project]);
   const alertError = useCallback((error: unknown) => {
     alert(error instanceof Error ? error.message : String(error));
   }, []);
@@ -304,7 +314,6 @@ export function useMainAppGitState({
     handleActiveDiffPath,
     handleGitPanelModeChange,
     activeWorkspaceIdRef,
-    activeWorkspaceRef,
   } = useGitPanelController({
     rightPanelCollapsed,
     isWindowFocused: useWindowFocusState(),
@@ -372,12 +381,9 @@ export function useMainAppGitState({
     onError: alertError,
   });
 
-  const { activeGitRoot, handleSetGitRoot, handlePickGitRoot } = useGitRootSelection({
-    activeWorkspace,
-    updateWorkspaceSettings,
-    clearGitRootCandidates,
-    refreshGitStatus,
-  });
+  const { activeGitRoot, handleSetGitRoot, handlePickGitRoot } = useGitRootSelection(
+    repositories, project?.path, clearGitRootCandidates, alertError,
+  );
 
   const fileStatus = buildGitStatusText(gitStatus);
 
@@ -430,7 +436,7 @@ export function useMainAppGitState({
     reviewActions: pullRequestReviewActions,
     runPullRequestReview,
   } = useMainAppPullRequestReviewState({
-    activeWorkspace,
+    activeWorkspace: project,
     activeThreadId,
     reviewDeliveryMode: appSettings.reviewDeliveryMode,
     pullRequest: selectedPullRequest,
@@ -442,8 +448,9 @@ export function useMainAppGitState({
   });
 
   return {
-    activeWorkspaceRef,
-    activeWorkspaceIdRef,
+    repositories,
+    activeWorkspaceRef: projectRef,
+    activeWorkspaceIdRef: projectIdRef,
     queueGitStatusRefresh,
     alertError,
     centerMode,

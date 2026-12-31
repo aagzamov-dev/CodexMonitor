@@ -12,6 +12,29 @@
   grid-row: 3;
 }
 
+.layout-desktop .composer {
+  padding-block: 6px 10px;
+  gap: 6px;
+}
+
+.layout-desktop .composer-input-area {
+  padding: 5px 8px;
+  border-radius: 10px;
+}
+
+.layout-desktop .composer textarea {
+  padding: 3px 4px;
+}
+
+.layout-desktop .composer-toolbar {
+  min-height: 28px;
+}
+
+.layout-desktop .composer-action {
+  width: 26px;
+  height: 26px;
+}
+
 .composer > * {
   width: min(100%, var(--conversation-column-width, 900px));
   margin-inline: auto;

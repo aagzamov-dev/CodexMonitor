@@ -278,8 +278,19 @@
   border-top: 1px solid var(--border-muted);
 }
 
+.launch-script-overflow {
+  position: relative;
+}
+
 .launch-script-cluster {
-  display: inline-flex;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  padding: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: min(280px, 50vw);
   align-items: center;
   gap: 4px;
 }
@@ -370,6 +381,35 @@
   transition: padding-left 180ms ease, padding-right 180ms ease;
 }
 
+.layout-desktop .main-topbar {
+  padding-block: 5px;
+}
+
+.layout-desktop .main-header {
+  gap: 8px;
+}
+
+.layout-desktop .main-header-actions,
+.layout-desktop .main-topbar-left {
+  gap: 6px;
+}
+
+.layout-desktop .main-header-action {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 5px;
+  border-radius: 6px;
+}
+
+.layout-desktop .main-header .open-app-button {
+  border-radius: 6px;
+}
+
+.layout-desktop .main-header :is(.open-app-action, .open-app-toggle) {
+  padding: 4px 6px;
+  min-height: 24px;
+}
+
 .app.sidebar-collapsed .main-topbar {
   padding-left: calc(
     var(--main-panel-padding)
@@ -456,7 +496,7 @@
 }
 
 .workspace-title {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
   max-width: min(32vw, 420px);

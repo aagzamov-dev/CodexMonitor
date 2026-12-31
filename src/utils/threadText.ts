@@ -91,3 +91,21 @@ export function buildThreadTranscript(items: ConversationItem[]) {
     .filter((value) => value.trim().length > 0)
     .join("\n\n");
 }
+
+export function buildThreadContext(items: ConversationItem[]) {
+  const first = items.find(item => item.kind === "message" && item.role === "user");
+  const goal = first?.kind === "message" ? first.text.split("\n\n[Codex Monitor Git panel]")[0] : "";
+  const header = goal ? "Original request\n" + goal.slice(0, 1400) + (goal.length > 1400 ? "…" : "") : "";
+  const messages: string[] = [];
+  let remaining = 7950 - header.length;
+  for (let i = items.length - 1; i >= 0 && messages.length < 8 && remaining > 40; i--) {
+    const item = items[i];
+    if (item === first || (item.kind !== "message" && item.kind !== "userInput")) continue;
+    const text = item.kind === "message" ? formatMessage(item).split("\n\n[Codex Monitor Git panel]")[0] : formatUserInput(item);
+    const limit = Math.min(2400, remaining);
+    const line = text.length > limit ? text.slice(0, limit - 1) + "…" : text;
+    messages.unshift(line);
+    remaining -= line.length + 2;
+  }
+  return [header, messages.length && header ? "Recent conversation" : "", ...messages].filter(Boolean).join("\n\n");
+}

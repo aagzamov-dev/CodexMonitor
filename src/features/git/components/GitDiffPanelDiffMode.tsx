@@ -169,6 +169,7 @@ export function GitDiffModeContent({
             </div>
           )}
           <div className="git-root-actions">
+            {onScanGitRoots && <>
             <button
               type="button"
               className="ghost git-root-button"
@@ -197,6 +198,7 @@ export function GitDiffModeContent({
                 ))}
               </select>
             </label>
+            </>}
             {onPickGitRoot && (
               <button
                 type="button"

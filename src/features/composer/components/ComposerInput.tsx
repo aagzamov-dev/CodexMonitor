@@ -226,6 +226,7 @@ export function ComposerInput({
           onRemoveAttachment={onRemoveAttachment}
         />
         <textarea
+          rows={1}
           ref={textareaRef}
           placeholder={
             disabled

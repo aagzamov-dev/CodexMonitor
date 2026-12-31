@@ -59,7 +59,7 @@ export function buildConversationItem(
       id,
       kind: "message",
       role: "user",
-      text,
+      text: text.replace(/\n\n\[Codex Monitor Git panel\] If I asked you .*MONITOR_GIT_[a-f0-9-]+ .*Skip for questions\.$/, ""),
       images: images.length > 0 ? images : undefined,
     };
   }
@@ -221,7 +221,7 @@ export function buildConversationItemFromThreadItem(
       id,
       kind: "message",
       role: "user",
-      text,
+      text: text.replace(/\n\n\[Codex Monitor Git panel\] If I asked you .*MONITOR_GIT_[a-f0-9-]+ .*Skip for questions\.$/, ""),
       images: images.length > 0 ? images : undefined,
     };
   }

@@ -343,6 +343,7 @@ pub(crate) async fn paired_git(
     cwd: String,
     operation: String,
     value: Option<String>,
+    exact_root: Option<bool>,
 ) -> Result<String, String> {
     validate_environment_id(&environment_id)?;
     let client = window_client(&state, window.label(), &environment_id).await?;
@@ -350,7 +351,7 @@ pub(crate) async fn paired_git(
     let _guard = if matches!(operation.as_str(), "checkout" | "create" | "pull" | "push") {
         Some(client.branch_operation.try_lock().map_err(|_| "A branch operation is already in progress on this computer.")?)
     } else { None };
-    git::run(&client, &cwd, &operation, value.as_deref()).await
+    git::run(&client, &cwd, &operation, value.as_deref(), exact_root.unwrap_or(false)).await
 }
 
 fn validate_environment_id(environment_id: &str) -> Result<(), String> {
