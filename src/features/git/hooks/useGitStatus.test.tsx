@@ -349,3 +349,19 @@ it("pauses polling and restores only the matching repository on switch", async (
   expect(result.current.status.diffVersion).toBe("two");
   unmount();
 });
+
+it("shows all twelve cached checkouts immediately but verifies each before enabling writes",async()=>{
+  vi.mocked(getGitStatus).mockImplementation(async id=>makeStatus("branch-"+id));
+  const {result,rerender,unmount}=renderHook((id:string)=>useGitStatus({...workspace,id}),{initialProps:"0"});
+  await act(async()=>{});
+  for(let i=1;i<12;i++) {
+    rerender(String(i));
+    await act(async()=>{});
+  }
+  rerender("0");
+  expect(result.current.status.branchName).toBe("branch-0");
+  expect(result.current.verified).toBe(false);
+  await act(async()=>{});
+  expect(result.current.verified).toBe(true);
+  unmount();
+});

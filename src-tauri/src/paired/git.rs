@@ -73,10 +73,50 @@ for item in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
   fi
 done"#;
 
+const LIST_ROOTS: &str = r#"set -f
+folder=$2
+while [ -n "$folder" ]; do
+  part=${folder%%/*}
+  [ ! -L "./$part" ] || exit 0
+  cd -P "./$part" 2>/dev/null || exit 0
+  [ "$folder" = "$part" ] && break
+  folder=${folder#*/}
+done
+set +f
+[ -r . ] && [ -x . ] || { echo "Cannot scan project" >&2; exit 1; }
+count=0
+scan() {
+  if [ ! -L "$1/.git" ] && { [ -d "$1/.git" ] || [ -f "$1/.git" ]; } &&
+     prefix=$(git --no-optional-locks -C "$1" rev-parse --show-prefix 2>/dev/null) && [ -z "$prefix" ]; then
+    printf '%s\0' "${1#./}"
+    count=$((count + 1))
+    [ "$count" -lt 200 ] || exit 0
+  fi
+  [ "$2" -gt 0 ] || return 0
+  for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ ! -L "$item" ] && [ -d "$item" ] || continue
+    case "${item##*/}" in .git|[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]|node_modules|dist|target|release-artifacts) continue ;; esac
+    scan "$item" "$(($2 - 1))"
+  done
+}
+scan . "$1""#;
+
+// Porcelain without -z quotes newlines in filenames. Keep file paths on the PC,
+// and only accept a count if Git completed successfully for that exact root.
+const SUMMARIES: &str = r#"for folder do
+  if [ ! -e "$folder/.git" ]; then printf '%s\n' -; continue; fi
+  { git --no-optional-locks -c core.fsmonitor=false -C "$folder" status --porcelain=v2 \
+      --branch --no-ahead-behind --untracked-files=all --no-renames 2>/dev/null && echo done; } |
+    awk '/^# branch.head / {branch=substr($0,15)}
+         /^[12u?] / {changes++}
+         /^done$/ {ok=1}
+         END {if (ok && branch!="") printf "%d\t%s\n", changes, branch; else print "-"}'
+done"#;
+
 fn path_output(op: &str) -> bool {
     matches!(
         op,
-        "files" | "status" | "stats" | "stagedStats" | "newStats"
+        "roots" | "files" | "status" | "stats" | "stagedStats" | "newStats"
     )
 }
 
@@ -130,6 +170,7 @@ pub(super) async fn run(
     let cwd = if matches!(
         op,
         "create"
+            | "openRemote"
             | "checkout"
             | "fetch"
             | "pull"
@@ -149,6 +190,18 @@ pub(super) async fn run(
     } else {
         cwd
     };
+    if op == "openRemote" {
+        let req = remote_branch_request(cwd, value.unwrap_or_default())?;
+        if let Some(parent) = req["sandboxPolicy"]["writableRoots"][0].as_str() {
+            let mut check = git_request(cwd, &[], false, false);
+            check["command"] = json!(["sh", "-c",
+                r#"[ ! -L "$1" ] && [ ! -L "${1%/*}" ] || { echo 'Worktree path contains a symbolic link.' >&2; exit 1; }"#,
+                "_", parent]);
+            execute(client, check, "checkWorktreePath").await?;
+            client.request("fs/createDirectory", json!({"path":parent,"recursive":true})).await?;
+        }
+        return execute(client, req, op).await;
+    }
     if op == "worktree" {
         return create_worktree(client, cwd, value.unwrap_or_default()).await;
     }
@@ -213,7 +266,79 @@ pub(super) async fn run(
         let argv = req["command"].as_array_mut().ok_or("Missing Git command")?;
         argv.splice(..0, [json!("sh"), json!("-c"), json!(r#"test -e .git || { echo 'Selected Git repository is missing' >&2; exit 1; }; exec "$@""#), json!("_")]);
     }
-    execute(client, req, op).await
+    let result = execute(client, req, op).await?;
+    if op == "summary" {
+        return Ok(crate::shared::git_ui_core::parse_git_summary(result.as_bytes())?.to_string());
+    }
+    Ok(result)
+}
+
+// Ref names and paths are positional arguments, never interpolated into the script.
+const OPEN_REMOTE: &str = r#"set -eu
+fail() { echo "$1" >&2; exit 1; }
+remote=$1
+ref=refs/remotes/$1/$2
+localref=refs/heads/$3
+git remote | grep -Fxq -- "$remote" || fail 'Unknown Git remote.'
+git show-ref --verify --quiet "$ref" || fail 'Remote branch missing. Fetch and try again.'
+if git symbolic-ref -q "$ref" >/dev/null; then fail 'Select a branch, not a symbolic ref.'; fi
+if [ -n "$4" ]; then
+  [ ! -e "$4" ] && [ ! -L "$4" ] || fail 'Worktree path already exists.'
+  parent=${4%/*}
+  [ ! -L "$parent" ] && [ ! -L "${parent%/*}" ] || fail 'Worktree folder must not be a symbolic link.'
+  git worktree add --track -b "$3" -- "$4" "$ref"
+  case "$4" in
+    "$PWD"/Worktrees/*)
+      relative=${4#"$PWD"/}
+      if ! git check-ignore -q -- "$relative"; then
+        exclude=$(git rev-parse --git-path info/exclude)
+        [ ! -L "${exclude%/*}" ] && [ ! -L "$exclude" ] || fail 'Worktree created. Refusing to write to a symlinked Git exclude file.'
+        mkdir -p -- "${exclude%/*}"
+        escaped=$(printf '%s' "$relative" | sed 's/[][?*\\]/\\&/g')
+        printf '\n/%s/\n' "$escaped" >> "$exclude"
+      fi ;;
+  esac
+  exit 0
+fi
+changes=$(git --no-optional-locks -c core.fsmonitor=false status --porcelain --untracked-files=normal --ignore-submodules=none)
+[ -z "$changes" ] || fail 'Commit or stash changes first, or open a new worktree.'
+if git show-ref --verify --quiet "$localref"; then
+  if git symbolic-ref -q "$localref" >/dev/null; then fail 'Select a local branch, not a symbolic ref.'; fi
+  upstream=$(git for-each-ref --format='%(upstream)' "$localref")
+  [ "$upstream" = "$ref" ] || fail 'Local branch tracks a different source. Choose another name.'
+  exec git switch --no-overwrite-ignore --no-guess -- "$3"
+fi
+exec git switch --no-overwrite-ignore --track -c "$3" -- "$ref"
+"#;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteBranchOptions {
+    remote: String,
+    branch: String,
+    local_name: String,
+    worktree_path: Option<String>,
+}
+
+fn remote_branch_request(cwd: &str, value: &str) -> Result<Value, String> {
+    let options: RemoteBranchOptions =
+        serde_json::from_str(value).map_err(|_| "Invalid remote branch options")?;
+    let mut req = git_request(cwd, &[], true, false);
+    if let Some(path) = &options.worktree_path {
+        let folder = std::path::Path::new(path);
+        if !folder.is_absolute() || path.chars().any(char::is_control)
+            || path.split('/').skip(1).any(|part| matches!(part, "." | ".." | ".git" | ""))
+        {
+            return Err("Invalid worktree path".into());
+        }
+        let parent = folder.parent().filter(|p| p.parent().is_some_and(|root| root.ends_with("Worktrees")))
+            .ok_or("Select a worktree folder")?;
+        req["sandboxPolicy"]["writableRoots"] = json!([parent]);
+    }
+    req["command"] = json!(["sh", "-c", OPEN_REMOTE, "_",
+        branch_name(&options.remote)?, branch_name(&options.branch)?,
+        branch_name(&options.local_name)?, options.worktree_path.unwrap_or_default()]);
+    Ok(req)
 }
 
 fn branch_name(name: &str) -> Result<&str, String> {
@@ -431,6 +556,35 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
             "stage" | "unstage" | "unstageAll" | "commit" | "stageAll" | "checkout" | "create"
         );
     let args: &[&str] = match op {
+        "summary" => crate::shared::git_ui_core::SUMMARY_ARGS,
+        "summaries" => {
+            let paths: Vec<String> = serde_json::from_str(value).map_err(|_| "Invalid Git roots")?;
+            if !(1..=12).contains(&paths.len())
+                || paths.iter().any(|path| {
+                    !path.starts_with('/')
+                        || path.chars().any(char::is_control)
+                        || path.split('/').any(|part| matches!(part, "." | ".."))
+                })
+            {
+                return Err("Expected up to 12 absolute Git roots".into());
+            }
+            let mut req = git_request(cwd, &[], false, false);
+            let mut command = vec!["sh", "-c", SUMMARIES, "_"];
+            command.extend(paths.iter().map(String::as_str));
+            req["command"] = json!(command);
+            return Ok(req);
+        }
+        "roots" => {
+            let (depth, folder) = value.split_once(':').unwrap_or((value, ""));
+            if !matches!(depth, "1" | "2" | "3" | "4" | "5" | "6") ||
+                (!folder.is_empty() && folder.split('/').any(|part| matches!(part, "" | "." | ".."))) {
+                return Err("Invalid Git discovery scope".into());
+            }
+            let mut req = git_request(cwd, &[], false, false);
+            req["command"] = json!(["sh", "-c", LIST_ROOTS, "_", depth, folder]);
+            req["outputBytesCap"] = json!(PATH_OUTPUT_CAP);
+            return Ok(req);
+        }
         "root" => &["rev-parse", "--show-toplevel"],
         "target" => &[
             "for-each-ref",
@@ -464,7 +618,7 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
             "-z",
             "--untracked-files=all",
         ],
-        "branches" => &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        "branches" => &["for-each-ref", "--format=%(refname)%09%(upstream)%09%(symref)", "refs/heads", "refs/remotes"],
         "worktrees" => &["worktree", "list", "--porcelain"],
         "files" => &[
             "ls-files",
@@ -643,6 +797,99 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_branch_arguments_are_literal_and_scoped() {
+        let options = json!({"remote":"origin","branch":"feature/x","localName":"review",
+            "worktreePath":"/project/Worktrees/chat/repo"});
+        let req = remote_branch_request("/project/repo", &options.to_string()).unwrap();
+        assert_eq!(req["command"][5], "feature/x");
+        assert_eq!(req["sandboxPolicy"]["networkAccess"], false);
+        assert_eq!(req["sandboxPolicy"]["writableRoots"], json!(["/project/Worktrees/chat"]));
+        for (key, value) in [("localName","-B"), ("remote","../x"), ("branch","x..y"),
+            ("worktreePath","/foo/../bar"), ("worktreePath","relative")] {
+            let mut bad = options.clone();
+            bad[key] = json!(value);
+            assert!(remote_branch_request("/project/repo", &bad.to_string()).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batches_read_only_git_summaries_and_preserves_missing_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = root.join("one \"$(touch injected)\"");
+        let second = root.join("two");
+        git2::Repository::init(&first).unwrap().set_head("refs/heads/topic/one").unwrap();
+        git2::Repository::init(&second).unwrap();
+        std::fs::write(first.join("untracked\nfile"), "change").unwrap();
+        std::fs::create_dir(first.join("new")).unwrap();
+        std::fs::write(first.join("new/a"), "a").unwrap();
+        std::fs::write(first.join("new/b"), "b").unwrap();
+        let paths = json!([first, root.join("missing"), second]).to_string();
+        let req = request(root.to_str().unwrap(), "summaries", Some(&paths)).unwrap();
+        assert_eq!(req["sandboxPolicy"]["type"], "readOnly");
+        let argv: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+        let result = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(!root.join("injected").exists());
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(stdout.starts_with("3\ttopic/one\n"));
+        assert!(stdout.lines().last().unwrap().starts_with("0\t"));
+        assert_eq!(stdout.lines().count(), 3);
+        assert_eq!(stdout.lines().nth(1), Some("-"));
+        for invalid in [json!(["/repo/../bad"]), json!(["relative"]), json!(vec!["/repo";13]), json!([])] {
+            assert!(request("/repo","summaries", Some(&invalid.to_string())).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovers_git_roots_in_one_remote_command() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for marker in [
+            ".git",
+            "child/.git",
+            "child/sub/deep/.git",
+            "Worktrees/chat/foo/.git",
+            "target/gen/.git",
+        ] {
+            fs::create_dir_all(root.join(marker)).unwrap();
+        }
+        for folder in [".", "child", "child/sub", "Worktrees/chat/foo", "child/sub/deep"] {
+            git2::Repository::init(root.join(folder)).unwrap();
+        }
+        fs::create_dir_all(root.join("broken/.git")).unwrap();
+        fs::create_dir_all(root.join("stale")).unwrap();
+        fs::write(root.join("stale/.git"), "gitdir: missing").unwrap();
+        symlink(root.join("child"), root.join("link")).unwrap();
+        let scan = |value| {
+            let req = request(root.to_str().unwrap(), "roots", Some(value)).unwrap();
+            assert_eq!(req["sandboxPolicy"]["type"], "readOnly");
+            let args: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+            let out = Command::new(&args[0])
+                .args(&args[1..])
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(scan("2"), ".\0child\0child/sub\0");
+        assert_eq!(scan("1:Worktrees/chat"), "foo\0");
+        assert_eq!(scan("1:Worktrees/missing"), "");
+    }
 
     #[cfg(unix)]
     #[test]

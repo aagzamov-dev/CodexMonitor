@@ -160,7 +160,6 @@ export function GitDiffPanel({
   worktreeApplyLoading = false,
   worktreeApplyError = null,
   worktreeApplySuccess = false,
-  onApplyWorktreeChanges,
   onRevertAllChanges: _onRevertAllChanges,
   branchName,
   totalAdditions,
@@ -200,11 +199,6 @@ export function GitDiffPanel({
   selectedPath = null,
   stagedFiles = [],
   unstagedFiles = [],
-  onStageAllChanges,
-  onStageFile,
-  onUnstageAllChanges,
-  onUnstageFile,
-  onRevertFile,
   onReviewUncommittedChanges,
   onGitRootScanDepthChange,
   onScanGitRoots,
@@ -218,13 +212,8 @@ export function GitDiffPanel({
   commitMessageError = null,
   onCommitMessageChange,
   onGenerateCommitMessage,
-  onCommit,
   onCommitAndPush: _onCommitAndPush,
   onCommitAndSync: _onCommitAndSync,
-  onPull,
-  onFetch,
-  onPush,
-  onSync: _onSync,
   commitLoading = false,
   pullLoading = false,
   fetchLoading = false,
@@ -237,7 +226,13 @@ export function GitDiffPanel({
   syncError = null,
   allowPublish = false,
   commitsAhead = 0,
+  ...operations
 }: GitDiffPanelProps) {
+  const verified = repository?.verified !== false;
+  const {
+    onStageFile, onStageAllChanges, onUnstageFile, onUnstageAllChanges, onRevertFile,
+    onCommit, onPull, onPush, onFetch, onSync: _onSync, onApplyWorktreeChanges,
+  } = verified ? operations : {};
   const [dismissedErrorSignatures, setDismissedErrorSignatures] = useState<Set<string>>(
     new Set(),
   );
@@ -558,18 +553,18 @@ export function GitDiffPanel({
   const hasGitRoot = Boolean(gitRoot && gitRoot.trim());
   const missingRepo = isMissingRepo(error);
   const viewMode = missingRepo && mode !== "perFile" ? "diff" : mode;
-  const showGitRootPanel =
-    missingRepo ||
-    gitRootScanLoading ||
-    gitRootScanHasScanned ||
-    Boolean(gitRootScanError) ||
-    gitRootCandidates.length > 0;
+  const targets = repository?.targets;
+  const emptyChat = targets?.scope === "chat" && !targets.currentPath;
+  const showGitRootPanel = targets
+    ? targets.scope === "project" && missingRepo && !targets.scanning && !targets.currentPath
+    : missingRepo || gitRootScanLoading || gitRootScanHasScanned ||
+      Boolean(gitRootScanError) || gitRootCandidates.length > 0;
   const normalizedGitRoot = normalizeRootPath(gitRoot);
   const errorScope = `${workspaceId ?? "no-workspace"}:${normalizedGitRoot || "no-git-root"}:${mode}`;
   const hasAnyChanges = stagedFiles.length > 0 || unstagedFiles.length > 0;
   const showApplyWorktree = mode === "diff" && Boolean(onApplyWorktreeChanges) && hasAnyChanges;
-  const canGenerateCommitMessage = hasAnyChanges;
-  const showGenerateCommitMessage = mode === "diff" && Boolean(onCommit || onGenerateCommitMessage) && hasAnyChanges;
+  const canGenerateCommitMessage = verified && hasAnyChanges;
+  const showGenerateCommitMessage = mode === "diff" && Boolean(operations.onCommit || onGenerateCommitMessage) && hasAnyChanges;
   const publishBranch = allowPublish && !logError && !logUpstream && logEntries.length > 0 &&
     Boolean(branchName && branchName !== "unknown" && !branchName.startsWith("HEAD "));
 
@@ -681,7 +676,7 @@ export function GitDiffPanel({
           key={repository.targets?.chatKey ?? workspaceId}
           {...repository}
           branchName={branchName ?? ""}
-          unavailable={Boolean(error)}
+          unavailable={Boolean(error) || Boolean(targets && !targets.currentPath)}
           onFetch={onFetch}
           fetchLoading={fetchLoading}
           onPull={onPull}
@@ -695,7 +690,7 @@ export function GitDiffPanel({
           behind={logBehind}
         />
       )}
-      {!missingRepo && (!repository || mode !== "diff") && (
+      {!emptyChat && !missingRepo && (!repository || mode !== "diff") && (
         <div className="git-panel-overview">
           <div className="git-panel-overview-status">
             <GitPanelModeStatus
@@ -714,11 +709,14 @@ export function GitDiffPanel({
         </div>
       )}
 
-      {viewMode === "diff" ? (
+      {emptyChat && mode !== "perFile" ? (
+        <div className="diff-empty">Use the repository actions menu to add a repository to this chat.</div>
+      ) : viewMode === "diff" ? (
         <GitDiffModeContent
           error={error}
+          verified={verified}
           showGitRootPanel={showGitRootPanel}
-          onScanGitRoots={onScanGitRoots}
+          onScanGitRoots={targets ? undefined : onScanGitRoots}
           gitRootScanLoading={gitRootScanLoading}
           gitRootScanDepth={gitRootScanDepth}
           onGitRootScanDepthChange={onGitRootScanDepthChange}
@@ -728,8 +726,8 @@ export function GitDiffPanel({
           hasGitRoot={hasGitRoot}
           onClearGitRoot={onClearGitRoot}
           gitRootScanError={gitRootScanError}
-          gitRootScanHasScanned={gitRootScanHasScanned}
-          gitRootCandidates={gitRootCandidates}
+          gitRootScanHasScanned={!targets && gitRootScanHasScanned}
+          gitRootCandidates={targets ? [] : gitRootCandidates}
           gitRoot={gitRoot}
           onSelectGitRoot={onSelectGitRoot}
           showGenerateCommitMessage={showGenerateCommitMessage}
@@ -801,7 +799,7 @@ export function GitDiffPanel({
         />
       )}
 
-      {showSidebarError && sidebarError && (
+      {!emptyChat && showSidebarError && sidebarError && (
         <SidebarError
           message={sidebarError.message}
           action={sidebarError.action ?? null}

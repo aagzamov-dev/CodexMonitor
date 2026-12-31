@@ -12,6 +12,7 @@ import {
 } from "./GitDiffPanel.utils";
 
 type GitDiffModeContentProps = {
+  verified?: boolean;
   error: string | null | undefined;
   showGitRootPanel: boolean;
   onScanGitRoots?: () => void;
@@ -67,6 +68,7 @@ type GitDiffModeContentProps = {
 };
 
 export function GitDiffModeContent({
+  verified = true,
   error,
   showGitRootPanel,
   onScanGitRoots,
@@ -305,7 +307,7 @@ export function GitDiffModeContent({
         </div>
       )}
       {!error && !stagedFiles.length && !unstagedFiles.length && (
-        <div className="diff-empty">No changes detected.</div>
+        <div className="diff-empty" role="status">{verified ? "No changes detected." : "Checking changes…"}</div>
       )}
       {!missingRepo && (stagedFiles.length > 0 || unstagedFiles.length > 0) && (
         <>

@@ -46,6 +46,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
     ? JSON.stringify([activeWorkspace.id, activeWorkspace.path, activeWorkspace.settings.gitRoot])
     : null;
   const keyRef = useRef(key);
+  const [verifiedKey, setVerifiedKey] = useState<string | null>(null);
   const cachedStatusRef = useRef<Map<string, GitStatusState>>(new Map());
   const workspaceId = activeWorkspace?.id ?? null;
 
@@ -68,6 +69,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
         ) {
           return;
         }
+        setVerifiedKey(key);
         const cached = cachedStatusRef.current.get(key);
         const resolvedBranchName = data.branchName?.trim() || cached?.branchName || "";
         if (
@@ -88,7 +90,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
         setStatus(nextStatus);
         const cache = cachedStatusRef.current;
         cache.set(key, nextStatus);
-        if (cache.size > 8) cache.delete(cache.keys().next().value!);
+        if (cache.size > 32) cache.delete(cache.keys().next().value!);
       })
       .catch((err) => {
         if (
@@ -97,6 +99,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
         ) {
           return;
         }
+        setVerifiedKey(null);
         const message = err instanceof Error ? err.message : String(err);
         if (isMissingRepo(message)) {
           cachedStatusRef.current.delete(key);
@@ -107,7 +110,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
         const cached = cachedStatusRef.current.get(key);
         const nextStatus = cached
           ? { ...cached, error: message }
-          : { ...emptyStatus, branchName: "unknown", error: message };
+          : { ...emptyStatus, error: message };
         setStatus(nextStatus);
       })
       .finally(() => {
@@ -118,6 +121,7 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
   useEffect(() => {
     if (keyRef.current !== key) {
       keyRef.current = key;
+      setVerifiedKey(null);
       requestIdRef.current += 1;
       pendingRequestIdsRef.current.clear();
       if (!workspaceId || !key) {
@@ -141,11 +145,11 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
     }
   }, [refresh]);
 
+  const shouldFetch = enabled === true || (Boolean(enabled) && verifiedKey !== key);
   useEffect(() => {
-    if (!workspaceId || !key || !enabled) return;
-    if (enabled !== true && cachedStatusRef.current.has(key)) return;
+    if (!workspaceId || !key || !shouldFetch) return;
     fetchStatus();
-  }, [enabled, key, fetchStatus, workspaceId]);
+  }, [shouldFetch, key, fetchStatus, workspaceId]);
 
   const poll = enabled === true || (enabled === "verify" && !visible.isRepository);
   useEffect(() => {
@@ -157,5 +161,5 @@ export function useGitStatus(activeWorkspace: WorkspaceInfo | null, enabled: boo
     return () => window.clearInterval(interval);
   }, [poll, key, fetchStatus, missingRepo, workspaceId]);
 
-  return { status: visible, refresh };
+  return { status: visible, refresh, verified: key !== null && verifiedKey === key && !visible.error };
 }

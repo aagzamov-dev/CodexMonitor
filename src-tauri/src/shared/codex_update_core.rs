@@ -162,6 +162,10 @@ pub(crate) async fn codex_update_core(
         .or(default_args);
     let _ = resolved_args;
 
+    if crate::backend::app_server::is_codex_bundled(resolved.as_deref()) {
+        return Err("Update this Codex CLI through ChatGPT.".into());
+    }
+
     let before_version = check_codex_installation(resolved.clone())
         .await
         .ok()

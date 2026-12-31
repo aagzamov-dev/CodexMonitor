@@ -15,6 +15,7 @@ import type { GitDiffSource, GitPanelMode } from "../../git/types";
 import { buildPerFileThreadDiffs } from "../../git/utils/perFileThreadDiffs";
 
 export function useGitPanelController({
+  filePanelMode = "git",
   activeWorkspace,
   activeItems,
   gitDiffPreloadEnabled,
@@ -31,6 +32,7 @@ export function useGitPanelController({
   prDiffsLoading,
   prDiffsError,
 }: {
+  filePanelMode?: "git" | "files" | "prompts";
   activeWorkspace: WorkspaceInfo | null;
   activeItems: ConversationItem[];
   gitDiffPreloadEnabled: boolean;
@@ -56,9 +58,6 @@ export function useGitPanelController({
   const [gitDiffViewStyle, setGitDiffViewStyle] = useState<
     "split" | "unified"
   >("split");
-  const [filePanelMode, setFilePanelMode] = useState<
-    "git" | "files" | "prompts"
-  >("git");
   const [selectedPullRequest, setSelectedPullRequest] =
     useState<GitHubPullRequest | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(
@@ -84,7 +83,7 @@ export function useGitPanelController({
   const loadOnce = (isWindowFocused && (!isCompact || compactTab === "codex" || panelVisible)) ||
     (changesVisible && Boolean(parseGitTarget(activeWorkspace?.id ?? "")));
   const logVisible = isWindowFocused && panelVisible && gitPanelMode === "log";
-  const { status: gitStatus, refresh: refreshGitStatus } = useGitStatus(
+  const { status: gitStatus, verified: gitVerified, refresh: refreshGitStatus } = useGitStatus(
     activeWorkspace,
     pollStatus || (logVisible ? "verify" : loadOnce ? "once" : false),
   );
@@ -330,8 +329,7 @@ export function useGitPanelController({
     setGitPanelMode,
     gitDiffViewStyle,
     setGitDiffViewStyle,
-    filePanelMode,
-    setFilePanelMode,
+
     selectedPullRequest,
     setSelectedPullRequest,
     selectedCommitSha,
@@ -339,6 +337,7 @@ export function useGitPanelController({
     diffSource,
     setDiffSource,
     gitStatus,
+    gitVerified,
     refreshGitStatus,
     queueGitStatusRefresh,
     gitDiffs,

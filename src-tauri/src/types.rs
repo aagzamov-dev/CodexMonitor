@@ -244,6 +244,10 @@ pub(crate) struct TailscaleDaemonCommandPreview {
 pub(crate) struct BranchInfo {
     pub(crate) name: String,
     pub(crate) last_commit: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) upstream: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

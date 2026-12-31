@@ -1,3 +1,4 @@
+import { chatFolder } from "@/features/git/chatRepositories";
 import { transferDraftTargets } from "@/features/git/hooks/useChatRepositories";
 import { isMacPlatform } from "@utils/platformPaths";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -612,7 +613,10 @@ export default function MainApp({
     activeWorkspaceId,
     activeThreadId,
   });
+  const projectThreads = threadsByWorkspace[activeWorkspaceId ?? ""];
+  const chatName = useMemo(() => chatFolder(projectThreads, activeThreadId), [projectThreads, activeThreadId]);
   const gitState = useMainAppGitState({
+    chatName,
     processing: Boolean(activeThreadId && threadStatusById[activeThreadId]?.isProcessing),
     activeDraftId,
     rightPanelCollapsed,

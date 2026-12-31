@@ -988,6 +988,9 @@ impl DaemonState {
         }
     }
 
+    async fn get_git_summary(&self, workspace_id: String) -> Result<Value, String> {
+        git_ui_core::get_git_summary_core(&self.workspaces, workspace_id).await
+    }
     async fn get_git_status(&self, workspace_id: String) -> Result<Value, String> {
         git_ui_core::get_git_status_core(&self.workspaces, workspace_id).await
     }
@@ -1147,6 +1150,13 @@ impl DaemonState {
 
     async fn list_git_branches(&self, workspace_id: String) -> Result<Value, String> {
         git_ui_core::list_git_branches_core(&self.workspaces, workspace_id).await
+    }
+
+    async fn open_git_remote_branch(
+        &self,
+        request: shared::git_rpc::OpenGitRemoteBranchRequest,
+    ) -> Result<(), String> {
+        git_ui_core::open_git_remote_branch_core(&self.workspaces, request).await
     }
 
     async fn checkout_git_branch(&self, workspace_id: String, name: String) -> Result<(), String> {

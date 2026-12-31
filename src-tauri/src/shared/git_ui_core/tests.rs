@@ -686,6 +686,11 @@ fn chat_git_targets_isolate_staging_and_linked_worktrees() {
     let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
     let runtime = Runtime::new().unwrap();
     let id = |root: &Path| format!("monitor-git:{}", json!(["project", root]));
+    let chat = main.join("Worktrees/example");
+    let discover = || runtime.block_on(super::list_git_roots_core(&workspaces, id(&chat), Some(1))).unwrap();
+    assert!(discover().is_empty());
+    Repository::init(chat.join("repo")).unwrap();
+    assert_eq!(discover(), ["repo"]);
     #[cfg(unix)]
     {
         let spaced = dir.path().join("main ");
@@ -694,6 +699,8 @@ fn chat_git_targets_isolate_staging_and_linked_worktrees() {
         runtime
             .block_on(super::stage_git_all_core(&workspaces, id(&spaced)))
             .unwrap();
+        let summary = runtime.block_on(super::get_git_summary_core(&workspaces, id(&spaced))).unwrap();
+        assert_eq!(summary["changes"], 1);
         assert_eq!(adjacent.index().unwrap().len(), 1);
         assert!(original.index().unwrap().is_empty());
     }
@@ -711,4 +718,166 @@ fn chat_git_targets_isolate_staging_and_linked_worktrees() {
     assert_eq!(refs["worktrees"].as_array().unwrap().len(), 2);
     assert!(runtime.block_on(super::list_git_branches_core(&workspaces, id(dir.path()))).is_err());
     assert!(workspaces.blocking_lock()["project"].settings.git_root.is_none());
+}
+
+#[test]
+fn remote_branch_lists_switches_and_adds_tracking_worktrees_safely() {
+    use super::open_git_remote_branch_core;
+    use crate::shared::git_rpc::OpenGitRemoteBranchRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("source");
+    let repo = Repository::init(&root).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let tree = repo
+        .find_tree(repo.index().unwrap().write_tree().unwrap())
+        .unwrap();
+    let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+    let base = repo
+        .commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
+        .unwrap();
+    for remote in ["origin", "other"] {
+        repo.remote(remote, "file:///unused").unwrap();
+        repo.reference(
+            &format!("refs/remotes/{remote}/feature/web"),
+            base,
+            false,
+            "test",
+        )
+        .unwrap();
+    }
+    repo.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/feature/web",
+        false,
+        "test",
+    )
+    .unwrap();
+    let workspace = WorkspaceEntry {
+        id: "project".into(),
+        name: "project".into(),
+        path: root.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let runtime = Runtime::new().unwrap();
+    let list = || {
+        runtime
+            .block_on(super::list_git_branches_core(&workspaces, "project".into()))
+            .unwrap()
+    };
+    let refs = list();
+    let branches = refs["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 3);
+    assert!(branches
+        .iter()
+        .any(|b| b["name"] == "origin/feature/web" && b["remote"] == "origin"));
+    assert!(branches
+        .iter()
+        .any(|b| b["name"] == "other/feature/web" && b["remote"] == "other"));
+
+    let open = |remote: &str, name: &str, path: Option<&Path>| {
+        runtime.block_on(open_git_remote_branch_core(
+            &workspaces,
+            OpenGitRemoteBranchRequest {
+                workspace_id: "project".into(),
+                remote: remote.into(),
+                branch: "feature/web".into(),
+                local_name: name.into(),
+                worktree_path: path.map(|p| p.to_string_lossy().into_owned()),
+            },
+        ))
+    };
+    let head = || repo.head().unwrap().name().unwrap().to_owned();
+    assert!(open("origin", "main", None).is_err());
+    assert!(open("origin", "-feature", None).is_err());
+    assert!(open("origin", "@", None).is_err());
+    assert!(open("origin", "blocked", Some(&root.join(".git/blocked"))).is_err());
+    assert!(open("origin", "blocked", Some(&root.join("../blocked"))).is_err());
+    assert!(open("missing", "new", None).is_err());
+    assert!(open("origin", "invalid..ref", None).is_err());
+    assert!(open("origin", "new", Some(Path::new("relative"))).is_err());
+    assert!(open("origin", "new", Some(dir.path())).is_err());
+    assert_eq!(head(), "refs/heads/main");
+
+    fs::write(root.join("draft.txt"), "preserve").unwrap();
+    assert!(open("origin", "feature/web", None).is_err());
+    assert!(repo.find_reference("refs/heads/feature/web").is_err());
+    #[cfg(unix)]
+    {
+        let link = root.join("Worktrees");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(open("origin", "escape", Some(&link.join("outside"))).is_err());
+        assert!(!dir.path().join("outside").exists());
+        fs::remove_file(&link).unwrap();
+    }
+    let linked = dir.path().join("Worktrees").join("Chat name");
+    open("origin", "separate", Some(&linked)).unwrap();
+    assert_eq!(head(), "refs/heads/main");
+    assert_eq!(
+        fs::read_to_string(root.join("draft.txt")).unwrap(),
+        "preserve"
+    );
+    let linked_repo = Repository::open(&linked).unwrap();
+    assert_eq!(
+        linked_repo.head().unwrap().name(),
+        Some("refs/heads/separate")
+    );
+    assert!(open("origin", "new", Some(&linked)).is_err());
+    assert!(open("origin", "separate", Some(&dir.path().join("other"))).is_err());
+    fs::remove_file(root.join("draft.txt")).unwrap();
+    let nested = root.join("Worktrees/Chat [1]/Source");
+    let exclude = repo.commondir().join("info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "existing-pattern").unwrap();
+    open("origin", "nested", Some(&nested)).unwrap();
+    let rules = fs::read_to_string(&exclude).unwrap();
+    assert_eq!(rules, "existing-pattern\n/Worktrees/Chat \\[1\\]/Source/\n");
+    for args in [
+        &["status", "--porcelain"][..],
+        &["add", "--dry-run", "--all"][..],
+    ] {
+        let result = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert!(
+            result.stdout.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+    let ignored = root.join("Worktrees/Already ignored/Source");
+    fs::write(&exclude, format!("{rules}/Worktrees/Already ignored/\n")).unwrap();
+    open("origin", "ignored", Some(&ignored)).unwrap();
+    assert_eq!(
+        fs::read_to_string(&exclude).unwrap(),
+        format!("{rules}/Worktrees/Already ignored/\n")
+    );
+    assert!(open("origin", "separate", None).is_err());
+    open("origin", "feature/web", None).unwrap();
+    assert_eq!(head(), "refs/heads/feature/web");
+    let refs = list();
+    for name in ["feature/web", "separate"] {
+        assert!(refs["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["name"] == name && b["upstream"] == "origin/feature/web"));
+    }
+    assert!(open("other", "feature/web", None).is_err());
+    runtime
+        .block_on(super::checkout_git_branch_core(
+            &workspaces,
+            "project".into(),
+            "main".into(),
+        ))
+        .unwrap();
+    open("origin", "feature/web", None).unwrap();
+    assert_eq!(head(), "refs/heads/feature/web");
 }

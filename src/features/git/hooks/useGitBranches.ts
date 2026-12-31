@@ -13,6 +13,7 @@ type UseGitBranchesOptions = {
 };
 
 type GitRepositoryScope = {
+  key: string;
   workspaceId: string | null;
   gitRoot: string | null;
 };
@@ -33,13 +34,15 @@ const emptyState: GitBranchesState = {
 
 export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptions) {
   const [state, setState] = useState(emptyState);
+  const cache = useRef(new Map<string, GitBranchesState>());
   const requestIdRef = useRef(0);
   const activeRepositoryRef = useRef<GitRepositoryScope | null>(null);
   const onDebugRef = useRef(onDebug);
 
   const workspaceId = activeWorkspace?.id ?? null;
   const gitRoot = activeWorkspace?.settings.gitRoot ?? null;
-  const repository = useMemo(() => ({ workspaceId, gitRoot }), [workspaceId, gitRoot]);
+  const key = JSON.stringify([workspaceId, activeWorkspace?.path, gitRoot]);
+  const repository = useMemo(() => ({ workspaceId, gitRoot, key }), [workspaceId, gitRoot, key]);
 
   useEffect(() => {
     onDebugRef.current = onDebug;
@@ -79,16 +82,22 @@ export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptio
         ? entries
             .map((item) => ({
               name: String(item?.name ?? ""),
+              ...(item.remote ? { remote: item.remote } : {}),
+              ...(item.upstream ? { upstream: item.upstream } : {}),
               lastCommit: Number(item?.lastCommit ?? item?.last_commit ?? 0),
             }))
             .filter((branch) => branch.name)
         : [];
-      setState({
+      const next = {
         repository,
         branches,
         worktrees: Array.isArray(worktrees) ? worktrees : [],
         error: null,
-      });
+      };
+      cache.current.delete(repository.key);
+      cache.current.set(repository.key, next);
+      if (cache.current.size > 32) cache.current.delete(cache.current.keys().next().value!);
+      setState(next);
     } catch (err) {
       if (requestIdRef.current !== requestId) {
         return;
@@ -107,7 +116,7 @@ export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptio
 
   useEffect(() => {
     activeRepositoryRef.current = repository;
-    setState(emptyState);
+    setState(cache.current.get(repository.key) ?? emptyState);
     void refreshBranches();
     return () => {
       activeRepositoryRef.current = null;
@@ -115,7 +124,7 @@ export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptio
     };
   }, [repository, refreshBranches]);
 
-  const { branches, worktrees, error } = state.repository === repository ? state : emptyState;
+  const { branches, worktrees, error } = state.repository?.key === key ? state : emptyState;
   const recentBranches = useMemo(
     () => branches.slice().sort((a, b) => b.lastCommit - a.lastCommit),
     [branches],

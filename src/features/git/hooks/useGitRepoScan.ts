@@ -1,109 +1,73 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { WorkspaceInfo } from "../../../types";
-import { listGitRoots } from "../../../services/tauri";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { WorkspaceInfo } from "@/types";
+import { listGitRoots } from "@/services/tauri";
+import { useMachinePrefix } from "@app/hooks/machineSession";
+import { panelKey, validRoot } from "../chatRepositories";
 
-type GitRepoScanState = {
-  repos: string[];
-  isLoading: boolean;
-  error: string | null;
-  depth: number;
-  hasScanned: boolean;
-};
-
-const DEFAULT_DEPTH = 2;
-
-export function useGitRepoScan(activeWorkspace: WorkspaceInfo | null) {
-  const [state, setState] = useState<GitRepoScanState>({
-    repos: [],
-    isLoading: false,
-    error: null,
-    depth: DEFAULT_DEPTH,
-    hasScanned: false,
+export function absoluteRoots(base: string, roots: string[]) {
+  const separator = base.includes("\\") ? "\\" : "/";
+  const paths = roots.flatMap(root => {
+    if (root === ".") return [base];
+    if (root.split(/[/\\]/).some(part => !part || part === "." || part === "..")) return [];
+    const path = base.replace(/[/\\]+$/, "") + separator + root.split("/").join(separator);
+    return validRoot(path) ? [path] : [];
   });
-  const requestIdRef = useRef(0);
-  const workspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
+  return [...new Set(paths)];
+}
+
+function readCache(key: string): string[] | null {
+  try {
+    const paths: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (Array.isArray(paths) && paths.every(path => typeof path === "string")) return paths;
+  } catch { /* A fresh scan can recover a damaged cache. */ }
+  return null;
+}
+
+export function useGitRepoScan(project: WorkspaceInfo | null, enabled: boolean) {
+  const id = project?.id;
+  const base = project?.path ?? "";
+  const key = useMachinePrefix() + panelKey(id ?? "", "") + ".roots." + base;
+  const initial = useMemo(() => ({key, roots: readCache(key), isLoading:false,
+    error:null as string | null, depth:2, updated:0}), [key]);
+  const [snapshot, setSnapshot] = useState(initial);
+  const state = snapshot.key === key ? snapshot : initial;
+  const request = useRef({key, number:0});
+  useLayoutEffect(() => {
+    const session = {key, number:0};
+    request.current = session;
+    setSnapshot(initial);
+    return () => { session.key = ""; };
+  }, [initial,key]);
 
   const scan = useCallback(async () => {
-    if (!activeWorkspace) {
-      setState((prev) => ({ ...prev, repos: [], isLoading: false }));
-      return;
-    }
-    const workspaceId = activeWorkspace.id;
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setState((prev) => ({
-      ...prev,
-      isLoading: true,
-      error: null,
-      hasScanned: true,
-    }));
+    const session = request.current;
+    if (!id || session.key !== key) return;
+    const ticket = ++session.number;
+    setSnapshot(prev => ({...prev, isLoading:true, error:null}));
     try {
-      const repos = await listGitRoots(workspaceId, state.depth);
-      if (
-        requestIdRef.current !== requestId ||
-        workspaceIdRef.current !== workspaceId
-      ) {
-        return;
+      const roots = await listGitRoots(id, state.depth);
+      if (session.key !== key || ticket !== session.number) return;
+      if (state.depth === 2) {
+        try { localStorage.setItem(key, JSON.stringify(roots)); } catch { /* Memory only. */ }
       }
-      setState((prev) => ({
-        ...prev,
-        repos,
-        isLoading: false,
-        error: null,
-      }));
+      setSnapshot(prev => ({...prev, roots, updated:Date.now(), isLoading:false}));
     } catch (error) {
-      if (
-        requestIdRef.current !== requestId ||
-        workspaceIdRef.current !== workspaceId
-      ) {
-        return;
-      }
-      setState((prev) => ({
-        ...prev,
-        repos: [],
-        isLoading: false,
-        error: error instanceof Error ? error.message : String(error),
-      }));
+      if (session.key !== key || ticket !== session.number) return;
+      setSnapshot(prev => ({...prev, isLoading:false,
+        error:error instanceof Error ? error.message : String(error)}));
     }
-  }, [activeWorkspace, state.depth]);
-
-  const setDepth = useCallback((depth: number) => {
-    const clamped = Math.min(6, Math.max(1, depth));
-    setState((prev) => ({ ...prev, depth: clamped }));
-  }, []);
-
-  const clear = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      repos: [],
-      error: null,
-      hasScanned: false,
-    }));
-  }, []);
+  }, [id, key, state.depth]);
 
   useEffect(() => {
-    const workspaceId = activeWorkspace?.id ?? null;
-    if (workspaceIdRef.current !== workspaceId) {
-      workspaceIdRef.current = workspaceId;
-      requestIdRef.current += 1;
-      setState({
-        repos: [],
-        isLoading: false,
-        error: null,
-        depth: DEFAULT_DEPTH,
-        hasScanned: false,
-      });
-    }
-  }, [activeWorkspace?.id]);
+    if (!enabled || !id || state.depth !== 2 || Date.now() - state.updated < 60000) return;
+    const timer = window.setTimeout(() => void scan(), 80);
+    return () => window.clearTimeout(timer);
+  }, [enabled, id, scan, state.depth, state.updated, project?.connected]);
 
-  return {
-    repos: state.repos,
-    isLoading: state.isLoading,
-    error: state.error,
-    depth: state.depth,
-    hasScanned: state.hasScanned,
-    scan,
-    setDepth,
-    clear,
-  };
+  const paths = useMemo(() => absoluteRoots(base, state.roots ?? []), [base, state.roots]);
+  const setDepth = useCallback((depth:number) =>
+    setSnapshot(prev => ({...prev, depth:Math.min(6,Math.max(1,depth))})), []);
+  return {key, paths, repos:state.roots ?? [], hasScanned:state.roots !== null,
+    depth:state.depth, isLoading:state.isLoading, error:state.error, updated:state.updated,
+    scan, clear:scan, setDepth};
 }

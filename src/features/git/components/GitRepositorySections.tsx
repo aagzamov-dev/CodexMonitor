@@ -1,3 +1,4 @@
+import { pushErrorToast } from "@/services/toasts";
 import { useEffect, useRef, useState } from "react";
 import ArrowDown from "lucide-react/dist/esm/icons/arrow-down";
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up";
@@ -5,6 +6,7 @@ import Check from "lucide-react/dist/esm/icons/check";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import Ellipsis from "lucide-react/dist/esm/icons/ellipsis";
 import FolderGit2 from "lucide-react/dist/esm/icons/folder-git-2";
+import GitFork from "lucide-react/dist/esm/icons/git-fork";
 import GitBranch from "lucide-react/dist/esm/icons/git-branch";
 import Plus from "lucide-react/dist/esm/icons/plus";
 import RefreshCw from "lucide-react/dist/esm/icons/refresh-cw";
@@ -14,15 +16,20 @@ import { MenuTrigger, PopoverMenuItem, PopoverSurface } from "@/features/design-
 import type { BranchInfo, GitWorktreeInfo } from "@/types";
 import { filterBranches, findExactBranch } from "../utils/branchSearch";
 import { validateBranchName } from "../utils/branchValidation";
-import { ChatRepositories, folderName, RepositoryActions, usePickerClose, type ChatTargets } from "./ChatRepositories";
+import { RepositoryControls, RepositoryRows } from "./RepositorySelector";
+import { folderName, RepositoryActions, usePickerClose, type ChatTargets } from "./ChatRepositories";
 import "./git-toolbar.css";
 
 export type GitRepositoryActions = {
   targets?: ChatTargets;
+  changes?: number;
+  verified?: boolean;
   branches: BranchInfo[];
   worktrees: GitWorktreeInfo[];
   onRefresh: () => void;
   onRefreshStatus?: () => void;
+  onOpenRemote?: (remote: string, branch: string, localName: string, worktree: boolean) => Promise<void>;
+  branchError?: string | null;
   onCheckout?: (name: string) => Promise<void>;
   onCreateBranch?: (name: string) => Promise<void>;
   onOpenWorktree: (path: string) => void;
@@ -45,12 +52,15 @@ type ToolbarProps = GitRepositoryActions & {
   behind?: number;
 };
 
-function BranchPicker({
-  branches, branchName, worktrees, onCheckout, onCreateBranch, onFetch, onPull, onPush, onSync,
+export function BranchPicker({
+  branches, branchName, worktrees, onOpenRemote, branchError, onCheckout, onCreateBranch, onFetch, onPull, onPush, onSync,
   fetchLoading, pullLoading, pushLoading, syncLoading, publishBranch, ahead, behind, close: onClose,
-}: ToolbarProps & { close: () => void }) {
+}: Omit<ToolbarProps, "onRefresh" | "onOpenWorktree"> & { close: () => void }) {
   const close = usePickerClose(onClose);
   const [query, setQuery] = useState("");
+  const [source, setSource] = useState<BranchInfo | null>(null);
+  const [localName, setLocalName] = useState("");
+  const locals = branches.filter(item => !item.remote);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,7 +68,7 @@ function BranchPicker({
   const occupied = new Map(worktrees.map(tree => [tree.branch, tree.path]));
   const name = query.trim();
   const validation = creating && name
-    ? validateBranchName(name) || (findExactBranch(branches, name) && "Branch already exists.")
+    ? validateBranchName(name) || (findExactBranch(locals, name) && "Branch already exists.")
     : null;
 
   async function run(action: () => void | Promise<void>) {
@@ -91,13 +101,54 @@ function BranchPicker({
     );
   }
 
-  const results = filterBranches(branches, query);
+  if (source?.remote && onOpenRemote) {
+    const remote = source.remote;
+    const shortName = source.name.slice(remote.length + 1);
+    const local = localName.trim();
+    const existing = findExactBranch(locals, local);
+    const conflict = existing && existing.upstream !== source.name;
+    const inUse = occupied.get(local);
+    const invalid = !local || validateBranchName(local) || (local.startsWith("-") && "Choose a name without a leading dash.");
+    const warning = conflict ? "This local name is already used by another branch." :
+      inUse ? "Already checked out in " + folderName(inUse) + "." : invalid;
+    return (
+      <>
+        <PopoverMenuItem disabled={busy} onClick={() => { setSource(null); setError(""); }}>‹ Branches</PopoverMenuItem>
+        <strong className="git-remote-source">{source.name}</strong>
+        <label className="git-remote-label">Local branch name
+          <input autoFocus value={localName} spellCheck={false}
+            onChange={event => { setLocalName(event.target.value); setError(""); }} />
+        </label>
+        {warning && <small>{warning}</small>}
+        <PopoverMenuItem icon={<GitBranch />} disabled={disabled || Boolean(warning)}
+          onClick={() => void run(() => onOpenRemote(remote, shortName, local, false))}>
+          {existing && !conflict ? "Switch to local branch" : "Check out"}
+        </PopoverMenuItem>
+        <PopoverMenuItem icon={<GitFork />} disabled={disabled || !!invalid || !!existing}
+          onClick={() => void run(() => onOpenRemote(remote, shortName, local, true))}>
+          Open in new worktree
+        </PopoverMenuItem>
+        {existing && <small>Choose a new local name for a separate worktree.</small>}
+        {error && <div role="alert">{error}</div>}
+      </>
+    );
+  }
+
+  const results = filterBranches(locals, query);
+  const groups = new Map<string, BranchInfo[]>();
+  for (const ref of filterBranches(branches, query)) {
+    if (!ref.remote) continue;
+    const group = groups.get(ref.remote) ?? [];
+    group.push(ref);
+    groups.set(ref.remote, group);
+  }
   return (
     <>
       <input autoFocus type="text" aria-label="Find branch" placeholder="Find branch"
         value={query} onChange={event => setQuery(event.target.value)} />
       <div className="git-toolbar-refs">
-        {!results.length && <small>{name ? "No matching branches" : "No local branches"}</small>}
+        {results.length > 0 && <small className="git-ref-group">Local · {results.length}</small>}
+        {!results.length && !groups.size && <small>{name ? "No matching branches" : "No local branches"}</small>}
         {results.map(({ name: ref }) => {
           const current = ref === branchName;
           const path = occupied.get(ref);
@@ -114,7 +165,23 @@ function BranchPicker({
             </PopoverMenuItem>
           );
         })}
+        {Array.from(groups, ([remote, refs]) => (
+          <div key={remote}>
+            <small className="git-ref-group">Remote · {remote} · {refs.length}</small>
+            {refs.map(ref => (
+              <PopoverMenuItem key={ref.name} icon={<GitBranch />} title={ref.name}
+                disabled={disabled || !onOpenRemote}
+                onClick={() => {
+                  const tracking = locals.find(item => item.upstream === ref.name);
+                  setLocalName(tracking?.name ?? ref.name.slice(remote.length + 1));
+                  setSource(ref);
+                  setError("");
+                }}>{ref.name}</PopoverMenuItem>
+            ))}
+          </div>
+        ))}
       </div>
+      {branchError && <div role="alert">{branchError}</div>}
       {onCreateBranch && (
         <PopoverMenuItem icon={<Plus />} disabled={disabled} onClick={() => {
           setError("");
@@ -142,11 +209,19 @@ export function GitRepositorySections(props: ToolbarProps) {
     targets, branchName, worktrees, onOpenWorktree, onRefresh, onRefreshStatus,
     onAddWorktree, unavailable, ahead, behind,
   } = props;
+  const [fetchingPath, setFetchingPath] = useState<string | null>(null);
+  const [menuTop, setMenuTop] = useState(0);
   const [picker, setPicker] = useState<Picker | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const path = targets?.selected ?? targets?.primary ?? worktrees.find(tree => tree.isCurrent)?.path;
+  const setPickerOpen = targets?.setPickerOpen;
+  const pickerOpen = picker === "repositories";
+  useEffect(() => {
+    if (!pickerOpen) return;
+    setPickerOpen?.(true);
+    return () => setPickerOpen?.(false);
+  }, [pickerOpen, setPickerOpen]);
   const close = () => {
     setPicker(null);
     trigger.current?.focus();
@@ -165,13 +240,64 @@ export function GitRepositorySections(props: ToolbarProps) {
   }, [picker]);
 
   function toggle(menu: Picker, button: HTMLButtonElement) {
+    const top = toolbar.current?.getBoundingClientRect().top ?? 0;
+    setMenuTop(button.getBoundingClientRect().bottom - top + 3);
     trigger.current = button;
     setPicker(picker === menu ? null : menu);
     if (menu === "branches" && picker !== menu) onRefresh();
   }
 
+  const previous = targets?.summaries.get(targets.currentPath);
+  const ready = !unavailable && props.verified !== false;
+  const displayBranch = ready ? branchName || previous?.branch || "HEAD" : previous?.branch || branchName || "…";
+  const branchControl = (
+    <>
+      <MenuTrigger className="git-toolbar-branch" aria-label="Branches" title={displayBranch}
+        popupRole="dialog" isOpen={picker === "branches"} disabled={!ready}
+        onClick={event => toggle("branches", event.currentTarget)}>
+        <GitBranch size={14} aria-hidden /><span>{displayBranch}</span>
+        <ChevronDown size={12} aria-hidden />
+      </MenuTrigger>
+      {ready && Boolean(ahead || behind) && (
+        <small className="git-toolbar-counts" title={`Ahead by ${ahead ?? 0}, behind by ${behind ?? 0} commits relative to upstream`}>
+          {ahead ? `↑${ahead}` : ""}{behind ? ` ↓${behind}` : ""}
+        </small>
+      )}
+    </>
+  );
+  async function fetchRow(path: string) {
+    if (!targets || fetchingPath || props.fetchLoading) return;
+    setFetchingPath(path);
+    try {
+      if (path === targets.currentPath) await props.onFetch?.();
+      else await targets.fetchRepository(path);
+    } catch (error) {
+      pushErrorToast({ title: "Fetch failed for " + folderName(path), message: String(error) });
+    } finally {
+      setFetchingPath(null);
+    }
+  }
+
+  const rows = targets && {
+    onFetchRow: props.onFetch ? fetchRow : undefined,
+    fetchingPath: fetchingPath ?? (props.fetchLoading ? targets.currentPath : null),
+    fetchDisabled: Boolean(props.pullLoading || props.pushLoading || props.syncLoading),
+    ready,
+    targets,
+    branchName: displayBranch,
+    changes: ready ? props.changes ?? previous?.changes : previous?.changes,
+    dropdownOpen: pickerOpen,
+    onDropdown: (button: HTMLButtonElement) => toggle("repositories", button),
+    close,
+  };
+
   return (
     <div className="git-toolbar" ref={toolbar}
+      onScrollCapture={event => {
+        if (picker === "branches" && event.target instanceof Element && event.target.classList.contains("git-repo-rows")) {
+          setPicker(null);
+        }
+      }}
       onBlur={event => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPicker(null);
       }}
@@ -189,41 +315,39 @@ export function GitRepositorySections(props: ToolbarProps) {
         const step = event.key === "ArrowDown" ? 1 : -1;
         options[(position + step + options.length) % options.length].focus();
       }}>
-      <MenuTrigger className="git-toolbar-project" aria-label="Repositories" title={path}
-        popupRole="dialog" isOpen={picker === "repositories"} disabled={!targets}
-        onClick={event => toggle("repositories", event.currentTarget)}>
-        <FolderGit2 size={14} aria-hidden /><span>{path ? folderName(path) : "Repository"}</span>
-        <ChevronDown size={12} aria-hidden />
-      </MenuTrigger>
-      <MenuTrigger className="git-toolbar-branch" aria-label="Branches" title={branchName}
-        popupRole="dialog" isOpen={picker === "branches"} disabled={unavailable}
-        onClick={event => toggle("branches", event.currentTarget)}>
-        <GitBranch size={14} aria-hidden /><span>{unavailable ? "—" : branchName || "HEAD"}</span>
-        <ChevronDown size={12} aria-hidden />
-      </MenuTrigger>
-      {!unavailable && Boolean(ahead || behind) && (
-        <small className="git-toolbar-counts">
-          {ahead ? `↑${ahead}` : ""}{behind ? ` ↓${behind}` : ""}
-        </small>
+      <div className="git-repo-bar">
+        {targets && <RepositoryControls targets={targets} close={() => setPicker(null)} />}
+        <button type="button" aria-label="Refresh Git" title="Refresh Git" onClick={() => {
+          setPicker(null);
+          onRefresh();
+          onRefreshStatus?.();
+        }}><RotateCw size={14} aria-hidden /></button>
+        <MenuTrigger aria-label="Repository actions" title="Repository actions" popupRole="dialog"
+          isOpen={picker === "actions" || picker === "worktrees"}
+          onClick={event => toggle("actions", event.currentTarget)}>
+          <Ellipsis size={16} aria-hidden />
+        </MenuTrigger>
+      </div>
+      {rows ? <RepositoryRows {...rows}>{branchControl}</RepositoryRows> : (
+        <div className="git-repo-row">{branchControl}</div>
       )}
-      <button type="button" aria-label="Refresh Git" title="Refresh Git" onClick={() => {
-        setPicker(null);
-        onRefresh();
-        onRefreshStatus?.();
-      }}><RotateCw size={14} aria-hidden /></button>
-      <MenuTrigger aria-label="Repository actions" title="Repository actions" popupRole="dialog"
-        isOpen={picker === "actions" || picker === "worktrees"}
-        onClick={event => toggle("actions", event.currentTarget)}>
-        <Ellipsis size={16} aria-hidden />
-      </MenuTrigger>
       {picker && (
-        <PopoverSurface ref={surface} className={`git-toolbar-menu is-${picker}`} role="dialog"
+        <PopoverSurface ref={surface} className={`git-toolbar-menu is-${picker}`} role="dialog" style={{ top: menuTop }}
           aria-label={picker === "worktrees" ? "Worktrees" : trigger.current?.ariaLabel ?? "Git"}>
-          {picker === "repositories" && targets && <ChatRepositories targets={targets} close={close} />}
-          {picker === "branches" && <BranchPicker {...props} close={close} />}
+          {picker === "repositories" && rows && (
+            <>
+              {rows.targets.scope === "chat" && rows.targets.chatName && <small>{rows.targets.chatName}</small>}
+              <RepositoryRows {...rows} menu />
+              <hr />
+              <PopoverMenuItem icon={<GitFork />} disabled={!ready} onClick={() => { setPicker("worktrees"); onRefresh(); }}>
+                Manage worktrees…
+              </PopoverMenuItem>
+            </>
+          )}
+          {picker === "branches" && ready && <BranchPicker key={targets?.currentPath} {...props} fetchLoading={props.fetchLoading || !!fetchingPath} close={close} />}
           {picker === "actions" && (
-            <RepositoryActions targets={targets} close={close} newWorktree={unavailable ? undefined : onAddWorktree}
-              openWorktrees={unavailable ? undefined : () => { setPicker("worktrees"); onRefresh(); }} />
+            <RepositoryActions targets={targets} close={close} newWorktree={ready ? onAddWorktree : undefined}
+              openWorktrees={!ready ? undefined : () => { setPicker("worktrees"); onRefresh(); }} />
           )}
           {picker === "worktrees" && (
             worktrees.length === 0 ? <small>No worktrees listed</small> :
@@ -231,7 +355,7 @@ export function GitRepositorySections(props: ToolbarProps) {
                 <PopoverMenuItem key={root} title={root}
                   aria-label={`${isCurrent ? "Current" : "Open"} worktree ${folderName(root)}`}
                   icon={isCurrent ? <Check /> : <FolderGit2 />} active={isCurrent}
-                  disabled={isCurrent} onClick={() => { close(); onOpenWorktree(root); }}>
+                  disabled={isCurrent || !ready} onClick={() => { close(); onOpenWorktree(root); }}>
                   {folderName(root)} <small>{branch ?? "Detached HEAD"}</small>
                 </PopoverMenuItem>
               ))

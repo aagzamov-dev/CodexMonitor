@@ -25,3 +25,18 @@ it("copies context by default, supports full thread with Shift and tucks launch 
   });
   expect(onCopyThread.mock.calls).toEqual([[false], [true]]);
 });
+
+it("keeps the full cached branch in the tooltip while checkout is disabled", () => {
+  const branch = "feature/personal-message-hashtags";
+  render(<MainHeader
+    workspace={{ id: "one", name: "Project", path: "/project", connected: true, settings: { sidebarCollapsed: false } }}
+    openTargets={[]} openAppIconById={{}} selectedOpenAppId="" onSelectOpenAppId={vi.fn()}
+    branchName={branch} branchVerified={false} branches={[]} onCheckoutBranch={vi.fn()} onCreateBranch={vi.fn()}
+    onToggleTerminal={vi.fn()} isTerminalOpen={false} canCopyThread onCopyThread={vi.fn()}
+    onRunLaunchScript={vi.fn()} onOpenLaunchScriptEditor={vi.fn()} onCloseLaunchScriptEditor={vi.fn()}
+    onLaunchScriptDraftChange={vi.fn()} onSaveLaunchScript={vi.fn()}
+  />);
+  const button = screen.getByRole("button", { name: branch });
+  expect(button.getAttribute("title")).toBe(branch);
+  expect(button.hasAttribute("disabled")).toBe(true);
+});

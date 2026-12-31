@@ -14,6 +14,7 @@ import {
   getExperimentalFeatureList,
   getGitHubIssues,
   getGitLog,
+  getGitSummaries,
   getGitStatus,
   getOpenAppIcon,
   listThreads,
@@ -200,6 +201,27 @@ describe("tauri invoke wrappers", () => {
     expect(invokeMock).toHaveBeenCalledWith("get_git_status", {
       workspaceId: "ws-1",
     });
+  });
+
+  it("bounds local Git summary reads and skips missing roots", async () => {
+    let active = 0;
+    let peak = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd, payload) => {
+      expect(cmd).toBe("get_git_summary");
+      const target = (payload as {workspaceId:string}).workspaceId;
+      expect(target).toContain('monitor-git:["project",');
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
+      if (target.includes("gone")) throw new Error("gone");
+      return { branch: "topic", changes: 1 };
+    });
+    const paths = ["/repo", "/gone", "/api", "/web", "/repo"];
+    const rows = await getGitSummaries("project", paths);
+    expect(rows).toEqual(["/repo","/api","/web"].map(path => ({path,branch:"topic",changes:1})));
+    expect(peak).toBe(3);
+    vi.mocked(invoke).mockReset();
   });
 
   it("maps args for createGitHubRepo", async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { subscribeErrorToasts } from "../../../services/toasts";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -109,9 +110,10 @@ describe("useSidebarLayoutActions", () => {
     expect(setActiveThreadId).toHaveBeenCalledWith(null, "ws-1");
   });
 
-  it("switches to codex tab after connecting in compact mode", async () => {
+  it("refreshes chats on manual connection and reports a failed retry without switching tabs", async () => {
     const connectWorkspace = vi.fn(async () => {});
     const setActiveTab = vi.fn();
+    const listThreadsForWorkspace = vi.fn();
     const { result } = renderHook(() =>
       useSidebarLayoutActions({
         openSettings: vi.fn(),
@@ -135,7 +137,7 @@ describe("useSidebarLayoutActions", () => {
         removeWorkspace: vi.fn(async () => {}),
         removeWorktree: vi.fn(async () => {}),
         loadOlderThreadsForWorkspace: vi.fn(async () => {}),
-        listThreadsForWorkspace: vi.fn(async () => {}),
+        listThreadsForWorkspace,
       }),
     );
 
@@ -145,5 +147,21 @@ describe("useSidebarLayoutActions", () => {
 
     expect(connectWorkspace).toHaveBeenCalledWith(workspace);
     expect(setActiveTab).toHaveBeenCalledWith("codex");
+    expect(listThreadsForWorkspace).toHaveBeenCalledWith(workspace, { preserveState: true });
+
+    const listener = vi.fn();
+    const unsubscribe = subscribeErrorToasts(listener);
+    try {
+      connectWorkspace.mockRejectedValueOnce(new Error("request timed out after 10 seconds"));
+      await act(async () => result.current.onConnectWorkspace(workspace));
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({
+        title: expect.stringContaining(workspace.name),
+        message: expect.stringMatching(/timed out/i),
+      }));
+      expect(setActiveTab).toHaveBeenCalledTimes(1);
+      expect(listThreadsForWorkspace).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
   });
 });

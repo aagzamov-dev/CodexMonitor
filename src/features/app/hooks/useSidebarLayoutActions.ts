@@ -1,5 +1,7 @@
 import { useCallback } from "react";
 
+import { useMachineActive } from "./machineSession";
+import { showWorkspaceConnectionError } from "../../workspaces/hooks/workspaceConnectionError";
 import type { WorkspaceInfo, WorkspaceSettings } from "../../../types";
 
 type AppTab = "home" | "projects" | "codex" | "git" | "log";
@@ -29,7 +31,7 @@ type UseSidebarLayoutActionsOptions = {
   removeWorkspace: (workspaceId: string) => void | Promise<unknown>;
   removeWorktree: (workspaceId: string) => void | Promise<unknown>;
   loadOlderThreadsForWorkspace: (workspace: WorkspaceInfo) => void | Promise<unknown>;
-  listThreadsForWorkspace: (workspace: WorkspaceInfo) => void | Promise<unknown>;
+  listThreadsForWorkspace: (workspace: WorkspaceInfo, options?: { preserveState?: boolean }) => void | Promise<unknown>;
 };
 
 export function useSidebarLayoutActions({
@@ -57,6 +59,16 @@ export function useSidebarLayoutActions({
   listThreadsForWorkspace,
 }: UseSidebarLayoutActionsOptions) {
   const onOpenSettings = openSettings;
+  const machineActive = useMachineActive();
+  const tryConnect = useCallback(async (workspace: WorkspaceInfo) => {
+    try {
+      await connectWorkspace(workspace);
+      return machineActive();
+    } catch (error) {
+      if (machineActive()) showWorkspaceConnectionError(error, workspace.name);
+      return false;
+    }
+  }, [connectWorkspace, machineActive]);
 
   const onSelectHome = useCallback(() => {
     resetPullRequestSelection();
@@ -72,7 +84,7 @@ export function useSidebarLayoutActions({
       selectWorkspace(workspaceId);
       const workspace = workspacesById.get(workspaceId);
       if (workspace?.codexProject?.discovered && !workspace.connected) {
-        void connectWorkspace(workspace).catch(() => {});
+        void tryConnect(workspace);
       }
       setActiveThreadId(null, workspaceId);
     },
@@ -80,7 +92,7 @@ export function useSidebarLayoutActions({
       exitDiffView,
       resetPullRequestSelection,
       clearDraftStateIfDifferentWorkspace,
-      connectWorkspace,
+      tryConnect,
       workspacesById,
       selectWorkspace,
       setActiveThreadId,
@@ -89,12 +101,13 @@ export function useSidebarLayoutActions({
 
   const onConnectWorkspace = useCallback(
     async (workspace: WorkspaceInfo) => {
-      await connectWorkspace(workspace);
+      if (!(await tryConnect(workspace))) return;
+      void listThreadsForWorkspace({ ...workspace, connected: true }, { preserveState: true });
       if (isCompact) {
         setActiveTab("codex");
       }
     },
-    [connectWorkspace, isCompact, setActiveTab],
+    [tryConnect, isCompact, setActiveTab, listThreadsForWorkspace],
   );
 
   const onToggleWorkspaceCollapse = useCallback(
@@ -104,13 +117,13 @@ export function useSidebarLayoutActions({
         return;
       }
       if (!collapsed && target.codexProject?.discovered && !target.connected) {
-        void connectWorkspace(target).catch(() => {});
+        void tryConnect(target);
       }
       void updateWorkspaceSettings(workspaceId, {
         sidebarCollapsed: collapsed,
       });
     },
-    [connectWorkspace, updateWorkspaceSettings, workspacesById],
+    [tryConnect, updateWorkspaceSettings, workspacesById],
   );
 
   const onSelectThread = useCallback(

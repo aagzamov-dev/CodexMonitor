@@ -1,11 +1,8 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use git2::{DiffOptions, Repository, Tree};
-use ignore::WalkBuilder;
 
 use crate::types::{GitLogEntry, WorkspaceEntry};
-use crate::utils::normalize_git_path;
 
 pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     let ext = Path::new(path)
@@ -98,6 +95,37 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn discovers_git_roots_at_workspace_and_two_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for marker in [
+            ".git",
+            "child/.git",
+            "child/deeper/too-deep/.git",
+            "Worktrees/foo/.git",
+            "node_modules/pkg/.git",
+        ] {
+            fs::create_dir_all(root.join(marker)).unwrap();
+        }
+        fs::create_dir_all(root.join("child/sub")).unwrap();
+        for folder in [".", "child", "child/sub", "Worktrees/chat/foo", "child/sub/deep"] {
+            git2::Repository::init(root.join(folder)).unwrap();
+        }
+        fs::create_dir_all(root.join("broken/.git")).unwrap();
+        fs::create_dir_all(root.join("stale")).unwrap();
+        fs::write(root.join("stale/.git"), "gitdir: missing").unwrap();
+        fs::write(root.join(".gitignore"), "child/").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("child"), root.join("link")).unwrap();
+        assert_eq!(
+            super::list_git_roots(root, 2, 200).unwrap(),
+            [".", "child", "child/sub"]
+        );
+        assert!(super::list_git_roots(&root.join("missing"), 2, 200).is_err());
+        assert_eq!(super::list_git_roots(root, 1, 200).unwrap(), [".", "child"]);
+    }
+
+    #[test]
     fn image_mime_type_detects_known_extensions() {
         assert_eq!(image_mime_type("icon.PNG"), Some("image/png"));
         assert_eq!(image_mime_type("photo.jpeg"), Some("image/jpeg"));
@@ -186,69 +214,55 @@ pub(crate) fn resolve_git_root(entry: &WorkspaceEntry) -> Result<PathBuf, String
     }
 }
 
-fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        ".git" | "node_modules" | "dist" | "target" | "release-artifacts"
-    )
-}
-
-pub(crate) fn list_git_roots(root: &Path, max_depth: usize, max_results: usize) -> Vec<String> {
-    if !root.is_dir() {
-        return Vec::new();
-    }
-
+pub(crate) fn list_git_roots(root: &Path, max_depth: usize, max_results: usize) -> Result<Vec<String>, String> {
     let mut results = Vec::new();
-    let mut seen = HashSet::new();
-    let max_depth = max_depth.max(1);
-    let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .max_depth(Some(max_depth))
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
+    let mut pending = vec![(root.to_owned(), 0)];
+    while let Some((dir, depth)) = pending.pop() {
+        if dir
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() || m.is_file())
+            && Repository::open(&dir).is_ok_and(|repo| !repo.is_bare())
+        {
+            let relative = dir.strip_prefix(root).unwrap();
+            let Some(path) = relative.to_str() else {
+                continue;
+            };
+            #[cfg(unix)]
+            if path.contains('\\') {
+                continue;
             }
-            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                let name = entry.file_name().to_string_lossy();
-                if should_skip_dir(&name) {
-                    return false;
-                }
+            results.push(if depth == 0 {
+                ".".into()
+            } else {
+                path.replace('\\', "/")
+            });
+            if results.len() >= max_results {
+                break;
             }
-            true
-        })
-        .build();
-
-    for entry in walker {
-        let entry = match entry {
-            Ok(entry) => entry,
+        }
+        if depth >= max_depth {
+            continue;
+        }
+        let entries = match dir.read_dir() {
+            Ok(entries) => entries,
+            Err(err) if depth == 0 => return Err(format!("Cannot scan project: {err}")),
             Err(_) => continue,
         };
-        if !entry.file_type().is_some_and(|ft| ft.is_dir()) {
-            continue;
-        }
-        if entry.depth() == 0 {
-            continue;
-        }
-        let candidate = entry.path();
-        let git_marker = candidate.join(".git");
-        if !git_marker.is_dir() && !git_marker.is_file() {
-            continue;
-        }
-        let rel = match candidate.strip_prefix(root) {
-            Ok(rel) => rel,
-            Err(_) => continue,
-        };
-        let normalized = normalize_git_path(&rel.to_string_lossy());
-        if normalized.is_empty() || !seen.insert(normalized.clone()) {
-            continue;
-        }
-        results.push(normalized);
-        if results.len() >= max_results {
-            break;
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if matches!(
+                name.as_str(),
+                ".git" | "worktrees" | "node_modules" | "dist" | "target" | "release-artifacts"
+            ) {
+                continue;
+            }
+            pending.push((entry.path(), depth + 1));
         }
     }
-
     results.sort();
-    results
+    Ok(results)
 }

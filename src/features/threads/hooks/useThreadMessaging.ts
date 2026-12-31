@@ -1,4 +1,5 @@
-import { withPanelRequest } from "@/features/git/chatRepositories";
+import type { ThreadSummary } from "@/types";
+import { chatFolder, withPanelRequest } from "@/features/git/chatRepositories";
 import { useMachineActive } from "@app/hooks/machineSession";
 import { useCallback } from "react";
 import type { Dispatch, MutableRefObject } from "react";
@@ -45,6 +46,7 @@ import {
 } from "./threadMessagingHelpers";
 
 type UseThreadMessagingOptions = {
+  threadsByWorkspaceRef?: {current:Record<string,ThreadSummary[]>};
   activeWorkspace: WorkspaceInfo | null;
   activeThreadId: string | null;
   accessMode?: "read-only" | "current" | "full-access";
@@ -100,6 +102,7 @@ type UseThreadMessagingOptions = {
 
 export function useThreadMessaging({
   activeWorkspace,
+  threadsByWorkspaceRef,
   activeThreadId,
   accessMode,
   model,
@@ -236,12 +239,14 @@ export function useThreadMessaging({
           await ensureWorkspaceRuntimeCodexArgs(workspace.id, threadId);
         }
         if (!machineActive()) return { status: "blocked" };
+        const panelText = withPanelRequest(finalText,workspace.id,threadId,
+          chatFolder(threadsByWorkspaceRef?.current[workspace.id],threadId));
         const response: Record<string, unknown> = shouldSteer
           ? (await steerTurnService(
             workspace.id,
             threadId,
             activeTurnId ?? "",
-            withPanelRequest(finalText, workspace.id, threadId),
+            panelText,
             images,
             appMentions.length > 0 ? appMentions : undefined,
             machineActive,
@@ -249,7 +254,7 @@ export function useThreadMessaging({
           : (await sendUserMessageService(
             workspace.id,
             threadId,
-            withPanelRequest(finalText, workspace.id, threadId),
+            panelText,
             buildTurnStartPayload({
               model: resolvedModel,
               effort: resolvedEffort,
@@ -340,6 +345,7 @@ export function useThreadMessaging({
     },
     [
       accessMode,
+      threadsByWorkspaceRef,
       machineActive,
       collaborationMode,
       customPrompts,

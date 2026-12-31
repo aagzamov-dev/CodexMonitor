@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isCodexBundled } from "@services/tauri";
 import Stethoscope from "lucide-react/dist/esm/icons/stethoscope";
 import type { Dispatch, SetStateAction } from "react";
 import type {
@@ -227,6 +228,18 @@ export function SettingsCodexSection({
     selectedEffort,
   ]);
 
+  const [bundled, setBundled] = useState<boolean | null>(null);
+  const binary = codexPathDraft.trim() || appSettings.codexBin || "";
+  useEffect(() => {
+    let active = true;
+    setBundled(null);
+    isCodexBundled(binary).then(
+      (result) => { if (active) setBundled(result); },
+      () => { if (active) setBundled(false); },
+    );
+    return () => { active = false; };
+  }, [binary]);
+
   return (
     <SettingsSection
       title="Codex"
@@ -261,7 +274,7 @@ export function SettingsCodexSection({
             Use PATH
           </button>
         </div>
-        <div className="settings-help">Leave empty to use the system PATH resolution.</div>
+        <div className="settings-help">Leave empty to search PATH, then the CLI bundled with ChatGPT on macOS.</div>
         <label className="settings-field-label" htmlFor="codex-args">
           Default Codex args
         </label>
@@ -318,18 +331,21 @@ export function SettingsCodexSection({
             <Stethoscope aria-hidden />
             {doctorState.status === "running" ? "Running..." : "Run doctor"}
           </button>
-          <button
-            type="button"
-            className="ghost settings-button-compact"
-            onClick={() => {
-              void onRunCodexUpdate();
-            }}
-            disabled={codexUpdateState.status === "running"}
-            title="Update Codex"
-          >
-            <Stethoscope aria-hidden />
-            {codexUpdateState.status === "running" ? "Updating..." : "Update"}
-          </button>
+          {bundled === true && <span className="settings-help">Update through ChatGPT</span>}
+          {bundled === false && (
+            <button
+              type="button"
+              className="ghost settings-button-compact"
+              onClick={() => {
+                void onRunCodexUpdate();
+              }}
+              disabled={codexUpdateState.status === "running"}
+              title="Update Codex"
+            >
+              <Stethoscope aria-hidden />
+              {codexUpdateState.status === "running" ? "Updating..." : "Update"}
+            </button>
+          )}
         </div>
 
         {doctorState.result && (
@@ -355,7 +371,7 @@ export function SettingsCodexSection({
           </div>
         )}
 
-        {codexUpdateState.result && (
+        {bundled === false && codexUpdateState.result && (
           <div
             className={`settings-doctor ${codexUpdateState.result.ok ? "ok" : "error"}`}
           >

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GitRepositorySections } from "./GitRepositorySections";
+import { GitDiffPanel } from "./GitDiffPanel";
 import type { ChatTargets } from "./ChatRepositories";
 
 const remote = vi.hoisted(() => ({ pairedHost: undefined as undefined | { name: string } }));
@@ -10,6 +11,7 @@ vi.mock("@/services/tauri", () => ({ pickWorkspacePath: vi.fn(async () => "/chos
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   remote.pairedHost = undefined;
 });
 
@@ -20,11 +22,25 @@ function setup() {
     selected: "/server/api",
     workspace: null,
     chatKey: "chat",
+    projectPaths: ["/code/project", "/code/project/web"],
+    scope: "chat",
+    setScope: vi.fn(),
+    view: "dropdown",
+    setView: vi.fn(),
+    currentPath: "/server/api",
+    summaries: new Map([["/client/api", { branch: "topic", changes: 4 }]]),
+    rescan: vi.fn(),
+    scanning: false,
+    scanError: null,
+    chatName: "Fix reactions",
+    setPickerOpen: vi.fn(),
     add: vi.fn().mockResolvedValue(undefined),
     select: vi.fn(),
+    fetchRepository: vi.fn().mockResolvedValue(undefined),
   };
   const actions = {
     targets,
+    changes: 3,
     branchName: "main",
     branches: ["main", "feat/a", "fix/b"].map(name => ({ name, lastCommit: 1 })),
     worktrees: [{ path: "/server/api", branch: "main", isCurrent: true }],
@@ -42,6 +58,82 @@ function setup() {
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
+
+it("switches scope and layout while preserving per-repository branch and file counts", () => {
+  const { actions, rerender } = setup();
+  const { targets } = actions;
+  fireEvent.click(button("Repository list"));
+  expect(targets.setView).toHaveBeenCalledWith("list");
+  rerender(<GitRepositorySections {...actions} targets={{ ...targets, view: "list" }} />);
+  const client = button("/client/api");
+  expect(within(client).getByText("topic")).toBeTruthy();
+  expect(within(client).getByText("4")).toBeTruthy();
+  expect(screen.getByText("3")).toBeTruthy();
+  fireEvent.click(client);
+  expect(targets.select).toHaveBeenCalledWith("/client/api");
+  fireEvent.click(screen.getByRole("tab", { name: "Project 2" }));
+  expect(targets.setScope).toHaveBeenCalledWith("project");
+  rerender(<GitRepositorySections {...actions} targets={{
+    ...targets, scope: "project", view: "list", currentPath: targets.primary, selected: null,
+  }} />);
+  expect(screen.queryByTitle("/client/api")).toBeNull();
+  fireEvent.click(button("web"));
+  expect(targets.select).toHaveBeenLastCalledWith("/code/project/web");
+  fireEvent.click(button("Repository dropdown"));
+  expect(targets.setView).toHaveBeenLastCalledWith("dropdown");
+});
+
+it("copies the current checkout path from actions and lets the user rescan", async () => {
+  const { actions } = setup();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  fireEvent.click(button("Repository actions"));
+  fireEvent.click(button("Copy worktree path"));
+  expect(writeText).toHaveBeenCalledWith("/server/api");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(button("Repository actions"));
+  fireEvent.click(button("Rescan project"));
+  expect(actions.targets.rescan).toHaveBeenCalledOnce();
+});
+
+it("shows automatic discovery only once and hides project changes in an empty chat", () => {
+  const { actions, unmount } = setup();
+  unmount();
+  const targets = { ...actions.targets, scope: "project" as const, currentPath: "/code/project" };
+  const props = {
+    mode: "diff" as const, filePanelMode: "git" as const, onFilePanelModeChange: vi.fn(),
+    onModeChange: vi.fn(), branchName: "main", totalAdditions: 1, totalDeletions: 0,
+    fileStatus: "1 file changed", logEntries: [], stagedFiles: [],
+    unstagedFiles: [{ path: "draft.ts", status: "M", additions: 1, deletions: 0 }],
+    gitRootCandidates: [".", "web"], gitRootScanHasScanned: true, onScanGitRoots: vi.fn(),
+    onCommit: vi.fn(),
+  };
+  const { rerender } = render(<GitDiffPanel {...props} repository={{ ...actions, targets }} />);
+  expect(screen.queryByText("Scan workspace")).toBeNull();
+  expect(button("Changes")).toBeTruthy();
+  rerender(<GitDiffPanel {...props} repository={{ ...actions, targets: {
+    ...targets, scope: "chat", currentPath: "", selected: null, paths: [],
+  } }} />);
+  expect(screen.getByText("No repositories in this chat")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Changes" })).toBeNull();
+  fireEvent.click(button("Repository actions"));
+  expect(button("Copy worktree path").hasAttribute("disabled")).toBe(true);
+  expect(button("Add repository…")).toBeTruthy();
+});
+
+it("loads dropdown summaries only while open and releases them when dismissed", () => {
+  const { actions } = setup();
+  const { targets } = actions;
+  expect(targets.setPickerOpen).not.toHaveBeenCalled();
+  fireEvent.click(button("Repositories"));
+  expect(targets.setPickerOpen).toHaveBeenCalledWith(true);
+  const picker = screen.getByRole("dialog", { name: "Repositories" });
+  expect(within(picker).getByText(targets.chatName!)).toBeTruthy();
+  expect(within(picker).getByText("topic")).toBeTruthy();
+  fireEvent.keyDown(picker, { key: "Escape" });
+  expect(targets.setPickerOpen).toHaveBeenLastCalledWith(false);
+  expect(document.activeElement).toBe(button("Repositories"));
+});
 
 it("filters branches, validates creation and dismisses the branch picker", async () => {
   const { actions } = setup();
@@ -132,4 +224,115 @@ it("keeps a newer menu open when an earlier checkout finishes", async () => {
   await act(async () => finish());
   expect(button("/client/api")).toBeTruthy();
   expect(document.activeElement).toBe(focused);
+});
+
+it("retains the selected row's branch and count while full status loads", () => {
+  const { actions, rerender } = setup();
+  rerender(<GitRepositorySections {...actions} branchName="" changes={undefined}
+    targets={{...actions.targets, view:"list", currentPath:"/client/api", selected:"/client/api"}} />);
+  expect(within(button("Branches")).getByText("topic")).toBeTruthy();
+  expect(screen.getByText("4")).toBeTruthy();
+});
+
+it("anchors the toolbar menu and branch picker directly below their own triggers", () => {
+  const { actions, rerender } = setup();
+  rerender(<GitRepositorySections {...actions} targets={{ ...actions.targets, view: "list" }} />);
+  const actionsButton = button("Repository actions");
+  const bounds = (bottom: number) => ({ top: bottom - 26, bottom } as DOMRect);
+  vi.spyOn(actionsButton.closest(".git-toolbar")!, "getBoundingClientRect").mockReturnValue(bounds(126));
+  vi.spyOn(actionsButton, "getBoundingClientRect").mockReturnValue(bounds(126));
+  fireEvent.click(actionsButton);
+  expect(screen.getByRole("dialog").style.top).toBe("29px");
+  const branches = button("Branches");
+  vi.spyOn(branches, "getBoundingClientRect").mockReturnValue(bounds(182));
+  fireEvent.click(branches);
+  expect(screen.getByRole("dialog").style.top).toBe("85px");
+});
+
+it("uses cached row details during verification and blocks branch and worktree operations", () => {
+  const { actions, rerender } = setup();
+  rerender(<GitRepositorySections {...actions} verified={false} branchName="older-branch" changes={0}
+    targets={{ ...actions.targets, view: "list", currentPath: "/client/api" }} />);
+  expect(within(button("Branches")).getByText("topic")).toBeTruthy();
+  expect(button("Branches").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("4")).toBeTruthy();
+  fireEvent.click(button("Repository actions"));
+  expect(screen.queryByText("Switch worktree…")).toBeNull();
+  expect(screen.queryByText("New worktree…")).toBeNull();
+});
+
+it("reserves the first row while Git checks a new repository", () => {
+  const { actions, rerender } = setup();
+  rerender(<GitRepositorySections {...actions} verified={false} branchName="" changes={0} />);
+  expect(within(button("Branches")).getByText("…")).toBeTruthy();
+  expect(screen.queryByText("0")).toBeNull();
+  expect(screen.queryByText("HEAD")).toBeNull();
+});
+
+it("keeps cached files read-only and avoids a clean claim until Git confirms the target", () => {
+  const { actions, unmount } = setup();
+  unmount();
+  const props = {
+    mode: "diff" as const, filePanelMode: "git" as const, onFilePanelModeChange: vi.fn(),
+    onModeChange: vi.fn(), branchName: "", totalAdditions: 0, totalDeletions: 0,
+    fileStatus: "", logEntries: [], stagedFiles: [], unstagedFiles: [],
+    repository: { ...actions, verified: false }, commitMessage: "message", onCommit: vi.fn(), onStageFile: vi.fn(),
+  };
+  const { rerender } = render(<GitDiffPanel {...props} />);
+  expect(screen.queryByText("No changes detected.")).toBeNull();
+  rerender(<GitDiffPanel {...props} unstagedFiles={[{ path:"draft.ts", status:"M", additions:1, deletions:0 }]} />);
+  expect(document.querySelector(".diff-section")?.textContent).toContain("draft.ts");
+  expect(button("Commit").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("button",{name:/Stage file/i})).toBeNull();
+});
+
+it("fetches either list row without switching repositories or repeating a pending fetch", async () => {
+  const { actions, rerender } = setup();
+  const targets = { ...actions.targets, view: "list" as const };
+  const onFetch = vi.fn();
+  let finish!: () => void;
+  vi.mocked(targets.fetchRepository).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  rerender(<GitRepositorySections {...actions} targets={targets} onFetch={onFetch} behind={87} />);
+  fireEvent.click(button("Fetch /client/api"));
+  fireEvent.click(button("Fetch /client/api"));
+  expect(targets.fetchRepository).toHaveBeenCalledExactlyOnceWith("/client/api");
+  expect(targets.select).not.toHaveBeenCalled();
+  expect(onFetch).not.toHaveBeenCalled();
+  await act(async () => finish());
+  await act(async () => { fireEvent.click(button("Fetch /server/api")); });
+  expect(onFetch).toHaveBeenCalledOnce();
+  expect(screen.getByText("↓87")).toBeTruthy();
+});
+
+it("searches remote refs and asks before creating a tracking worktree", async () => {
+  const {actions, rerender} = setup();
+  const open = vi.fn();
+  rerender(<GitRepositorySections {...actions} onOpenRemote={open} branches={[...actions.branches,
+    {name:"team/main",remote:"team",lastCommit:1}]} />);
+  fireEvent.click(button("Branches"));
+  fireEvent.change(screen.getByLabelText("Find branch"), {target:{value:"team/ma"}});
+  fireEvent.click(screen.getByText("team/main"));
+  expect(open).not.toHaveBeenCalled();
+  expect(button("Check out").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(screen.getByLabelText("Local branch name"), {target:{value:"review/main"}});
+  await act(async()=>{ fireEvent.click(button("Open in new worktree")); });
+  expect(open).toHaveBeenCalledWith("team", "main", "review/main", true);
+  expect(actions.onCheckout).not.toHaveBeenCalled();
+});
+
+it("uses the matching upstream and exposes a refused switch without falling back to a different remote", async () => {
+  const { actions, rerender } = setup();
+  const open = vi.fn().mockRejectedValue(new Error("Commit or stash changes first"));
+  rerender(<GitRepositorySections {...actions} onOpenRemote={open} branches={[
+    {name:"review", upstream:"team/topic", lastCommit:1},
+    {name:"origin/topic", remote:"origin", lastCommit:1},
+    {name:"team/topic", remote:"team", lastCommit:1},
+  ]} />);
+  fireEvent.click(button("Branches"));
+  fireEvent.click(screen.getByText("team/topic"));
+  expect(screen.getByDisplayValue("review")).toBeTruthy();
+  await act(async () => { fireEvent.click(button("Switch to local branch")); });
+  expect(open).toHaveBeenCalledWith("team","topic","review",false);
+  expect(screen.getByRole("alert").textContent).toContain("Commit or stash");
+  expect(actions.onCheckout).not.toHaveBeenCalled();
 });

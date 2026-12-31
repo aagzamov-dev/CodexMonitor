@@ -988,6 +988,7 @@ export function useThreads({
     updateCustomInstructions,
     confirmCustom,
   } = useThreadMessaging({
+    threadsByWorkspaceRef,
     activeWorkspace,
     activeThreadId,
     accessMode,

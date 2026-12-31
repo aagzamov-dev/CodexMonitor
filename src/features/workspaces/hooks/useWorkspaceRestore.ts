@@ -1,3 +1,4 @@
+import { showWorkspaceConnectionError } from "./workspaceConnectionError";
 import { useMachineActive } from "@app/hooks/machineSession";
 import { useEffect, useRef } from "react";
 import type { WorkspaceInfo } from "../../../types";
@@ -44,13 +45,14 @@ export function useWorkspaceRestore({
       const discovered = pending.filter(entry => entry.codexProject?.discovered);
       const targets = pending.filter(entry => !entry.codexProject?.discovered);
       const connected: WorkspaceInfo[] = [];
+      let lastError: unknown;
       for (const workspace of targets) {
         if (!machineActive()) return;
         try {
           if (!workspace.connected) await connectWorkspace(workspace);
           connected.push({ ...workspace, connected: true });
-        } catch {
-          // Manual connections can be retried from the sidebar.
+        } catch (error) {
+          lastError = error;
         }
       }
       if (discovered.length && !connected.length) {
@@ -62,15 +64,17 @@ export function useWorkspaceRestore({
               await connectWorkspace(entry);
               requester = { ...entry, connected: true };
               break;
-            } catch {
-              // A saved folder may be temporarily unavailable.
+            } catch (error) {
+              lastError = error;
             }
           }
         }
-        if (!requester) return;
-        connected.push(requester);
+        if (requester) connected.push(requester);
       }
-      if (connected.length && machineActive()) {
+      if (!machineActive()) return;
+      if (!connected.length) {
+        if (!workspaces.some(entry => entry.connected)) showWorkspaceConnectionError(lastError);
+      } else {
         await listThreadsForWorkspaces([
           ...connected,
           ...discovered.filter(entry => entry.id !== connected[0].id),

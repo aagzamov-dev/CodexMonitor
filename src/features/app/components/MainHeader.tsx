@@ -7,9 +7,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { BranchInfo, OpenAppTarget, WorkspaceInfo } from "../../../types";
 import type { ReactNode } from "react";
 import { revealInFileManagerLabel } from "../../../utils/platformPaths";
-import { BranchList } from "../../git/components/BranchList";
-import { filterBranches, findExactBranch } from "../../git/utils/branchSearch";
-import { validateBranchName } from "../../git/utils/branchValidation";
+import { BranchPicker, type GitRepositoryActions } from "../../git/components/GitRepositorySections";
 import {
   MenuTrigger,
   PopoverSurface,
@@ -32,6 +30,10 @@ type MainHeaderProps = {
   selectedOpenAppId: string;
   onSelectOpenAppId: (id: string) => void;
   branchName: string;
+  branchVerified?: boolean;
+  branchActions?: Pick<GitRepositoryActions, "worktrees" | "onRefresh" | "branchError" | "onOpenRemote" | "targets">;
+  onFetch?: () => Promise<void>;
+  fetchLoading?: boolean;
   branches: BranchInfo[];
   onCheckoutBranch: (name: string) => Promise<void> | void;
   onCreateBranch: (name: string) => Promise<void> | void;
@@ -85,6 +87,7 @@ export function MainHeader({
   selectedOpenAppId,
   onSelectOpenAppId,
   branchName,
+  branchVerified = true, branchActions, onFetch, fetchLoading,
   branches,
   onCheckoutBranch,
   onCreateBranch,
@@ -108,8 +111,6 @@ export function MainHeader({
   launchScriptsState,
   worktreeRename,
 }: MainHeaderProps) {
-  const [branchQuery, setBranchQuery] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState(false);
   const copyTimeoutRef = useRef<number | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
@@ -122,30 +123,11 @@ export function MainHeader({
       if (launchScriptsState?.editorOpenId) launchScriptsState.onCloseEditor();
     },
   });
-  const branchMenu = useMenuController({
-    onDismiss: () => {
-      setBranchQuery("");
-      setError(null);
-    },
-  });
+  const branchMenu = useMenuController();
   const infoMenu = useMenuController();
   const { isOpen: menuOpen, setOpen: setMenuOpen, containerRef: menuRef } = branchMenu;
   const { isOpen: infoOpen, containerRef: infoRef } = infoMenu;
 
-  const trimmedQuery = branchQuery.trim();
-  const filteredBranches = useMemo(
-    () => filterBranches(branches, branchQuery, { mode: "includes", whenEmptyLimit: 12 }),
-    [branches, branchQuery],
-  );
-  const exactMatch = useMemo(
-    () => findExactBranch(branches, trimmedQuery),
-    [branches, trimmedQuery],
-  );
-  const canCreate = trimmedQuery.length > 0 && !exactMatch;
-  const branchValidationMessage = useMemo(
-    () => validateBranchName(trimmedQuery),
-    [trimmedQuery],
-  );
   const resolvedWorktreePath = worktreePath ?? workspace.path;
   const relativeWorktreePath = useMemo(() => {
     if (!parentPath) {
@@ -196,7 +178,7 @@ export function MainHeader({
     <header className="main-header" data-tauri-drag-region>
       <div className="workspace-header">
         <div className="workspace-title-line">
-          <span className="workspace-title">
+          <span className="workspace-title" title={parentName || workspace.name}>
             {parentName ? parentName : workspace.name}
           </span>
           {(branchName || disableBranchMenu) && (
@@ -212,9 +194,10 @@ export function MainHeader({
                 className="workspace-branch-static-button"
                 onClick={infoMenu.toggle}
                 data-tauri-drag-region="false"
-                title="Worktree info"
+                title={worktreeLabel || branchName || "Worktree info"}
+                aria-label="Worktree info"
               >
-                {worktreeLabel || branchName}
+                <span className="workspace-branch">{worktreeLabel || branchName}</span>
               </MenuTrigger>
               {infoOpen && (
                 <PopoverSurface className="worktree-info-popover" role="dialog">
@@ -351,7 +334,9 @@ export function MainHeader({
               <MenuTrigger
                 isOpen={menuOpen}
                 className="workspace-branch-button"
-                onClick={branchMenu.toggle}
+                title={branchName}
+                disabled={!branchVerified}
+                onClick={() => { if (!menuOpen) branchActions?.onRefresh(); branchMenu.toggle(); }}
                 data-tauri-drag-region="false"
               >
                 <span className="workspace-branch">{branchName}</span>
@@ -359,127 +344,19 @@ export function MainHeader({
                   ›
                 </span>
               </MenuTrigger>
-              {menuOpen && (
+              {menuOpen && branchVerified && (
                 <PopoverSurface
-                  className="workspace-branch-dropdown"
+                  className="workspace-branch-dropdown git-toolbar-menu"
                   role="menu"
                   data-tauri-drag-region="false"
                 >
-                  <div className="branch-actions">
-                    <div className="branch-search">
-                      <input
-                        value={branchQuery}
-                        onChange={(event) => {
-                          setBranchQuery(event.target.value);
-                          setError(null);
-                        }}
-                        onKeyDown={async (event) => {
-                          if (event.key !== "Enter") {
-                            return;
-                          }
-                          event.preventDefault();
-                          if (branchValidationMessage) {
-                            setError(branchValidationMessage);
-                            return;
-                          }
-                          if (canCreate) {
-                            try {
-                              await onCreateBranch(trimmedQuery);
-                              setMenuOpen(false);
-                              setBranchQuery("");
-                              setError(null);
-                            } catch (err) {
-                              setError(
-                                err instanceof Error ? err.message : String(err),
-                              );
-                            }
-                            return;
-                          }
-                          if (exactMatch && exactMatch.name !== branchName) {
-                            try {
-                              await onCheckoutBranch(exactMatch.name);
-                              setMenuOpen(false);
-                              setBranchQuery("");
-                              setError(null);
-                            } catch (err) {
-                              setError(
-                                err instanceof Error ? err.message : String(err),
-                              );
-                            }
-                          }
-                        }}
-                        placeholder="Search or create branch"
-                        className="branch-input"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        autoFocus
-                        data-tauri-drag-region="false"
-                        aria-label="Search branches"
-                      />
-                      <button
-                        type="button"
-                        className="branch-create-button"
-                        disabled={!canCreate || Boolean(branchValidationMessage)}
-                        onClick={async () => {
-                          if (branchValidationMessage) {
-                            setError(branchValidationMessage);
-                            return;
-                          }
-                          if (!canCreate) {
-                            return;
-                          }
-                          try {
-                            await onCreateBranch(trimmedQuery);
-                            setMenuOpen(false);
-                            setBranchQuery("");
-                            setError(null);
-                          } catch (err) {
-                            setError(
-                              err instanceof Error ? err.message : String(err),
-                            );
-                          }
-                        }}
-                        data-tauri-drag-region="false"
-                      >
-                        Create
-                      </button>
-                    </div>
-                    {branchValidationMessage && (
-                      <div className="branch-error">{branchValidationMessage}</div>
-                    )}
-                    {canCreate && !branchValidationMessage && (
-                      <div className="branch-create-hint">
-                        Create branch “{trimmedQuery}”
-                      </div>
-                    )}
-                  </div>
-                  <BranchList
-                    branches={filteredBranches}
-                    currentBranch={branchName}
-                    listClassName="branch-list"
-                    listRole="none"
-                    itemClassName="branch-item"
-                    currentItemClassName="is-active"
-                    itemRole="menuitem"
-                    itemDataTauriDragRegion="false"
-                    emptyClassName="branch-empty"
-                    emptyText="No branches found"
-                    onSelect={async (branch) => {
-                      if (branch.name === branchName) {
-                        return;
-                      }
-                      try {
-                        await onCheckoutBranch(branch.name);
-                        setMenuOpen(false);
-                        setBranchQuery("");
-                        setError(null);
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : String(err));
-                      }
-                    }}
-                  />
-                  {error && <div className="branch-error">{error}</div>}
+                  <BranchPicker key={branchActions?.targets?.currentPath ?? workspace.id}
+                    branches={branches} branchName={branchName} worktrees={branchActions?.worktrees ?? []}
+                    branchError={branchActions?.branchError} onOpenRemote={branchActions?.onOpenRemote}
+                    onFetch={onFetch} fetchLoading={fetchLoading}
+                    onCheckout={async name => { await onCheckoutBranch(name); }}
+                    onCreateBranch={async name => { await onCreateBranch(name); }}
+                    close={() => setMenuOpen(false)} />
                 </PopoverSurface>
               )}
             </div>

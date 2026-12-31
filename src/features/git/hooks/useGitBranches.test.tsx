@@ -105,3 +105,20 @@ describe("useGitBranches", () => {
     expect(result.current.worktrees).toEqual(linkedResult.worktrees);
   });
 });
+
+it("keeps remote and upstream metadata cached separately for each checkout", async () => {
+  const entries = [
+    {name:"main", upstream:"origin/main", lastCommit:2},
+    {name:"origin/main", remote:"origin", lastCommit:1},
+  ];
+  vi.mocked(listGitBranches).mockResolvedValueOnce({branches:entries})
+    .mockResolvedValueOnce(linkedResult).mockImplementationOnce(() => new Promise(() => {}));
+  const { result, rerender, unmount } = renderHook(
+    (activeWorkspace) => useGitBranches({activeWorkspace}), { initialProps:workspace });
+  await waitFor(() => expect(result.current.branches).toEqual(entries));
+  rerender(linkedWorkspace);
+  await waitFor(() => expect(result.current.branches).toEqual(linkedResult.branches));
+  rerender(workspace);
+  expect(result.current.branches).toEqual(entries);
+  unmount();
+});

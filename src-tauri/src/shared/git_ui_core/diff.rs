@@ -350,7 +350,7 @@ pub(super) async fn get_git_status_inner(
                     .map(str::to_owned)
             })
         })
-        .unwrap_or_else(|| "unknown".to_string());
+        .unwrap_or_default();
 
     let mut status_options = StatusOptions::new();
     status_options

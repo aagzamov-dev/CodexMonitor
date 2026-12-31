@@ -2,7 +2,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "../../../types";
-import { useGitPanelController } from "./useGitPanelController";
+import { useState } from "react";
+import { useGitPanelController as useController } from "./useGitPanelController";
+
+function useGitPanelController(options: Parameters<typeof useController>[0]) {
+  const [filePanelMode,setFilePanelMode] = useState<"git"|"files"|"prompts">("git");
+  return {...useController({...options,filePanelMode}),setFilePanelMode};
+}
 
 const pairedWindow = vi.hoisted(() => ({ active: false }));
 vi.mock("@services/pairedHost", () => ({

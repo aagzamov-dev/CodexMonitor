@@ -45,6 +45,69 @@ pub(crate) fn collect_workspace_diff_core(repo_root: &Path) -> Result<String, St
     diff::collect_workspace_diff(repo_root)
 }
 
+pub(crate) const SUMMARY_ARGS: &[&str] = &[
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--no-ahead-behind",
+    "--untracked-files=all",
+    "--no-renames",
+    "-z",
+];
+
+pub(crate) fn parse_git_summary(bytes: &[u8]) -> Result<Value, String> {
+    if !bytes.ends_with(&[0]) || bytes.len() >= 512 * 1024 {
+        return Err("Git summary exceeds the preview limit".into());
+    }
+    let mut branch = None;
+    let mut changes = 0;
+    for record in bytes.split(|b| *b == 0) {
+        if let Some(name) = record.strip_prefix(b"# branch.head ") {
+            branch = Some(String::from_utf8_lossy(name));
+        } else if !record.is_empty() && !record.starts_with(b"# ") {
+            changes += 1;
+        }
+    }
+    Ok(serde_json::json!({"branch": branch.ok_or("Missing Git branch")?, "changes": changes}))
+}
+
+pub(crate) async fn get_git_summary_core(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    workspace_id: String,
+) -> Result<Value, String> {
+    use tokio::io::AsyncReadExt;
+    let root = context::resolve_repo_root_for_workspace(workspaces, workspace_id).await?;
+    let git = crate::utils::resolve_git_binary().map_err(|e| e.to_string())?;
+    let mut child = crate::shared::process_core::tokio_command(git)
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+        .args(SUMMARY_ARGS)
+        .current_dir(root)
+        .env("PATH", crate::utils::git_env_path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        child
+            .stdout
+            .take()
+            .ok_or("Missing Git output")?
+            .take(512 * 1024)
+            .read_to_end(&mut data)
+            .await
+            .map_err(|e| e.to_string())?;
+        let summary = parse_git_summary(&data)?;
+        if !child.wait().await.map_err(|e| e.to_string())?.success() {
+            return Err("Git summary failed".to_string());
+        }
+        Ok(summary)
+    })
+    .await
+    .map_err(|_| "Git summary timed out")?
+}
+
 pub(crate) async fn get_git_status_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,
@@ -235,6 +298,13 @@ pub(crate) async fn list_git_branches_core(
     workspace_id: String,
 ) -> Result<Value, String> {
     commands::list_git_branches_inner(workspaces, workspace_id).await
+}
+
+pub(crate) async fn open_git_remote_branch_core(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    request: super::git_rpc::OpenGitRemoteBranchRequest,
+) -> Result<(), String> {
+    commands::open_git_remote_branch_inner(workspaces, request).await
 }
 
 pub(crate) async fn checkout_git_branch_core(

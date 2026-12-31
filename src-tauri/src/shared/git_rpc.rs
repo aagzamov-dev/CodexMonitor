@@ -2,6 +2,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub(crate) const METHOD_GET_GIT_SUMMARY: &str = "get_git_summary";
 pub(crate) const METHOD_GET_GIT_STATUS: &str = "get_git_status";
 pub(crate) const METHOD_INIT_GIT_REPO: &str = "init_git_repo";
 pub(crate) const METHOD_CREATE_GITHUB_REPO: &str = "create_github_repo";
@@ -27,6 +28,7 @@ pub(crate) const METHOD_GET_GITHUB_PULL_REQUEST_DIFF: &str = "get_github_pull_re
 pub(crate) const METHOD_GET_GITHUB_PULL_REQUEST_COMMENTS: &str = "get_github_pull_request_comments";
 pub(crate) const METHOD_CHECKOUT_GITHUB_PULL_REQUEST: &str = "checkout_github_pull_request";
 pub(crate) const METHOD_LIST_GIT_BRANCHES: &str = "list_git_branches";
+pub(crate) const METHOD_OPEN_GIT_REMOTE_BRANCH: &str = "open_git_remote_branch";
 pub(crate) const METHOD_CHECKOUT_GIT_BRANCH: &str = "checkout_git_branch";
 pub(crate) const METHOD_CREATE_GIT_BRANCH: &str = "create_git_branch";
 #[allow(dead_code)]
@@ -120,6 +122,16 @@ pub(crate) struct WorkspaceMessageRequest {
 pub(crate) struct GitHubPullRequestRequest {
     pub(crate) workspace_id: String,
     pub(crate) pr_number: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenGitRemoteBranchRequest {
+    pub(crate) workspace_id: String,
+    pub(crate) remote: String,
+    pub(crate) branch: String,
+    pub(crate) local_name: String,
+    pub(crate) worktree_path: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

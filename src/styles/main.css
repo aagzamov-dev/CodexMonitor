@@ -533,6 +533,12 @@
   white-space: nowrap;
 }
 
+.workspace-branch-menu,
+.workspace-branch-static-row {
+  min-width: 0;
+  max-width: 60%;
+}
+
 .workspace-branch-static-row {
   position: relative;
   display: inline-flex;
@@ -552,7 +558,8 @@
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
-  max-width: min(44vw, 520px);
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -732,7 +739,7 @@
   border-radius: 999px;
   cursor: pointer;
   color: var(--text-muted);
-  max-width: min(30vw, 320px);
+  max-width: min(100%, 320px);
   min-width: 0;
 }
 
@@ -743,6 +750,7 @@
 }
 
 .workspace-branch-caret {
+  flex: none;
   font-size: 11px;
   color: var(--text-faint);
   display: inline-flex;

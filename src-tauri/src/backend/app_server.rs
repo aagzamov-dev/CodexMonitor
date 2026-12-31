@@ -596,6 +596,39 @@ impl WorkspaceSession {
     }
 }
 
+#[cfg(target_os = "macos")]
+const CHATGPT_CLI_DIR: &str =
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS";
+
+pub(crate) fn is_codex_bundled(bin: Option<&str>) -> bool {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bin;
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let name = bin.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("codex");
+        let candidate = if name.contains('/') {
+            PathBuf::from(name)
+        } else {
+            let Some(path) = build_codex_path_env(None) else {
+                return false;
+            };
+            let Some(found) = env::split_paths(&path).map(|dir| dir.join(name)).find(|path| {
+                path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }) else {
+                return false;
+            };
+            found
+        };
+        let bundled = Path::new(CHATGPT_CLI_DIR).join("codex");
+        candidate == bundled || candidate.canonicalize().is_ok_and(|path| path == bundled)
+    }
+}
+
 pub(crate) fn build_codex_path_env(codex_bin: Option<&str>) -> Option<String> {
     let mut paths: Vec<PathBuf> = env::var_os("PATH")
         .map(|value| env::split_paths(&value).collect())
@@ -662,6 +695,11 @@ pub(crate) fn build_codex_path_env(codex_bin: Option<&str>) -> Option<String> {
         if let Some(parent) = Path::new(bin_path).parent() {
             extras.push(parent.to_path_buf());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    if Path::new(CHATGPT_CLI_DIR).join("codex").is_file() {
+        extras.push(PathBuf::from(CHATGPT_CLI_DIR));
     }
 
     for extra in extras {
@@ -1223,6 +1261,19 @@ mod tests {
     };
     use std::collections::HashMap;
     use serde_json::json;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn codex_path_includes_chatgpt_as_a_fallback() {
+        let paths = super::build_codex_path_env(None).unwrap();
+        let dirs: Vec<_> = std::env::split_paths(&paths).collect();
+        let bundled = std::path::Path::new("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS");
+        if bundled.join("codex").is_file() {
+            assert!(dirs.iter().any(|dir| dir == bundled));
+        }
+        assert!(super::is_codex_bundled(bundled.join("codex").to_str()));
+        assert!(!super::is_codex_bundled(Some("/custom/bin/codex")));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

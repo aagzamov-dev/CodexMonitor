@@ -79,6 +79,23 @@ macro_rules! try_remote_unit {
 }
 
 #[tauri::command]
+pub(crate) async fn get_git_summary(
+    workspace_id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Value, String> {
+    let request = git_rpc::WorkspaceIdRequest {
+        workspace_id: workspace_id.clone(),
+    };
+    try_remote_value!(
+        state,
+        app,
+        git_rpc::METHOD_GET_GIT_SUMMARY,
+        git_remote_params(&request)?
+    );
+    git_ui_core::get_git_summary_core(&state.workspaces, workspace_id).await
+}
+#[tauri::command]
 pub(crate) async fn get_git_status(
     workspace_id: String,
     state: State<'_, AppState>,
@@ -587,6 +604,32 @@ pub(crate) async fn list_git_branches(
         git_remote_params(&request)?
     );
     git_ui_core::list_git_branches_core(&state.workspaces, workspace_id).await
+}
+
+#[tauri::command]
+pub(crate) async fn open_git_remote_branch(
+    workspace_id: String,
+    remote: String,
+    branch: String,
+    local_name: String,
+    worktree_path: Option<String>,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let request = git_rpc::OpenGitRemoteBranchRequest {
+        workspace_id,
+        remote,
+        branch,
+        local_name,
+        worktree_path,
+    };
+    try_remote_unit!(
+        state,
+        app,
+        git_rpc::METHOD_OPEN_GIT_REMOTE_BRANCH,
+        git_remote_params(&request)?
+    );
+    git_ui_core::open_git_remote_branch_core(&state.workspaces, request).await
 }
 
 #[tauri::command]

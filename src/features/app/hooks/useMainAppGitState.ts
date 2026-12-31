@@ -1,6 +1,8 @@
+import { openGitRemoteBranch } from "@/services/tauri";
+import { absoluteRoots } from "@/features/git/hooks/useGitRepoScan";
 import { useChatRepositories } from "@/features/git/hooks/useChatRepositories";
 import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ConversationItem,
   DebugEntry,
@@ -12,13 +14,13 @@ import { useGitHubPanelController } from "@app/hooks/useGitHubPanelController";
 import { useGitCommitController } from "@app/hooks/useGitCommitController";
 import { useGitRootSelection } from "@app/hooks/useGitRootSelection";
 import { useGitRemote } from "@/features/git/hooks/useGitRemote";
-import { useGitRepoScan } from "@/features/git/hooks/useGitRepoScan";
 import { usePullRequestReviewActions } from "@/features/git/hooks/usePullRequestReviewActions";
 import { useGitActions } from "@/features/git/hooks/useGitActions";
 import { useGitBranches } from "@/features/git/hooks/useGitBranches";
 import { useSyncSelectedDiffPath } from "@app/hooks/useSyncSelectedDiffPath";
 
 type UseMainAppGitStateOptions = {
+  chatName?: string | null;
   processing?: boolean;
   activeDraftId?: string | null;
   activeWorkspace: WorkspaceInfo | null;
@@ -102,6 +104,7 @@ function useMainAppGitBranchActions({
   const {
     branches,
     worktrees: gitWorktrees,
+    error: branchError,
     refreshBranches,
     checkoutBranch,
     checkoutPullRequest,
@@ -149,6 +152,7 @@ function useMainAppGitBranchActions({
   return {
     branches,
     gitWorktrees,
+    branchError,
     refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled: Boolean(activeWorkspace?.connected) && activeWorkspace?.kind !== "worktree",
@@ -203,6 +207,7 @@ function useMainAppPullRequestReviewState({
 export function useMainAppGitState({
   rightPanelCollapsed,
   activeWorkspace: project,
+  chatName,
   processing,
   activeDraftId,
   activeItems,
@@ -219,7 +224,12 @@ export function useMainAppGitState({
   startThreadForWorkspace,
   sendUserMessageToThread,
 }: UseMainAppGitStateOptions) {
-  const repositories = useChatRepositories(project, activeDraftId ?? activeThreadId, activeItems, processing);
+  const focused = useWindowFocusState();
+  const [filePanelMode,setFilePanelMode] = useState<"git"|"files"|"prompts">("git");
+  const visible = focused && filePanelMode === "git" &&
+    (isCompact ? (isTablet ? tabletTab : activeTab) === "git" : !rightPanelCollapsed);
+  const repositories = useChatRepositories(project, activeDraftId ?? activeThreadId, activeItems,
+    processing,visible,activeDraftId ? null : chatName);
   const activeWorkspace = repositories.workspace;
   const activeWorkspaceId = activeWorkspace?.id ?? null;
   const projectRef = useRef(project);
@@ -267,7 +277,7 @@ export function useMainAppGitState({
     scan: scanGitRoots,
     setDepth: setGitRootScanDepth,
     clear: clearGitRootCandidates,
-  } = useGitRepoScan(activeWorkspace);
+  } = repositories.scanState;
 
   const {
     centerMode,
@@ -279,8 +289,7 @@ export function useMainAppGitState({
     setGitPanelMode,
     gitDiffViewStyle,
     setGitDiffViewStyle,
-    filePanelMode,
-    setFilePanelMode,
+
     selectedPullRequest,
     setSelectedPullRequest,
     selectedCommitSha,
@@ -288,6 +297,7 @@ export function useMainAppGitState({
     diffSource,
     setDiffSource,
     gitStatus,
+    gitVerified,
     refreshGitStatus,
     queueGitStatusRefresh,
     refreshGitDiffs,
@@ -315,7 +325,8 @@ export function useMainAppGitState({
     activeWorkspaceIdRef,
   } = useGitPanelController({
     rightPanelCollapsed,
-    isWindowFocused: useWindowFocusState(),
+    filePanelMode,
+    isWindowFocused: focused,
     activeWorkspace,
     activeItems,
     gitDiffPreloadEnabled: appSettings.preloadGitDiffs,
@@ -331,7 +342,14 @@ export function useMainAppGitState({
     prDiffsError: gitPullRequestDiffsError,
   });
 
-  const repository = gitStatus.isRepository ? activeWorkspace : null;
+  const { currentPath, rememberSummary } = repositories;
+  useEffect(() => {
+    if (gitVerified && currentPath && gitStatus.isRepository && !gitStatus.error && gitStatus.branchName) {
+      rememberSummary(currentPath, { branch: gitStatus.branchName, changes: gitStatus.files.length });
+    }
+  }, [currentPath, rememberSummary, gitStatus, gitVerified]);
+
+  const repository = gitVerified && gitStatus.isRepository ? activeWorkspace : null;
   const { remote: gitRemoteUrl, refresh: refreshGitRemote } = useGitRemote(repository);
 
   const shouldLoadGitHubPanelData = resolveShouldLoadGitHubPanelData({
@@ -343,6 +361,7 @@ export function useMainAppGitState({
   const {
     branches,
     gitWorktrees,
+    branchError,
     refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled,
@@ -419,7 +438,7 @@ export function useMainAppGitState({
     onCommitAndPush: handleCommitAndPush,
     onCommitAndSync: handleCommitAndSync,
     onPull: handlePull,
-    onFetch: handleFetch,
+    onFetch: fetchCurrent,
     onPush: handlePush,
     onSync: handleSync,
   } = useGitCommitController({
@@ -431,6 +450,37 @@ export function useMainAppGitState({
     refreshGitStatus,
     refreshGitLog,
   });
+
+  async function handleFetch() {
+    await fetchCurrent();
+    await refreshBranches();
+  }
+
+  async function handleOpenRemote(remote: string, branch: string, localName: string, worktree: boolean) {
+    if (!repository || !project) throw new Error("Wait for Git to verify this repository.");
+    const folder = repositories.chatName || localName.replace(/\//g, "-");
+    const repoName = currentPath.split(/[/\\]/).pop();
+    const path = worktree && repoName
+      ? absoluteRoots(project.path, [`Worktrees/${folder}/${repoName}`])[0] : undefined;
+    if (worktree && !path) throw new Error("Choose a valid worktree name.");
+    if (path) {
+      let created = false;
+      try {
+        await repositories.add([path], undefined, async () => {
+          await openGitRemoteBranch(repository.id, remote, branch, localName, path);
+          created = true;
+        });
+      } catch (error) {
+        if (!created) throw error;
+        throw new Error(`Worktree created at ${path}. Could not add it to this chat: ${String(error)}`);
+      }
+    } else {
+      await openGitRemoteBranch(repository.id, remote, branch, localName);
+      void refreshBranches();
+      refreshGitStatus();
+      refreshGitLog();
+    }
+  }
 
   const {
     isLaunchingReview: isLaunchingPullRequestReview,
@@ -472,6 +522,10 @@ export function useMainAppGitState({
     setSelectedCommitSha,
     diffSource,
     setDiffSource,
+    gitVerified,
+    displayBranch: gitVerified
+      ? gitStatus.branchName
+      : repositories.summaries.get(currentPath)?.branch || gitStatus.branchName,
     gitStatus,
     refreshGitStatus,
     refreshGitDiffs,
@@ -523,6 +577,7 @@ export function useMainAppGitState({
     setGitRootScanDepth,
     branches,
     gitWorktrees,
+    branchError,
     refreshBranches,
     currentBranch,
     isBranchSwitcherEnabled,
@@ -567,6 +622,7 @@ export function useMainAppGitState({
     handleCommitAndSync,
     handlePull,
     handleFetch,
+    handleOpenRemote,
     handlePush,
     handleSync,
     isLaunchingPullRequestReview,

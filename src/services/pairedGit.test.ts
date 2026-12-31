@@ -111,7 +111,7 @@ it("revalidates each project's own snapshot after switching", async () => {
   const id = "c".repeat(64);
   const run = async () => JSON.stringify([id, "## topic\0", "", "", []]);
   const first = await pairedGit("get_git_status", "/cache-a", run);
-  await pairedGit("get_git_status", "/cache-b", run);
+  for (let i = 0; i < 12; i++) await pairedGit("get_git_status", "/cache-" + i, run);
   expect(await pairedGit("get_git_status", "/cache-a", async (_, token) => {
     expect(token).toBe(id);
     return "same";
@@ -126,4 +126,49 @@ it("accepts only immediate children of the requested remote folder", async () =>
   for (const invalid of ["Web/", "Web/../", "Web/src/main.ts", "Other/file"]) {
     await expect(files(invalid + "\0")).rejects.toThrow();
   }
+});
+
+it("discovers paired repositories in one bounded request", async () => {
+  const calls: unknown[] = [];
+  const roots = await pairedGit("list_git_roots", "/project", async (op, depth) => {
+    calls.push([op, depth]);
+    return "child/sub\0.\0child\0";
+  }, { depth: 2 });
+  expect(roots).toEqual([".", "child", "child/sub"]);
+  expect(calls).toEqual([["roots", "2"]]);
+  await expect(pairedGit("list_git_roots", "/project", async () => "../outside\0")).rejects.toThrow();
+});
+
+it("summarizes inactive repositories without requesting diffs", async () => {
+  const summary = await pairedGit("get_git_summary", "/repo", async op => {
+    expect(op).toBe("summary");
+    return JSON.stringify({ branch: "feature", changes: 2 });
+  });
+  expect(summary).toEqual({ branch: "feature", changes: 2 });
+});
+
+it("discards incomplete paired batches without shifting branch counts to another root", async () => {
+  const paths = ["/project/one", "/project/two"];
+  for (const response of ["1\tmain\n", "1\tmain\n0\ttopic", "1\tmain\n0\ttopic\n-\n"]) {
+    await expect(pairedGit("get_git_summaries", "/project", async () => response, { paths }))
+      .rejects.toThrow("Incomplete Git summaries");
+  }
+});
+
+it("separates remote refs from local names and drops symbolic aliases", () => {
+  const names = "refs/heads/topic\trefs/remotes/team/topic\t\nrefs/remotes/team/topic\t\t\nrefs/remotes/team/HEAD\t\trefs/remotes/team/topic\n";
+  expect(pairedBranches(names, "", "/repo").branches).toEqual([
+    {name:"topic", upstream:"team/topic"}, {name:"team/topic", remote:"team"},
+  ]);
+});
+
+it("sends the exact upstream, new name and worktree location to the paired Git operation", async () => {
+  const options = {remote:"team", branch:"a/b", localName:"review", worktreePath:"/project/Worktrees/Review Changes/repo"};
+  const calls: string[] = [];
+  await pairedGit("open_git_remote_branch", "/project/repo", async (operation, value) => {
+    calls.push(operation);
+    expect(JSON.parse(value ?? "{}")).toEqual(options);
+    return "";
+  }, options);
+  expect(calls).toEqual(["openRemote"]);
 });

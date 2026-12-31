@@ -1,4 +1,4 @@
-import { parseGitTarget } from "@/features/git/chatRepositories";
+import { gitTargetId, parseGitTarget, validRoot } from "@/features/git/chatRepositories";
 import { pairedPrefix } from "./pairedStorage";
 import { pairedHost } from "./pairedHost";
 import { createPairedAdapter } from "./pairedAdapter";
@@ -571,6 +571,35 @@ export async function rememberApprovalRule(
   return invoke("remember_approval_rule", { workspaceId, command });
 }
 
+export function getGitSummary(workspaceId: string): Promise<{ branch: string; changes: number }> {
+  return invoke("get_git_summary", { workspaceId });
+}
+
+type RepositorySummary = { path: string; branch: string; changes: number };
+
+export async function getGitSummaries(
+  workspaceId: string, paths: string[],
+): Promise<RepositorySummary[]> {
+  const roots = [...new Set(paths.filter(validRoot))];
+  const results: RepositorySummary[] = [];
+  const size = pairedHost ? 12 : 3;
+  for (let offset = 0; offset < roots.length; offset += size) {
+    const batch = roots.slice(offset, offset + size);
+    if (pairedHost) {
+      const rows = await invoke<RepositorySummary[]>("get_git_summaries", { workspaceId, paths: batch });
+      results.push(...rows);
+      continue;
+    }
+    const rows = await Promise.allSettled(batch.map(async path => ({
+      path, ...await getGitSummary(gitTargetId(workspaceId, path)),
+    })));
+    for (const row of rows) {
+      if (row.status === "fulfilled") results.push(row.value);
+    }
+  }
+  return results;
+}
+
 export async function getGitStatus(workspace_id: string): Promise<{
   diffVersion?: string;
   branchName: string;
@@ -944,6 +973,10 @@ export async function setMenuAccelerators(
   return invoke("menu_set_accelerators", { updates });
 }
 
+export async function isCodexBundled(codexBin: string): Promise<boolean> {
+  return invoke<boolean>("is_codex_bundled", { codexBin });
+}
+
 export async function runCodexDoctor(
   codexBin: string | null,
   codexArgs: string | null,
@@ -982,6 +1015,8 @@ export async function writeAgentMd(workspaceId: string, content: string): Promis
 }
 
 type GitBranchResponseEntry = {
+  remote?: string;
+  upstream?: string;
   name: string;
   lastCommit?: number;
   last_commit?: number;
@@ -997,6 +1032,11 @@ export async function listGitBranches(workspaceId: string) {
     "list_git_branches",
     { workspaceId },
   );
+}
+
+export function openGitRemoteBranch(workspaceId: string, remote: string, branch: string,
+  localName: string, worktreePath?: string) {
+  return invoke<void>("open_git_remote_branch", { workspaceId, remote, branch, localName, worktreePath });
 }
 
 export async function checkoutGitBranch(workspaceId: string, name: string) {
@@ -1328,10 +1368,12 @@ async function invoke<T>(command: string, payload?: Record<string, unknown>): Pr
   const workspace = String(args.workspaceId);
   const target = parseGitTarget(workspace);
   const project = pairedAdapter.path(target?.[0] ?? workspace);
-  const cwd = project && target ? target[1] : project;
+  const scanFolder = command === "list_git_roots" && target ? target[1] : null;
+  const cwd = project && target && !scanFolder ? target[1] : project;
   if (cwd && (command.includes("_git_") || command.endsWith("_git") || command === "list_workspace_files")) {
     return await pairedGit(command, cwd, (operation, value) =>
-      nativeInvoke<string>("paired_git", { environmentId, cwd, operation, value, exactRoot: Boolean(target) }), args) as T;
+      nativeInvoke<string>("paired_git", { environmentId, cwd, operation, value, exactRoot: Boolean(target && !scanFolder) }),
+      scanFolder ? { ...args, folder: scanFolder } : args) as T;
   }
   if (cwd && command === "file_read" && args.scope === "workspace" && args.kind === "agents") {
     const path = cwd + "/AGENTS.md";

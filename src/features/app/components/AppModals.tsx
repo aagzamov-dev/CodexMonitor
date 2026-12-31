@@ -217,7 +217,7 @@ export const AppModals = memo(function AppModals({
             name={worktreePrompt.name}
             branch={worktreePrompt.branch}
             branchWasEdited={worktreePrompt.branchWasEdited}
-            branchSuggestions={worktreeBranches}
+            branchSuggestions={worktreeBranches.filter((branch) => !branch.remote)}
             copyAgentsMd={worktreePrompt.copyAgentsMd}
             showSetupScript={!pairedHost}
             setupScript={worktreePrompt.setupScript}
@@ -286,7 +286,7 @@ export const AppModals = memo(function AppModals({
       {branchSwitcher && (
         <Suspense fallback={null}>
           <BranchSwitcherPrompt
-            branches={branches}
+            branches={branches.filter((branch) => !branch.remote)}
             workspaces={workspaces}
             activeWorkspace={activeWorkspace}
             currentBranch={currentBranch}

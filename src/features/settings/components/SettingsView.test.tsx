@@ -37,6 +37,7 @@ vi.mock("@services/tauri", async () => {
   return {
     ...actual,
     connectWorkspace: vi.fn(),
+    isCodexBundled: vi.fn(async (bin: string) => !bin || bin.endsWith('/CodexCLI.app/Contents/MacOS/codex')),
     getAppBuildType: vi.fn(),
     getModelList: vi.fn(),
     getConfigModel: vi.fn(),
@@ -1126,6 +1127,54 @@ describe("SettingsView Codex section", () => {
         expect.objectContaining({ reviewDeliveryMode: "detached" }),
       );
     });
+  });
+
+  it("hides Update for automatic and explicit ChatGPT CLI choices", async () => {
+    cleanup();
+    const onUpdateAppSettings = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SettingsView
+        workspaceGroups={[]}
+        groupedWorkspaces={[]}
+        ungroupedLabel="Ungrouped"
+        onClose={vi.fn()}
+        onMoveWorkspace={vi.fn()}
+        onDeleteWorkspace={vi.fn()}
+        onCreateWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onRenameWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onMoveWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onDeleteWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onAssignWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        reduceTransparency={false}
+        onToggleTransparency={vi.fn()}
+        appSettings={baseSettings}
+        openAppIconById={{}}
+        onUpdateAppSettings={onUpdateAppSettings}
+        onRunDoctor={vi.fn().mockResolvedValue(createDoctorResult())}
+        onRunCodexUpdate={vi.fn().mockResolvedValue(createUpdateResult())}
+        onUpdateWorkspaceSettings={vi.fn().mockResolvedValue(undefined)}
+        scaleShortcutTitle="Scale shortcut"
+        scaleShortcutText="Use Command +/-"
+        onTestNotificationSound={vi.fn()}
+        onTestSystemNotification={vi.fn()}
+        dictationModelStatus={null}
+        onDownloadDictationModel={vi.fn()}
+        onCancelDictationDownload={vi.fn()}
+        onRemoveDictationModel={vi.fn()}
+        initialSection="codex"
+      />,
+    );
+
+    await screen.findByText("Update through ChatGPT");
+    expect(screen.queryByTitle("Update Codex")).toBeNull();
+    const path = screen.getByLabelText("Default Codex path");
+    fireEvent.change(path, { target: { value: "/usr/local/bin/codex" } });
+    await screen.findByTitle("Update Codex");
+    fireEvent.change(path, {
+      target: { value: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex" },
+    });
+    await screen.findByText("Update through ChatGPT");
+    expect(screen.queryByTitle("Update Codex")).toBeNull();
   });
 
   it.each(["local", "remote"] as const)("renders desktop server controls in %s mode", async (backendMode) => {

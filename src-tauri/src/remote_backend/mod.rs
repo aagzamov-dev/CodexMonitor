@@ -254,6 +254,7 @@ fn can_retry_after_disconnect(method: &str) -> bool {
             | "get_git_diffs"
             | "get_git_log"
             | "get_git_remote"
+            | "get_git_summary"
             | "get_git_status"
             | "get_github_issues"
             | "get_github_pull_request_comments"

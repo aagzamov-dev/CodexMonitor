@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    path::Path,
     process::Stdio,
     sync::Arc,
     time::Duration,
@@ -353,7 +352,7 @@ pub(crate) async fn paired_git(
     validate_environment_id(&environment_id)?;
     let client = window_client(&state, window.label(), &environment_id).await?;
     // Don't queue a branch switch behind a slow network operation or vice versa.
-    let _guard = if matches!(operation.as_str(), "checkout" | "create" | "pull" | "push") {
+    let _guard = if matches!(operation.as_str(), "checkout" | "create" | "openRemote" | "pull" | "push") {
         Some(client.branch_operation.try_lock().map_err(|_| "A branch operation is already in progress on this computer.")?)
     } else { None };
     git::run(&client, &cwd, &operation, value.as_deref(), exact_root.unwrap_or(false)).await
@@ -413,7 +412,7 @@ fn helper_command(operation: &str) -> Result<Command, String> {
         .ok_or("Codex Remote helper is missing. Use a Codex Monitor build that includes rcodex.")?;
     let mut command = Command::new(path);
     command.arg(operation);
-    if let Some(path) = codex_path() {
+    if let Some(path) = crate::backend::app_server::build_codex_path_env(None) {
         command.env("PATH", path);
     }
     Ok(command)
@@ -474,19 +473,6 @@ fn authorization_error(details: &str) -> &'static str {
     } else {
         AUTHORIZATION_FAILED
     }
-}
-
-fn codex_path() -> Option<std::ffi::OsString> {
-    let path = crate::backend::app_server::build_codex_path_env(None)?;
-    let mut paths: Vec<_> = std::env::split_paths(&path).collect();
-    let desktop_cli = Path::new(
-        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
-    );
-    if desktop_cli.join("codex").is_file() && !paths.iter().any(|path| path.join("codex").is_file())
-    {
-        paths.push(desktop_cli.to_path_buf());
-    }
-    std::env::join_paths(paths).ok()
 }
 
 struct Broker {

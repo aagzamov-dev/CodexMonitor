@@ -652,7 +652,17 @@ function buildPrimarySurface({
           openAppIconById,
           selectedOpenAppId: appSettings.selectedOpenAppId,
           onSelectOpenAppId: handleSelectOpenAppId,
-          branchName: gitState.gitStatus.branchName,
+          branchName: gitState.displayBranch,
+          branchVerified: gitState.gitVerified,
+          branchActions: {
+            worktrees: gitState.gitWorktrees,
+            onRefresh: gitState.refreshBranches,
+            branchError: gitState.branchError,
+            onOpenRemote: gitState.handleOpenRemote,
+            targets: gitState.repositories,
+          },
+          onFetch: gitState.handleFetch,
+          fetchLoading: gitState.fetchLoading,
           branches: gitState.branches,
           onCheckoutBranch: gitState.handleCheckoutBranch,
           onCreateBranch: gitState.handleCreateBranch,
@@ -761,6 +771,9 @@ function buildGitSurface({
     },
     gitDiffPanelProps: {
       repository: activeWorkspace ? {
+        verified: gitState.gitVerified,
+        branchError: gitState.branchError,
+        onOpenRemote: activeWorkspace.kind !== "worktree" ? gitState.handleOpenRemote : undefined,
         branches: gitState.branches,
         worktrees: gitState.gitWorktrees,
         onRefresh: gitState.refreshBranches,
@@ -773,7 +786,10 @@ function buildGitSurface({
         onAddWorktree: activeWorkspace.kind !== "worktree" && !gitState.activeGitRoot
           ? () => handleAddWorktreeAgent(activeWorkspace)
           : undefined,
-        onOpenWorktree: (path) => gitState.repositories.select(path),
+        changes: gitState.gitStatus.isRepository ? gitState.gitStatus.files.length : undefined,
+        onOpenWorktree: (path) => {
+          void gitState.repositories.add([path]).catch(error => alert(String(error)));
+        },
         targets: gitState.repositories,
       } : undefined,
       workspaceId: activeWorkspace?.id ?? null,
@@ -798,7 +814,7 @@ function buildGitSurface({
       onApplyWorktreeChanges: worktreeState.isWorktreeWorkspace && !gitState.repositories.selected
         ? gitState.handleApplyWorktreeChanges
         : undefined,
-      branchName: gitState.gitStatus.branchName || "unknown",
+      branchName: gitState.displayBranch,
       totalAdditions: gitState.gitStatus.totalAdditions,
       totalDeletions: gitState.gitStatus.totalDeletions,
       fileStatus: gitState.fileStatus,
@@ -904,8 +920,8 @@ function buildGitSurface({
       pullRequestReviewLaunching: gitState.isLaunchingPullRequestReview,
       pullRequestReviewThreadId: gitState.lastPullRequestReviewThreadId,
       onCheckoutPullRequest: (pullRequest) =>
-        gitState.handleCheckoutPullRequest(pullRequest.number),
-      canRevert: gitState.diffSource === "local",
+        gitState.gitVerified ? gitState.handleCheckoutPullRequest(pullRequest.number) : Promise.resolve(),
+      canRevert: gitState.gitVerified && gitState.diffSource === "local",
       onRevertFile: gitState.handleRevertGitFile,
       onActivePathChange: gitState.handleActiveDiffPath,
       onInsertComposerText: composerWorkspaceState.canInsertComposerText

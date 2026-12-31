@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { subscribeErrorToasts } from "../../../services/toasts";
 import { renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useWorkspaceRestore } from "./useWorkspaceRestore";
@@ -44,4 +45,28 @@ it("lists all discovered projects from one connection", async () => {
   await waitFor(() => expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1));
   expect(connectWorkspace).toHaveBeenCalledTimes(1);
   expect(listThreadsForWorkspaces.mock.calls[0][0]).toHaveLength(3);
+});
+
+it.each([true, false])("reports missing CLI once only when no project connects (all fail: %s)", async (allFail) => {
+  const workspaces = ["a", "b"].map(id => ({
+    id, name: id, path: "/" + id, connected: false, settings: { sidebarCollapsed: true },
+    codexProject: { ids: [id], rootPaths: ["/" + id], threadIds: [], discovered: true },
+  }));
+  const connectWorkspace = vi.fn().mockRejectedValue("Codex CLI not found.");
+  if (!allFail) connectWorkspace.mockRejectedValueOnce("Folder missing").mockResolvedValue(undefined);
+  const listener = vi.fn();
+  const unsubscribe = subscribeErrorToasts(listener);
+  try {
+    const listThreadsForWorkspaces = vi.fn().mockResolvedValue(undefined);
+    renderHook(() => useWorkspaceRestore({ workspaces, hasLoaded: true, connectWorkspace, listThreadsForWorkspaces }));
+    if (allFail) {
+      await waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+      expect(listener.mock.calls[0][0].message).toContain("Settings → Codex");
+    } else {
+      await waitFor(() => expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1));
+      expect(listener).not.toHaveBeenCalled();
+    }
+  } finally {
+    unsubscribe();
+  }
 });

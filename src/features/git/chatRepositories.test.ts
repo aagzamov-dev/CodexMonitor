@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { gitTargetId, parseGitTarget, panelRequest, requestedTargets, changeTargets } from "./chatRepositories";
+import { chatFolder, gitTargetId, parseGitTarget, panelRequest, requestedTargets, changeTargets } from "./chatRepositories";
 import { buildThreadContext } from "@/utils/threadText";
 
 describe("chat repositories", () => {
@@ -30,4 +30,14 @@ describe("chat repositories", () => {
     expect(result).not.toContain("hidden");
     expect(result.length).toBeLessThanOrEqual(8000);
   });
+});
+
+it("uses one safe folder per distinct named chat and leaves normal prompts alone", () => {
+  const thread = {id:"a", name:"Fix UI/UX", updatedAt:0};
+  const folder = chatFolder([thread],"a");
+  expect(folder).toBe("Fix UI-UX");
+  expect(panelRequest("create a worktree","key",folder ?? undefined)).toContain("Worktrees/Fix UI-UX/<repository>");
+  expect(chatFolder([thread,{...thread,id:"b",name:"fix ui-ux"}],"a")).toBeNull();
+  expect(chatFolder([{...thread,name:"New chat"}],"a")).toBeNull();
+  expect(chatFolder([{...thread,name:".."}],"a")).toBeNull();
 });

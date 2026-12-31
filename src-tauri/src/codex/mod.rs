@@ -60,6 +60,11 @@ pub(crate) async fn spawn_workspace_session(
 }
 
 #[tauri::command]
+pub(crate) fn is_codex_bundled(codex_bin: Option<String>) -> bool {
+    crate::backend::app_server::is_codex_bundled(codex_bin.as_deref())
+}
+
+#[tauri::command]
 pub(crate) async fn codex_doctor(
     codex_bin: Option<String>,
     codex_args: Option<String>,

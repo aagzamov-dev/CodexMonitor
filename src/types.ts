@@ -676,6 +676,8 @@ export type CustomPromptOption = {
 };
 
 export type BranchInfo = {
+  remote?: string;
+  upstream?: string;
   name: string;
   lastCommit: number;
 };

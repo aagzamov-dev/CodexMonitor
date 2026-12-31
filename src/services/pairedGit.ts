@@ -1,4 +1,4 @@
-import type { GitFileStatus, GitWorktreeInfo } from "@/types";
+import type { BranchInfo, GitFileStatus, GitWorktreeInfo } from "@/types";
 
 type Counts = Pick<GitFileStatus, "additions" | "deletions" | "isBinary">;
 const empty = { additions: 0, deletions: 0 };
@@ -69,7 +69,16 @@ export function pairedStatus(output: string, staged: string | unknown[] = "", wo
 }
 
 export function pairedBranches(names: string, output: string, cwd: string) {
-  const branches = names.split("\n").filter(Boolean).map(name => ({name}));
+  const branches = names.split("\n").filter(Boolean).flatMap<Omit<BranchInfo, "lastCommit">>(line => {
+    const [ref, upstream, symbolic] = line.split("\t");
+    if (symbolic) return [];
+    if (ref.startsWith("refs/remotes/")) {
+      const name = ref.slice("refs/remotes/".length);
+      return [{ name, remote: name.split("/")[0] }];
+    }
+    return [{ name: ref.replace(/^refs\/heads\//, ""),
+      ...(upstream ? { upstream: upstream.replace(/^refs\/remotes\//, "") } : {}) }];
+  });
   const worktrees: GitWorktreeInfo[] = [];
   for (const row of output.split("\n\n")) {
     const path = row.match(/^worktree (.+)$/m)?.[1];
@@ -104,6 +113,28 @@ export async function pairedGit(
 ) {
   const path = typeof args.path === "string" ? args.path : undefined;
   switch (command) {
+    case "get_git_summaries": {
+      const paths: unknown = args.paths;
+      if (!Array.isArray(paths) || !paths.length || paths.length > 12 ||
+          !paths.every(root => typeof root === "string")) throw new Error("Invalid summary paths");
+      const rows = (await run("summaries", JSON.stringify(paths))).split("\n");
+      if (rows.pop() !== "" || rows.length !== paths.length) throw new Error("Incomplete Git summaries");
+      return rows.flatMap((row, index) => {
+        const match = /^(\d+)\t([^\p{Cc}]+)$/u.exec(row);
+        if (!match || !Number.isSafeInteger(Number(match[1]))) return [];
+        return [{ path: paths[index], branch: match[2], changes: Number(match[1]) }];
+      });
+    }
+    case "get_git_summary": {
+      const summary: unknown = JSON.parse(await run("summary"));
+      if (!summary || typeof summary !== "object" ||
+          !("branch" in summary) || typeof summary.branch !== "string" ||
+          !("changes" in summary) || typeof summary.changes !== "number" ||
+          !Number.isSafeInteger(summary.changes) || summary.changes < 0) {
+        throw new Error("Invalid Git summary");
+      }
+      return { branch: summary.branch, changes: summary.changes };
+    }
     case "get_git_status": {
       const previous = snapshots.get(cwd);
       const status = await run("snapshot", previous?.fingerprint);
@@ -111,7 +142,7 @@ export async function pairedGit(
         const snapshot = status === "same" && previous ? previous : parseSnapshot(status);
         snapshots.delete(cwd);
         snapshots.set(cwd, snapshot);
-        if (snapshots.size > 8) snapshots.delete(snapshots.keys().next().value!);
+        if (snapshots.size > 32) snapshots.delete(snapshots.keys().next().value!);
         return snapshot.result;
       }
       // Oversized snapshots and hosts without Python use separate Git requests.
@@ -133,6 +164,11 @@ export async function pairedGit(
     case "push_git":
       return run(command === "pull_git" ? "pull" : "push",
         typeof args.branch === "string" ? args.branch : undefined);
+    case "open_git_remote_branch":
+      await run("openRemote", JSON.stringify({
+        remote: args.remote, branch: args.branch, localName: args.localName, worktreePath: args.worktreePath,
+      }));
+      return;
     case "create_git_branch":
     case "checkout_git_branch":
       return run(command === "create_git_branch" ? "create" : "checkout",
@@ -170,7 +206,26 @@ export async function pairedGit(
       return { entries, total: entries.length, ahead, behind, aheadEntries: [], behindEntries: [], upstream };
     }
     case "get_git_remote": return null;
-    case "list_git_roots": return [];
+    case "list_git_roots": {
+      const depth = typeof args.depth === "number" && Number.isInteger(args.depth)
+        ? Math.min(6, Math.max(1, args.depth)) : 2;
+      const prefix = cwd.replace(/\/+$/, "") + "/";
+      let value = String(depth);
+      if (typeof args.folder === "string") {
+        if (!args.folder.startsWith(prefix)) throw new Error("Invalid discovery folder");
+        value += ":" + args.folder.slice(prefix.length);
+      }
+      const roots = (await run("roots", value)).split("\0").filter(Boolean);
+      for (const root of roots) {
+        if (root === ".") continue;
+        const parts = root.split("/");
+        if (parts.length > depth || root.includes("\\") ||
+            parts.some(part => !part || part === "." || part === "..")) {
+          throw new Error("Invalid remote Git root");
+        }
+      }
+      return [...new Set(roots)].sort();
+    }
     default: throw new Error("This Git action is unavailable over Codex Remote.");
   }
 }

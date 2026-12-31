@@ -42,6 +42,10 @@ pub(super) async fn try_handle(
     params: &Value,
 ) -> Option<Result<Value, String>> {
     match method {
+        git_rpc::METHOD_GET_GIT_SUMMARY => {
+            let request = parse_request_or_err!(params, git_rpc::WorkspaceIdRequest);
+            Some(state.get_git_summary(request.workspace_id).await)
+        }
         git_rpc::METHOD_GET_GIT_STATUS => {
             let request = parse_request_or_err!(params, git_rpc::WorkspaceIdRequest);
             Some(state.get_git_status(request.workspace_id).await)
@@ -176,6 +180,10 @@ pub(super) async fn try_handle(
         git_rpc::METHOD_LIST_GIT_BRANCHES => {
             let request = parse_request_or_err!(params, git_rpc::WorkspaceIdRequest);
             Some(state.list_git_branches(request.workspace_id).await)
+        }
+        git_rpc::METHOD_OPEN_GIT_REMOTE_BRANCH => {
+            let request = parse_request_or_err!(params, git_rpc::OpenGitRemoteBranchRequest);
+            Some(serialize_ok(state.open_git_remote_branch(request)).await)
         }
         git_rpc::METHOD_CHECKOUT_GIT_BRANCH => {
             let request = parse_request_or_err!(params, git_rpc::WorkspaceNameRequest);

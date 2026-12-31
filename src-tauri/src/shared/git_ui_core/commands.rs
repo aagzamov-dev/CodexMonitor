@@ -543,10 +543,35 @@ pub(super) async fn list_git_roots_inner(
     workspace_id: String,
     depth: Option<usize>,
 ) -> Result<Vec<String>, String> {
-    let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
-    let root = PathBuf::from(&entry.path);
+    let target = workspace_id
+        .strip_prefix("monitor-git:")
+        .map(serde_json::from_str::<(String, PathBuf)>)
+        .transpose()
+        .map_err(|_| "Invalid Git target")?;
+    let id = target.as_ref().map_or(&workspace_id, |(id, _)| id);
+    let entry = workspace_entry_for_id(workspaces, id).await?;
+    let mut root = PathBuf::from(&entry.path);
+    if let Some((_, folder)) = target {
+        let relative = folder
+            .strip_prefix(&root)
+            .map_err(|_| "Invalid discovery folder")?;
+        for part in relative.components() {
+            let std::path::Component::Normal(name) = part else {
+                return Err("Invalid discovery folder".into());
+            };
+            root.push(name);
+            match root.symlink_metadata() {
+                Ok(meta) if !meta.is_symlink() => {}
+                Ok(_) => return Ok(Vec::new()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+    }
     let depth = depth.unwrap_or(2).clamp(1, 6);
-    Ok(scan_git_roots(&root, depth, 200))
+    tokio::task::spawn_blocking(move || scan_git_roots(&root, depth, 200))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 pub(super) async fn init_git_repo_inner(
@@ -793,22 +818,50 @@ pub(super) async fn list_git_branches_inner(
     let repo_root = resolve_git_root(&entry)?;
     let repo = Repository::open(&repo_root).map_err(|e| e.to_string())?;
     let mut branches = Vec::new();
-    let refs = repo
-        .branches(Some(BranchType::Local))
-        .map_err(|e| e.to_string())?;
+    let refs = repo.branches(None).map_err(|e| e.to_string())?;
     for branch_result in refs {
-        let (branch, _) = branch_result.map_err(|e| e.to_string())?;
-        let name = branch.name().ok().flatten().unwrap_or("").to_string();
-        if name.is_empty() {
+        let (branch, kind) = branch_result.map_err(|e| e.to_string())?;
+        let Some(reference) = branch.get().name() else {
+            continue;
+        };
+        if branch.get().symbolic_target_bytes().is_some() {
             continue;
         }
+        let (name, remote, upstream) = match kind {
+            BranchType::Local => {
+                let upstream = repo.branch_upstream_name(reference).ok().and_then(|value| {
+                    Some(value.as_str()?.strip_prefix("refs/remotes/")?.to_owned())
+                });
+                (
+                    reference.strip_prefix("refs/heads/").unwrap_or(reference),
+                    None,
+                    upstream,
+                )
+            }
+            BranchType::Remote => {
+                let Some(remote) = repo
+                    .branch_remote_name(reference)
+                    .ok()
+                    .and_then(|name| name.as_str().map(str::to_owned))
+                else {
+                    continue;
+                };
+                let name = reference.strip_prefix("refs/remotes/").unwrap_or(reference);
+                (name, Some(remote), None)
+            }
+        };
         let last_commit = branch
             .get()
             .target()
             .and_then(|oid| repo.find_commit(oid).ok())
             .map(|commit| commit.time().seconds())
             .unwrap_or(0);
-        branches.push(BranchInfo { name, last_commit });
+        branches.push(BranchInfo {
+            name: name.to_owned(),
+            last_commit,
+            remote,
+            upstream,
+        });
     }
     branches.sort_by(|a, b| b.last_commit.cmp(&a.last_commit));
     let current_path = repo.workdir().map(Path::to_path_buf);
@@ -829,6 +882,207 @@ pub(super) async fn list_git_branches_inner(
                 .collect()
         });
     Ok(json!({ "branches": branches, "worktrees": worktrees }))
+}
+
+fn validate_new_worktree_path(path: &Path) -> Result<(), String> {
+    if !path.is_absolute()
+        || path
+            .as_os_str()
+            .to_string_lossy()
+            .chars()
+            .any(char::is_control)
+        || path.components().any(|part| {
+            part == std::path::Component::ParentDir || part.as_os_str().eq_ignore_ascii_case(".git")
+        })
+        || path.symlink_metadata().is_ok()
+    {
+        return Err("Choose a new absolute worktree path outside Git metadata.".into());
+    }
+    // Allow OS aliases such as /tmp while preventing a project folder from
+    // redirecting a chat checkout through a symlink.
+    let mut parent = PathBuf::new();
+    let mut check_links = false;
+    for component in path.components() {
+        parent.push(component);
+        check_links |= component.as_os_str().eq_ignore_ascii_case("Worktrees");
+        if check_links && parent.is_symlink() {
+            return Err("Worktree folders must not be symbolic links.".into());
+        }
+    }
+    Ok(())
+}
+
+// Linked checkouts share info/exclude. Scope the rule to this one path so
+// unrelated chat folders and other project files remain visible.
+fn exclude_nested_worktree(repo: &Repository, path: &Path) -> Result<(), String> {
+    use std::io::Write;
+
+    let Some(root) = repo.workdir() else {
+        return Ok(());
+    };
+    let destination = fs::canonicalize(path).map_err(|error| error.to_string())?;
+    let Ok(relative) = destination.strip_prefix(root) else {
+        return Ok(());
+    };
+    if !relative.starts_with("Worktrees")
+        || repo
+            .status_should_ignore(relative)
+            .map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+    let mut pattern = String::from("\n/");
+    for component in relative.iter() {
+        for ch in component.to_string_lossy().chars() {
+            if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
+                pattern.push('\\');
+            }
+            pattern.push(ch);
+        }
+        pattern.push('/');
+    }
+    pattern.push('\n');
+    let info = repo.commondir().join("info");
+    let exclude = info.join("exclude");
+    if info.is_symlink() || exclude.is_symlink() {
+        return Err("The Git info or exclude path is a symlink.".into());
+    }
+    fs::create_dir_all(info).map_err(|error| error.to_string())?;
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(exclude)
+        .and_then(|mut file| file.write_all(pattern.as_bytes()))
+        .map_err(|error| error.to_string())
+}
+
+pub(super) async fn open_git_remote_branch_inner(
+    workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
+    request: crate::shared::git_rpc::OpenGitRemoteBranchRequest,
+) -> Result<(), String> {
+    let crate::shared::git_rpc::OpenGitRemoteBranchRequest {
+        workspace_id,
+        remote,
+        branch,
+        local_name,
+        worktree_path,
+    } = request;
+    let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
+    let root = resolve_git_root(&entry)?;
+    let repo = Repository::open(&root).map_err(|e| e.to_string())?;
+    for value in [&remote, &branch, &local_name] {
+        if value.starts_with('-')
+            || matches!(value.as_str(), "HEAD" | "@")
+            || !git2::Branch::name_is_valid(value).unwrap_or(false)
+        {
+            return Err("Invalid Git branch or remote name.".into());
+        }
+    }
+    let source = format!("refs/remotes/{remote}/{branch}");
+    {
+        let reference = repo
+            .find_reference(&source)
+            .map_err(|_| "Remote branch is missing. Fetch and try again.")?;
+        if reference.symbolic_target_bytes().is_some()
+            || repo
+                .branch_remote_name(&source)
+                .ok()
+                .as_ref()
+                .and_then(|name| name.as_str())
+                != Some(remote.as_str())
+        {
+            return Err("Select a remote-tracking branch from the configured remote.".into());
+        }
+    }
+    let local_ref = format!("refs/heads/{local_name}");
+    let existing = match repo.find_reference(&local_ref) {
+        Ok(reference) if reference.symbolic_target_bytes().is_none() => true,
+        Ok(_) => return Err("Local branch is a symbolic reference.".into()),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+        Err(error) => return Err(error.to_string()),
+    };
+    if let Some(destination) = worktree_path {
+        let path = Path::new(&destination);
+        validate_new_worktree_path(path)?;
+        if existing {
+            return Err("Choose a new local branch name for this worktree.".into());
+        }
+        run_git_command(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "--track",
+                "-b",
+                &local_name,
+                "--",
+                &destination,
+                &source,
+            ],
+        )
+        .await?;
+        return exclude_nested_worktree(&repo, path).map_err(|error| {
+            format!("Worktree created at '{destination}', but Git could not exclude it from the source checkout: {error}")
+        });
+    }
+
+    if repo.state() != git2::RepositoryState::Clean
+        || !git_stdout(
+            &root,
+            &[
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=normal",
+                "--ignore-submodules=none",
+            ],
+        )
+        .await?
+        .is_empty()
+    {
+        return Err(
+            "Commit or stash your changes before switching, or open a new worktree.".into(),
+        );
+    }
+    if existing {
+        if repo
+            .branch_upstream_name(&local_ref)
+            .ok()
+            .as_ref()
+            .and_then(|value| value.as_str())
+            != Some(source.as_str())
+        {
+            return Err(format!("Branch '{local_name}' already exists with a different upstream. Choose another name."));
+        }
+        return run_git_command(
+            &root,
+            &[
+                "switch",
+                "--no-guess",
+                "--no-overwrite-ignore",
+                "--",
+                &local_name,
+            ],
+        )
+        .await;
+    }
+
+    // Git creates the branch and switches in a single command, with no forced reset.
+    run_git_command(
+        &root,
+        &[
+            "switch",
+            "--no-overwrite-ignore",
+            "--track",
+            "-c",
+            &local_name,
+            "--",
+            &source,
+        ],
+    )
+    .await
 }
 
 pub(super) async fn checkout_git_branch_inner(
