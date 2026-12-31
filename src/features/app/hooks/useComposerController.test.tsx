@@ -3,9 +3,9 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useComposerController } from "./useComposerController";
 
-function setup(activeDraftId: string) {
+function setup(activeDraftId: string | null, activeThreadId: string | null = null) {
   const options = {
-    activeThreadId: null,
+    activeThreadId,
     activeTurnId: null,
     activeWorkspace: null,
     isProcessing: false,
@@ -27,14 +27,81 @@ function setup(activeDraftId: string) {
     startFast: vi.fn(),
     startStatus: vi.fn(),
   };
+  const initialProps: {
+    activeDraftId: string | null;
+    activeWorkspaceId: string;
+    activeThreadId?: string | null;
+  } = { activeDraftId, activeWorkspaceId: "project" };
   const hook = renderHook(
-    (props) => useComposerController({ ...options, ...props }),
-    { initialProps: { activeDraftId, activeWorkspaceId: "project" } },
+    (props) =>
+      useComposerController({ ...options, ...props }),
+    { initialProps },
   );
   return { ...hook, options };
 }
 
-afterEach(() => window.localStorage.clear());
+afterEach(() => {
+  vi.useRealTimers();
+  window.localStorage.clear();
+});
+
+it("keeps existing thread edits out of app renders and flushes the latest drafts", () => {
+  vi.useFakeTimers();
+  const { result, rerender, unmount } = setup(null, "one");
+  const initial = result.current;
+  const key = "codexmonitor.tabText";
+  act(() => initial.handleDraftChange("a"));
+  act(() => initial.handleDraftChange("ab"));
+  expect(result.current).toBe(initial);
+  expect(localStorage.getItem(key)).toBeNull();
+  rerender({ activeDraftId: null, activeThreadId: "two", activeWorkspaceId: "project" });
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "ab" });
+  expect(result.current.activeDraft).toBe("");
+  act(() => result.current.handleDraftChange("second"));
+  rerender({ activeDraftId: null, activeWorkspaceId: "project" });
+  expect(result.current.activeDraft).toBe("ab");
+  act(() => vi.advanceTimersByTime(300));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "ab", two: "second" });
+  act(() => result.current.handleDraftChange("pending"));
+  act(() => result.current.handleDraftChange(""));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ two: "second" });
+  act(() => result.current.handleDraftChange("closing"));
+  window.dispatchEvent(new Event("pagehide"));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "closing", two: "second" });
+  act(() => result.current.handleDraftChange("last"));
+  unmount();
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "last", two: "second" });
+});
+
+it("saves during sustained typing without publishing thread edits", () => {
+  vi.useFakeTimers();
+  const { result, unmount } = setup(null, "one");
+  const initial = result.current;
+  for (let index = 0; index < 10; index++) {
+    act(() => {
+      result.current.handleDraftChange(String(index));
+      vi.advanceTimersByTime(200);
+    });
+  }
+  expect(JSON.parse(localStorage.getItem("codexmonitor.tabText")!)).toEqual({ one: "9" });
+  expect(result.current).toBe(initial);
+  unmount();
+});
+
+it("updates a tab title after idle and publishes inserted text immediately", () => {
+  vi.useFakeTimers();
+  const { result, unmount } = setup("a");
+  const initial = result.current;
+  act(() => initial.handleDraftChange("typing"));
+  expect(result.current).toBe(initial);
+  act(() => vi.advanceTimersByTime(300));
+  expect(result.current.getTabDraftText("a")).toBe("typing");
+  act(() => result.current.handleDraftInsert("inserted"));
+  expect(result.current.activeDraft).toBe("inserted");
+  act(() => window.dispatchEvent(new Event("blur")));
+  expect(JSON.parse(localStorage.getItem("codexmonitor.tabText")!)).toEqual({ "draft:a": "inserted" });
+  unmount();
+});
 
 it("keeps tab text and attachments separate across projects and restarts", () => {
   const { result, rerender, unmount } = setup("a");

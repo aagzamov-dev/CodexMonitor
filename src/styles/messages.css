@@ -1275,85 +1275,62 @@
 }
 
 .markdown .markdown-table-wrap {
-  --markdown-table-wide-col: max(18rem, 33%);
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
   margin: 10px 0;
   width: 100%;
+}
+
+.markdown .markdown-table-scroll {
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-card-strong) 92%, transparent);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.12);
 }
 
 .markdown .markdown-table {
-  width: max(100%, calc(var(--markdown-table-wide-col) * 2 + 40rem));
-  min-width: 0;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  white-space: normal;
 }
 
 .markdown .markdown-table th,
 .markdown .markdown-table td {
-  padding: 12px 14px;
+  min-width: 4rem;
+  padding: 8px 10px;
   text-align: left;
   vertical-align: top;
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.markdown .markdown-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: color-mix(in srgb, var(--surface-control) 90%, transparent);
+.markdown .markdown-table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.markdown .markdown-table th {
+  font-weight: 600;
+  color: var(--text-strong);
   border-bottom: 1px solid var(--border-strong);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
 }
 
-.markdown .markdown-table tbody td {
-  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 88%, transparent);
+.markdown .markdown-table tbody tr + tr td {
+  border-top: 1px solid var(--border-subtle);
 }
 
-.markdown .markdown-table tbody tr:first-child td {
-  border-top: none;
+.markdown .markdown-table code {
+  white-space: pre-wrap;
 }
 
-.markdown .markdown-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--surface-control-hover) 36%, transparent);
-}
-
-.message .markdown .markdown-table td:first-child {
-  width: 22rem;
-}
-
-.message .markdown .markdown-table th:first-child,
-.message .markdown .markdown-table td:first-child {
-  width: 22rem;
-}
-
-.message .markdown .markdown-table th:nth-child(2),
-.message .markdown .markdown-table td:nth-child(2) {
-  width: 10rem;
-}
-
-.message .markdown .markdown-table th:nth-child(3),
-.message .markdown .markdown-table td:nth-child(3),
-.message .markdown .markdown-table th:nth-child(4),
-.message .markdown .markdown-table td:nth-child(4) {
-  width: var(--markdown-table-wide-col);
-}
-
-.message .markdown .markdown-table th:last-child,
-.message .markdown .markdown-table td:last-child {
-  width: 8rem;
-  white-space: nowrap;
-  font-weight: 650;
-  text-transform: capitalize;
+.markdown .markdown-table-copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 4px;
+  padding: 0;
+  color: var(--text-muted);
+  border: none;
 }
 
 .message .markdown .markdown-table td p {

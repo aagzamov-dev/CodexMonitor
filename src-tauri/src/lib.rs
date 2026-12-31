@@ -21,6 +21,8 @@ mod menu;
 #[path = "menu_mobile.rs"]
 mod menu;
 mod notifications;
+#[cfg(target_os = "macos")]
+mod monitor_accounts;
 mod paired;
 mod prompts;
 mod remote_backend;
@@ -194,6 +196,7 @@ pub fn run_since(started: std::time::SystemTime) {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             remote_backend::probe_remote_workspaces,
+            paired::profile::paired_scope,
             paired::paired_is_authorized,
             paired::paired_authorize,
             paired::paired_hosts,
@@ -298,6 +301,12 @@ pub fn run_since(started: std::time::SystemTime) {
             codex::write_agent_config_toml,
             codex::account_rate_limits,
             codex::account_read,
+            #[cfg(target_os = "macos")]
+            monitor_accounts::monitor_accounts,
+            #[cfg(target_os = "macos")]
+            monitor_accounts::monitor_add_account,
+            #[cfg(target_os = "macos")]
+            monitor_accounts::monitor_switch_account,
             codex::codex_login,
             codex::codex_login_cancel,
             codex::skills_list,

@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { ModelOption, WorkspaceInfo } from "../../../types";
+import type { ModelOption, ServiceTier, WorkspaceInfo } from "../../../types";
 import type { WorkspaceRunMode } from "../hooks/useWorkspaceHome";
 import Laptop from "lucide-react/dist/esm/icons/laptop";
 import GitBranch from "lucide-react/dist/esm/icons/git-branch";
@@ -11,6 +11,7 @@ import {
   SplitActionMenu,
 } from "../../design-system/components/popover/PopoverPrimitives";
 import { useMenuController } from "../../app/hooks/useMenuController";
+import { ComposerSpeedMenu } from "../../composer/components/ComposerSpeedMenu";
 import {
   buildModelSummary,
   INSTANCE_OPTIONS,
@@ -33,6 +34,8 @@ type WorkspaceHomeRunControlsProps = {
   reasoningOptions: string[];
   selectedEffort: string | null;
   onSelectEffort: (effort: string) => void;
+  selectedServiceTier: ServiceTier | null;
+  onSelectServiceTier: (tier: "fast" | null) => void;
   reasoningSupported: boolean;
   isSubmitting: boolean;
 };
@@ -53,6 +56,8 @@ export function WorkspaceHomeRunControls({
   reasoningOptions,
   selectedEffort,
   onSelectEffort,
+  selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
   isSubmitting,
 }: WorkspaceHomeRunControlsProps) {
@@ -304,6 +309,11 @@ export function WorkspaceHomeRunControls({
           </select>
         </div>
       </div>
+      <ComposerSpeedMenu
+        disabled={isSubmitting}
+        selectedServiceTier={selectedServiceTier}
+        onSelectServiceTier={onSelectServiceTier}
+      />
     </div>
   );
 }

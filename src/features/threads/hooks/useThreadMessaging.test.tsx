@@ -226,15 +226,19 @@ describe("useThreadMessaging telemetry", () => {
     },
   );
 
-  it("forwards the selected service tier to turn/start", async () => {
+  it.each([
+    { serviceTier: "fast", draftThread: undefined },
+    { serviceTier: "fast", draftThread: "draft-thread" },
+    { serviceTier: null, draftThread: "draft-thread" },
+  ] as const)("forwards tier $serviceTier for draft thread $draftThread", async ({ serviceTier, draftThread }) => {
     const { result } = renderHook(() =>
       useThreadMessaging({
         activeWorkspace: workspace,
-        activeThreadId: "thread-1",
+        activeThreadId: draftThread ? null : "thread-1",
         accessMode: "current",
         model: null,
         effort: null,
-        serviceTier: "fast",
+        serviceTier,
         collaborationMode: null,
         reviewDeliveryMode: "inline",
         steerEnabled: false,
@@ -261,15 +265,20 @@ describe("useThreadMessaging telemetry", () => {
     );
 
     await act(async () => {
-      await result.current.sendUserMessage("hello");
+      await result.current.sendUserMessage(
+        "hello",
+        [],
+        [],
+        draftThread ? { startDraftThread: async () => draftThread } : undefined,
+      );
     });
 
     expect(sendUserMessageService).toHaveBeenCalledWith(
       "ws-1",
-      "thread-1",
+      draftThread ?? "thread-1",
       "hello",
       expect.objectContaining({
-        serviceTier: "fast",
+        serviceTier,
       }),
       expect.any(Function),
     );

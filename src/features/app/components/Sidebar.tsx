@@ -1,3 +1,4 @@
+import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import type {
   AccountSnapshot,
   RequestUserInputRequest,
@@ -135,6 +136,7 @@ type SidebarProps = {
   accountInfo: AccountSnapshot | null;
   onSwitchAccount: () => void;
   onCancelSwitchAccount: () => void;
+  monitorAccountMenu?: MonitorAccountMenu;
   accountSwitching: boolean;
   onOpenSettings: (section?: "shortcuts" | "about") => void;
   onOpenDebug: () => void;
@@ -196,6 +198,7 @@ export const Sidebar = memo(function Sidebar({
   accountInfo,
   onSwitchAccount,
   onCancelSwitchAccount,
+  monitorAccountMenu,
   accountSwitching,
   onOpenSettings,
   onOpenDebug,
@@ -1138,6 +1141,7 @@ export const Sidebar = memo(function Sidebar({
         accountLabel={accountButtonLabel}
         accountActionLabel={accountActionLabel}
         accountDisabled={accountSwitchDisabled}
+        monitorAccountMenu={monitorAccountMenu}
         accountSwitching={accountSwitching}
         accountCancelDisabled={accountCancelDisabled}
         onSwitchAccount={onSwitchAccount}

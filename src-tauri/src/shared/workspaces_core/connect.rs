@@ -16,7 +16,7 @@ use super::helpers::resolve_entry_and_parent;
 
 static CONNECT_WORKSPACE_SPAWN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-pub(super) fn workspace_session_spawn_lock() -> &'static Mutex<()> {
+pub(crate) fn workspace_session_spawn_lock() -> &'static Mutex<()> {
     CONNECT_WORKSPACE_SPAWN_LOCK.get_or_init(|| Mutex::new(()))
 }
 
@@ -200,6 +200,8 @@ mod tests {
             stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             request_context: Mutex::new(HashMap::new()),
+            active_turns: Default::default(),
+            turn_gate: Default::default(),
             thread_workspace: Mutex::new(HashMap::new()),
             hidden_thread_ids: Mutex::new(HashSet::new()),
             next_id: AtomicU64::new(0),

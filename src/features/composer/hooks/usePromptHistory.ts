@@ -47,7 +47,9 @@ type UsePromptHistoryOptions = {
   text: string;
   hasAttachments?: boolean;
   disabled: boolean;
+  completionDisabled: boolean;
   isAutocompleteOpen: boolean;
+  selectionStart: number | null;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   setText: (next: string) => void;
   setSelectionStart: (next: number | null) => void;
@@ -58,6 +60,7 @@ type UsePromptHistoryResult = {
   handleHistoryTextChange: (next: string) => void;
   recordHistory: (value: string) => void;
   resetHistoryNavigation: () => void;
+  completion: string | null;
 };
 
 export function usePromptHistory({
@@ -65,13 +68,16 @@ export function usePromptHistory({
   text,
   hasAttachments = false,
   disabled,
+  completionDisabled,
   isAutocompleteOpen,
+  selectionStart,
   textareaRef,
   setText,
   setSelectionStart,
 }: UsePromptHistoryOptions): UsePromptHistoryResult {
   const [historyByKey, setHistoryByKey] = useState<Record<string, string[]>>({});
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const [dismissedCompletion, setDismissedCompletion] = useState<string | null>(null);
   const draftBeforeHistoryRef = useRef("");
   const loadedKeysRef = useRef<Set<string>>(new Set());
   const skipNextWriteRef = useRef(false);
@@ -81,6 +87,36 @@ export function usePromptHistory({
   const activeKey = prefix + (historyKey ?? DEFAULT_HISTORY_KEY);
   const previousKeyRef = useRef(activeKey);
   const history = useMemo(() => historyByKey[activeKey] ?? [], [activeKey, historyByKey]);
+  const completion = useMemo(() => {
+    if (
+      disabled ||
+      completionDisabled ||
+      isAutocompleteOpen ||
+      historyIndex !== null ||
+      selectionStart !== text.length ||
+      text.trim().length < 3 ||
+      text === dismissedCompletion
+    ) {
+      return null;
+    }
+    const prefix = text.toLowerCase();
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const prompt = history[index];
+      if (prompt.length > text.length && prompt.slice(0, text.length).toLowerCase() === prefix) {
+        return prompt.slice(text.length);
+      }
+    }
+    return null;
+  }, [
+    completionDisabled,
+    disabled,
+    dismissedCompletion,
+    history,
+    historyIndex,
+    isAutocompleteOpen,
+    selectionStart,
+    text,
+  ]);
 
   useEffect(() => {
     historyByKeyRef.current = historyByKey;
@@ -115,6 +151,7 @@ export function usePromptHistory({
     loadedKeysRef.current.add(activeKey);
     skipNextWriteRef.current = true;
     setHistoryIndex(null);
+    setDismissedCompletion(null);
     draftBeforeHistoryRef.current = "";
   }, [activeKey, defaultKey]);
 
@@ -187,6 +224,21 @@ export function usePromptHistory({
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
         return;
       }
+      if (completion && (event.key === "Tab" || event.key === "Escape")) {
+        const textarea = event.currentTarget;
+        if (textarea.selectionStart !== text.length || textarea.selectionEnd !== text.length) {
+          return;
+        }
+        event.preventDefault();
+        if (event.key === "Escape") {
+          setDismissedCompletion(text);
+        } else {
+          const nextText = text + completion;
+          setDismissedCompletion(nextText);
+          applyHistoryValue(nextText);
+        }
+        return;
+      }
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
         return;
       }
@@ -232,6 +284,7 @@ export function usePromptHistory({
     },
     [
       applyHistoryValue,
+      completion,
       disabled,
       hasAttachments,
       history,
@@ -243,6 +296,7 @@ export function usePromptHistory({
 
   const handleHistoryTextChange = useCallback(
     (_next: string) => {
+      setDismissedCompletion(null);
       if (historyIndex !== null) {
         setHistoryIndex(null);
       }
@@ -255,5 +309,6 @@ export function usePromptHistory({
     handleHistoryTextChange,
     recordHistory,
     resetHistoryNavigation,
+    completion,
   };
 }

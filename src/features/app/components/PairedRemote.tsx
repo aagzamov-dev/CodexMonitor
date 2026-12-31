@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppWindow, Laptop, RefreshCw, X } from "lucide-react";
 import { paired, type PairedHost } from "@services/tauri";
 import { ModalShell } from "@/features/design-system/components/modal/ModalShell";
 import "@/styles/paired.css";
+import { rememberPairedComputers } from "../hooks/usePairedComputers";
 
 type Close = { onClose: () => void };
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: PairedHost, newWindow: boolean) => Promise<void> | void}) {
+export function PairDialog({onClose, onConnect, scope}: Close & {scope: string; onConnect: (host: PairedHost, newWindow: boolean) => Promise<void> | void}) {
   const [authorized, setAuthorized] = useState<boolean | null>(null);
-  const [hosts, setHosts] = useState<PairedHost[]>([]);
+  const [hosts, setList] = useState<PairedHost[]>([]);
+  const mounted = useRef(false);
+  const setHosts = useCallback((list: PairedHost[]) => {
+    if (!mounted.current) return;
+    setList(list);
+    rememberPairedComputers(list, scope);
+  }, [scope]);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState("Checking paired computers…");
   const [error, setError] = useState("");
@@ -18,19 +25,20 @@ export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: Pair
   const normalized = code.replace(/[\s-]/g, "");
   const valid = /^[a-zA-Z0-9]{8}$/.test(normalized);
   useEffect(() => {
+    mounted.current = true;
     let active = true;
-    paired.isAuthorized().then(async ready => {
+    paired.isAuthorized(scope).then(async ready => {
       if (!active) return;
       setAuthorized(ready);
       if (ready) {
-        const list = await paired.hosts();
+        const list = await paired.hosts(scope);
         if (active) setHosts(list);
       }
     })
       .catch(e => { if (active) setError(message(e)); })
       .finally(() => { if (active) setBusy(""); });
-    return () => { active = false; };
-  }, []);
+    return () => { active = false; mounted.current = false; };
+  }, [scope, setHosts]);
   useEffect(() => {
     if (authorized && !busy) input.current?.focus();
   }, [authorized, busy]);
@@ -42,9 +50,14 @@ export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: Pair
     try { await action(); } catch (e) { setError(message(e)); } finally { setBusy(""); }
   }
   const connect = (host: PairedHost, newWindow: boolean) => run("Connecting…", async () => {
-    await paired.open(host.environmentId);
-    if (input.current) await onConnect(host, newWindow);
-    else await paired.close(host.environmentId);
+    await paired.open(host.environmentId, scope);
+    try {
+      if (input.current) return await onConnect(host, newWindow);
+    } catch (error) {
+      await paired.close(host.environmentId, scope);
+      throw error;
+    }
+    await paired.close(host.environmentId, scope);
   });
   return <ModalShell ariaLabel="Codex Remote" cardClassName="pair-card" onBackdropClick={onClose}>
     <div onKeyDown={event => {
@@ -60,9 +73,10 @@ export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: Pair
         <button className="primary" disabled={!!busy} onClick={() => void run(
           "Waiting for OpenAI. If access is disabled, cancel in the browser and check the selected workspace.",
           async () => {
-            await paired.authorize();
+            await paired.authorize(scope);
+            if (!mounted.current) return;
             setAuthorized(true);
-            setHosts(await paired.hosts());
+            setHosts(await paired.hosts(scope));
           },
         )}>Authorize this Mac</button>
       </>}
@@ -73,7 +87,7 @@ export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: Pair
         if (!valid || busy) return;
         setCode("");
         void run("Pairing…", async () => {
-          setHosts(await paired.pair(normalized));
+          setHosts(await paired.pair(normalized, scope));
           setNotice("Paired. Select the computer to connect.");
         });
       }}>
@@ -85,7 +99,7 @@ export function PairDialog({onClose, onConnect}: Close & {onConnect: (host: Pair
       <p>Experimental · Connected through rcodex. Keep your code private.</p>
       <header><strong>Paired computers</strong>
         <button className="ghost" aria-label="Refresh computers" disabled={!!busy}
-          onClick={() => void run("Refreshing…", async () => setHosts(await paired.hosts()))}><RefreshCw size={14}/></button>
+          onClick={() => void run("Refreshing…", async () => setHosts(await paired.hosts(scope)))}><RefreshCw size={14}/></button>
       </header>
       {hosts.map(host => <div key={host.environmentId} className="pair-row">
         <button className="secondary pair-host" aria-label={host.name + (host.online ? " Connect" : " Offline")} disabled={!!busy || !host.online}

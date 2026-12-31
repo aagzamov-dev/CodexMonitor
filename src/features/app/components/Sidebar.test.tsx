@@ -373,6 +373,29 @@ describe("Sidebar", () => {
     expect(creditsLabel.textContent ?? "").toContain("120");
   });
 
+  it("lists saved local accounts and offers Add account from home", () => {
+    const change = vi.fn();
+    render(
+      <Sidebar
+        {...baseProps}
+        monitorAccountMenu={{
+          accounts: [{ id: "official", label: "Official" }, { id: "work", label: "Work" }],
+          activeId: "official",
+          busy: false,
+          switching: false,
+          change,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(screen.getByRole("button", { name: /Official/ }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(change).toHaveBeenCalledWith("work");
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    expect(change).toHaveBeenCalledWith();
+    expect(baseProps.onSwitchAccount).not.toHaveBeenCalled();
+  });
+
   it("opens the account menu from the bottom rail", () => {
     render(
       <Sidebar

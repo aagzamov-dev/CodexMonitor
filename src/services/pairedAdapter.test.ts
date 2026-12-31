@@ -257,6 +257,21 @@ describe("paired app command adapter", () => {
     ]));
   });
 
+  it.each([{}, { serviceTier: "fast" }, { serviceTier: null }])(
+    "preserves service tier $serviceTier when starting a paired turn",
+    async (options) => {
+      const { adapter, requests } = setup(() => ({ turn: { id: "turn" } }));
+      const [workspace] = await adapter.invoke("list_workspaces", {}) as WorkspaceInfo[];
+      await adapter.invoke("send_user_message", {
+        workspaceId: workspace.id, threadId: "t1", text: "hello", ...options,
+      });
+      expect(requests).toHaveBeenLastCalledWith("my-pc", "turn/start", {
+        threadId: "t1", cwd: "/work/alpha", input: [{ type: "text", text: "hello", text_elements: [] }],
+        ...options,
+      });
+    },
+  );
+
   it("keeps sends on the selected remote host and validates thread ownership and attachments", async () => {
     const { adapter, requests } = setup(() => ({ turn: { id: "turn" } }));
     const [alpha, beta] = (await adapter.invoke("list_workspaces", {})) as Array<{ id: string }>;

@@ -5,6 +5,9 @@ import { MachineGuard, MachinePrefix, machineId, selectMachine, storagePrefix, S
 import { paired } from "@services/tauri";
 import { pairedHost } from "@services/pairedHost";
 import { subscribePaired } from "@services/events";
+import { pairedPrefix } from "@services/pairedStorage";
+import { isMacPlatform } from "@utils/platformPaths";
+import { accountChanged, PairedScope, usePairedScope } from "../hooks/usePairedScope";
 import { PairDialog } from "./PairedRemote";
 import MainApp from "./MainApp";
 
@@ -19,6 +22,7 @@ export default function MachineSession() {
     });
   }, []);
   const showPairing = useCallback(() => setPairing(true), []);
+  const { scope, failed } = usePairedScope(isMacPlatform());
   const settings = useAppSettingsController();
   const id = machineId(settings.appSettings);
   const guard = useMemo(() => ({ active: true, id }), [id]);
@@ -46,15 +50,22 @@ export default function MachineSession() {
   // A new tree drops the previous machine's reducers, subscriptions and pending UI updates.
   return (
     <MachineGuard.Provider key={id} value={guard}>
-      <MachinePrefix.Provider value={pairedHost ? `codexmonitor.paired.${pairedHost.environmentId}.` : storagePrefix(id)}>
-        <ShowPairDialog.Provider value={showPairing}>
-          <MainApp settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
-        </ShowPairDialog.Provider>
+      <MachinePrefix.Provider value={pairedHost ? pairedPrefix(pairedHost.scope, pairedHost.environmentId) : storagePrefix(id)}>
+        <PairedScope.Provider value={scope}>
+          <ShowPairDialog.Provider value={showPairing}>
+            <MainApp settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
+          </ShowPairDialog.Provider>
+        </PairedScope.Provider>
         {pairedHost && declined && <div role="alert" className="pair-status">
           Approval declined. Review the request on the host. <button className="secondary" onClick={() => setDeclined(false)}>Dismiss</button>
         </div>}
-        {pairing && <PairDialog onClose={() => setPairing(false)} onConnect={async (target, newWindow) => {
-          await paired.window(target, newWindow || !!pairedHost);
+        {pairing && !scope && <div className="pair-status" role="status">
+          {failed ? "Check your Codex sign-in and retry." : "Checking Codex Remote…"}
+          {failed && <button className="secondary" onClick={() => window.dispatchEvent(new Event(accountChanged))}>Retry</button>}
+          <button className="secondary" onClick={() => setPairing(false)}>Close</button>
+        </div>}
+        {pairing && scope && <PairDialog key={scope} scope={scope} onClose={() => setPairing(false)} onConnect={async (target, newWindow) => {
+          await paired.window(target, newWindow, scope);
           setPairing(false);
         }} />}
       </MachinePrefix.Provider>

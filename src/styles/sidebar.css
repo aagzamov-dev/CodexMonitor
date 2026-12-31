@@ -1820,6 +1820,7 @@
 }
 
 .rail-popup button { justify-content: flex-start; gap: 10px; }
+.rail-popup .account-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-popup button svg { width: 15px; height: 15px; color: var(--text-muted); }
 .rail-popup hr, .profile-details {
   border: none;

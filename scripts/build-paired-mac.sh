@@ -17,6 +17,8 @@ mkdir -p "$work/broker"
 git -C "$work/source" archive "$rev" | tar -x -C "$work/broker"
 sed -i '' '/Command::Broker => {/,/run_broker(/ { /let _session = Installation::lock/d; }' "$work/broker/src/main.rs"
 patch -s -d "$work/broker" -p1 < scripts/rcodex-personal-enrollment.patch
+patch -s -d "$work/broker" -p1 < scripts/rcodex-monitor.patch
+cp scripts/rcodex-monitor.rs "$work/broker/src/monitor.rs"
 cargo build --locked --release --manifest-path "$work/broker/Cargo.toml"
 cp "$work/broker/target/release/rcodex" "$work/rcodex"
 cp "$work/broker/LICENSE" "$work/rcodex-LICENSE"

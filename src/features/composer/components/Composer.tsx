@@ -71,6 +71,7 @@ type ComposerProps = {
   selectedEffort: string | null;
   onSelectEffort: (effort: string) => void;
   selectedServiceTier: ServiceTier | null;
+  onSelectServiceTier: (tier: "fast" | null) => void;
   reasoningSupported: boolean;
   codexArgsOptions?: CodexArgsOption[];
   selectedCodexArgsOverride?: string | null;
@@ -93,6 +94,7 @@ type ComposerProps = {
     setBindings: (bindings: AppMentionBinding[]) => void;
   };
   draftText?: string;
+  draftInsertRevision?: number;
   onDraftChange?: (text: string) => void;
   historyKey?: string | null;
   attachedImages?: string[];
@@ -186,6 +188,7 @@ export const Composer = memo(function Composer({
   selectedEffort,
   onSelectEffort,
   selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
   codexArgsOptions = [],
   selectedCodexArgsOverride = null,
@@ -204,6 +207,7 @@ export const Composer = memo(function Composer({
   sendLabel = "Send",
   tabMentions,
   draftText = "",
+  draftInsertRevision,
   onDraftChange,
   historyKey = null,
   attachedImages = [],
@@ -377,12 +381,15 @@ export const Composer = memo(function Composer({
     handleHistoryTextChange,
     recordHistory,
     resetHistoryNavigation,
+    completion,
   } = usePromptHistory({
     historyKey,
     text,
     hasAttachments: attachedImages.length > 0,
     disabled,
+    completionDisabled: isDictationBusy || fileTriggerActive,
     isAutocompleteOpen: suggestionsOpen,
+    selectionStart,
     textareaRef,
     setText: setComposerText,
     setSelectionStart,
@@ -431,6 +438,7 @@ export const Composer = memo(function Composer({
   useComposerDraftEffects({
     hasTabMentions: Boolean(tabMentions),
     draftText,
+    draftInsertRevision,
     historyKey,
     prefillDraft,
     onPrefillHandled,
@@ -593,6 +601,7 @@ export const Composer = memo(function Composer({
       />
       <ComposerInput
         text={text}
+        promptCompletion={completion}
         composerOptions={{
           onAddContext: () => {
             const cursor = textareaRef.current?.selectionStart ?? text.length;
@@ -625,6 +634,7 @@ export const Composer = memo(function Composer({
             selectedEffort={selectedEffort}
             onSelectEffort={onSelectEffort}
             selectedServiceTier={selectedServiceTier}
+            onSelectServiceTier={onSelectServiceTier}
             reasoningSupported={reasoningSupported}
           />
         )}

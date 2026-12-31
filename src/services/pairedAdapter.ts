@@ -1,3 +1,4 @@
+import { pairedPrefix } from "./pairedStorage";
 import type { AppServerEvent, WorkspaceInfo, WorkspaceSettings } from "@/types";
 import { normalizeRootPath } from "@threads/utils/threadNormalize";
 
@@ -88,11 +89,11 @@ function buildInput(args: Params) {
   return input;
 }
 
-export function createPairedAdapter(hostId: string, request: Request, createWorktree?: CreateWorktree) {
+export function createPairedAdapter(hostId: string, request: Request, createWorktree?: CreateWorktree, scope = "legacy") {
   const send = <T>(method: string, params: Params = {}) => request<T>(hostId, method, params);
   const wrap = async (method: string, params?: Params) => ({ result: await send(method, params) });
 
-  const storageKey = `codexmonitor.paired.${hostId}.projects`;
+  const storageKey = pairedPrefix(scope, hostId) + "projects";
   const saved = new Map(readProjects(storageKey).map(project => [project.id, project]));
   const projects = new Map<string, WorkspaceInfo>();
   const owners = new Map<string, string>();
@@ -466,9 +467,10 @@ export function createPairedAdapter(hostId: string, request: Request, createWork
         }
         const params: Params = { threadId, cwd: threadPaths.get(threadId) ?? cwd, input };
         if (args.accessMode === "read-only") params.sandboxPolicy = { type: "readOnly" };
-        for (const key of ["model", "effort", "serviceTier", "collaborationMode"]) {
+        for (const key of ["model", "effort", "collaborationMode"]) {
           if (args[key] !== undefined && args[key] !== null) params[key] = args[key];
         }
+        if (args.serviceTier !== undefined) params.serviceTier = args.serviceTier;
         return wrap("turn/start", params);
       }
       case "turn_interrupt":

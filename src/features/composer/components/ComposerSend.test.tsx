@@ -30,6 +30,7 @@ vi.mock("../../../utils/platformPaths", async () => {
 });
 
 type HarnessProps = {
+  insertRevision?: number;
   onSend: (
     text: string,
     images: string[],
@@ -41,16 +42,19 @@ type HarnessProps = {
   followUpMessageBehavior?: FollowUpMessageBehavior;
   steerAvailable?: boolean;
   selectedServiceTier?: "fast" | "flex" | null;
+  onSelectServiceTier?: (tier: "fast" | null) => void;
   onSelectFollowUpBehavior?: (behavior: FollowUpMessageBehavior) => void;
 };
 
 function ComposerHarness({
+  insertRevision,
   onSend,
   apps = [],
   isProcessing = false,
   followUpMessageBehavior = "queue",
   steerAvailable = false,
   selectedServiceTier = null,
+  onSelectServiceTier = () => {},
   onSelectFollowUpBehavior,
 }: HarnessProps) {
   const [draftText, setDraftText] = useState("");
@@ -80,6 +84,7 @@ function ComposerHarness({
       selectedEffort="medium"
       onSelectEffort={() => {}}
       selectedServiceTier={selectedServiceTier}
+      onSelectServiceTier={onSelectServiceTier}
       reasoningSupported={true}
       accessMode="current"
       onSelectAccessMode={() => {}}
@@ -87,8 +92,9 @@ function ComposerHarness({
       apps={apps}
       prompts={[]}
       files={[]}
-      draftText={draftText}
-      onDraftChange={setDraftText}
+      draftText={insertRevision === undefined ? draftText : "hello ./src"}
+      draftInsertRevision={insertRevision}
+      onDraftChange={insertRevision === undefined ? setDraftText : undefined}
       textareaRef={textareaRef}
       dictationEnabled={false}
     />
@@ -100,6 +106,16 @@ describe("Composer send triggers", () => {
     cleanup();
     vi.mocked(isMobilePlatform).mockReturnValue(false);
     vi.restoreAllMocks();
+  });
+
+  it("restores an inserted path even when the result matches the last published draft", () => {
+    const onSend = vi.fn();
+    const { rerender } = render(<ComposerHarness onSend={onSend} insertRevision={0} />);
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "hello" } });
+    expect(field.value).toBe("hello");
+    rerender(<ComposerHarness onSend={onSend} insertRevision={1} />);
+    expect(field.value).toBe("hello ./src");
   });
 
   it("sends once on Enter", () => {
@@ -114,6 +130,65 @@ describe("Composer send triggers", () => {
     expect(onSend).toHaveBeenCalledWith("hello world", [], undefined, "default");
   });
 
+  it("offers the most recent matching prompt and accepts it with Tab without sending", () => {
+    const onSend = vi.fn();
+    render(<ComposerHarness onSend={onSend} />);
+    const textarea = screen.getByRole("textbox");
+    fireEvent.focus(textarea);
+    for (const value of ["Inspect the tests", "Inspect the parser"]) {
+      fireEvent.change(textarea, { target: { value } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    }
+    onSend.mockClear();
+
+    fireEvent.change(textarea, { target: { value: "inspect" } });
+    expect(screen.getByText("the parser")).toBeTruthy();
+    expect(fireEvent.keyDown(textarea, { key: "Tab" })).toBe(false);
+    expect((textarea as HTMLTextAreaElement).value).toBe("inspect the parser");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("leaves Tab navigation available after Escape and away from the end of the draft", () => {
+    render(<ComposerHarness onSend={vi.fn()} />);
+    const textarea = screen.getByRole("textbox");
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, { target: { value: "Check the release notes" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    fireEvent.change(textarea, { target: { value: "Check" } });
+    expect(screen.getByText("the release notes")).toBeTruthy();
+
+    expect(fireEvent.keyDown(textarea, { key: "Escape" })).toBe(false);
+    expect(screen.queryByText("the release notes")).toBeNull();
+    expect(fireEvent.keyDown(textarea, { key: "Tab" })).toBe(true);
+
+    fireEvent.change(textarea, {
+      target: { value: "Check the", selectionStart: 4, selectionEnd: 4 },
+    });
+    expect(screen.queryByText("release notes")).toBeNull();
+    expect(fireEvent.keyDown(textarea, { key: "Tab" })).toBe(true);
+    expect((textarea as HTMLTextAreaElement).value).toBe("Check the");
+  });
+
+  it("gives autocomplete and IME precedence over prompt history", () => {
+    render(<ComposerHarness onSend={vi.fn()} />);
+    const textarea = screen.getByRole("textbox");
+    fireEvent.focus(textarea);
+    for (const value of ["Inspect @selected file", "Investigate composition handling"]) {
+      fireEvent.change(textarea, { target: { value } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    }
+
+    fireEvent.change(textarea, { target: { value: "Inspect @sele" } });
+    expect(screen.queryByText("cted file")).toBeNull();
+
+    fireEvent.change(textarea, { target: { value: "Investigate" } });
+    expect(screen.getByText("composition handling")).toBeTruthy();
+    fireEvent.compositionStart(textarea);
+    expect(screen.queryByText("composition handling")).toBeNull();
+    expect(fireEvent.keyDown(textarea, { key: "Tab", isComposing: true })).toBe(true);
+    expect((textarea as HTMLTextAreaElement).value).toBe("Investigate");
+  });
+
   it("sends once on send-button click", () => {
     const onSend = vi.fn();
     render(<ComposerHarness onSend={onSend} />);
@@ -126,11 +201,29 @@ describe("Composer send triggers", () => {
     expect(onSend).toHaveBeenCalledWith("from button", [], undefined, "default");
   });
 
-  it("shows the fast-mode indicator when enabled", () => {
+  it("selects Fast and Standard from the speed menu", () => {
     const onSend = vi.fn();
-    render(<ComposerHarness onSend={onSend} selectedServiceTier="fast" />);
+    const onSelectServiceTier = vi.fn();
+    const { rerender } = render(
+      <ComposerHarness onSend={onSend} onSelectServiceTier={onSelectServiceTier} />,
+    );
 
-    expect(screen.getByLabelText("Fast mode enabled")).toBeTruthy();
+    const speed = screen.getByRole("button", { name: "Speed" });
+    expect(speed.textContent).toBe("Standard");
+    fireEvent.click(speed);
+    expect(screen.getByRole("menuitemradio", { name: "Standard" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fast" }));
+    expect(onSelectServiceTier).toHaveBeenLastCalledWith("fast");
+    expect(screen.queryByRole("menu", { name: "Speed" })).toBeNull();
+
+    rerender(
+      <ComposerHarness onSend={onSend} selectedServiceTier="fast" onSelectServiceTier={onSelectServiceTier} />,
+    );
+    expect(speed.textContent).toBe("Fast");
+    fireEvent.click(speed);
+    expect(screen.getByRole("menuitemradio", { name: "Fast" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Standard" }));
+    expect(onSelectServiceTier).toHaveBeenLastCalledWith(null);
   });
 
   it("blurs the textarea after Enter send on mobile", () => {

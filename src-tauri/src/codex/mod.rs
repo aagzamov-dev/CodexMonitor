@@ -2,6 +2,7 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 
 pub(crate) mod args;
@@ -38,6 +39,13 @@ pub(crate) async fn spawn_workspace_session(
     app_handle: AppHandle,
     codex_home: Option<PathBuf>,
 ) -> Result<Arc<WorkspaceSession>, String> {
+    #[cfg(target_os = "macos")]
+    if let Some((home, overrides)) = crate::monitor_accounts::active_profile(&app_handle)? {
+        return crate::backend::app_server::spawn_configured_session(
+            entry, default_codex_bin, codex_args, Some(home),
+            app_handle.package_info().version.to_string(), TauriEventSink::new(app_handle), overrides,
+        ).await;
+    }
     let client_version = app_handle.package_info().version.to_string();
     let event_sink = TauriEventSink::new(app_handle);
     spawn_workspace_session_inner(
@@ -364,6 +372,22 @@ pub(crate) async fn set_thread_name(
     codex_core::set_thread_name_core(&state.sessions, workspace_id, thread_id, name).await
 }
 
+fn resolve_service_tier_override(
+    service_tier: Option<String>,
+    body: &InvokeBody,
+) -> Option<Option<String>> {
+    if let Some(tier) = service_tier {
+        return Some(Some(tier));
+    }
+    // Tauri maps both an absent key and explicit JSON null to None.
+    match body {
+        InvokeBody::Json(payload) if payload.get("serviceTier").is_some_and(Value::is_null) => {
+            Some(None)
+        }
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn send_user_message(
     workspace_id: String,
@@ -371,14 +395,16 @@ pub(crate) async fn send_user_message(
     text: String,
     model: Option<String>,
     effort: Option<String>,
-    service_tier: Option<Option<String>>,
+    service_tier: Option<String>,
     access_mode: Option<String>,
     images: Option<Vec<String>>,
     app_mentions: Option<Vec<Value>>,
     collaboration_mode: Option<Value>,
     state: State<'_, AppState>,
     app: AppHandle,
+    request: Request<'_>,
 ) -> Result<Value, String> {
+    let service_tier = resolve_service_tier_override(service_tier, request.body());
     if remote_backend::is_remote_mode(&*state).await {
         let images = images.map(|paths| {
             paths
@@ -776,6 +802,13 @@ pub(crate) async fn account_read(
         .await;
     }
 
+    #[cfg(target_os = "macos")]
+    if crate::monitor_accounts::custom_selected(&app)? {
+        let session = state.sessions.lock().await.get(&workspace_id).cloned()
+            .ok_or("Connect the workspace to read the selected account")?;
+        let response = session.send_request("account/read", json!({"refreshToken": false})).await?;
+        return Ok(crate::shared::account::build_account_response(Some(response), None));
+    }
     codex_core::account_read_core(&state.sessions, &state.workspaces, workspace_id).await
 }
 
@@ -795,6 +828,9 @@ pub(crate) async fn codex_login(
         .await;
     }
 
+    #[cfg(target_os = "macos")]
+    return Err("Use Add account in the local account menu.".into());
+    #[cfg(not(target_os = "macos"))]
     codex_core::codex_login_core(&state.sessions, &state.codex_login_cancels, workspace_id).await
 }
 
@@ -1050,4 +1086,28 @@ pub(crate) async fn generate_agent_description(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_tier_override_preserves_standard_reset() {
+        assert_eq!(
+            resolve_service_tier_override(None, &InvokeBody::Json(json!({}))),
+            None,
+        );
+        assert_eq!(
+            resolve_service_tier_override(None, &InvokeBody::Json(json!({ "serviceTier": null }))),
+            Some(None),
+        );
+        assert_eq!(
+            resolve_service_tier_override(
+                Some("fast".to_string()),
+                &InvokeBody::Json(json!({ "serviceTier": "fast" })),
+            ),
+            Some(Some("fast".to_string())),
+        );
+    }
 }

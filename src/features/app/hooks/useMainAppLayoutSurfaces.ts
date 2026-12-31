@@ -63,6 +63,7 @@ type UseMainAppLayoutSurfacesArgs = {
   activeAccount: SidebarProps["accountInfo"];
   homeRateLimits: LayoutNodesOptions["primary"]["homeProps"]["accountRateLimits"];
   homeAccount: LayoutNodesOptions["primary"]["homeProps"]["accountInfo"];
+  monitorAccountMenu?: SidebarProps["monitorAccountMenu"];
   accountSwitching: SidebarProps["accountSwitching"];
   onSwitchAccount: SidebarProps["onSwitchAccount"];
   onCancelSwitchAccount: SidebarProps["onCancelSwitchAccount"];
@@ -157,6 +158,7 @@ type UseMainAppLayoutSurfacesArgs = {
   selectedEffort: ComposerProps["selectedEffort"];
   onSelectEffort: ComposerProps["onSelectEffort"];
   selectedServiceTier: ComposerProps["selectedServiceTier"];
+  onSelectServiceTier: ComposerProps["onSelectServiceTier"];
   reasoningSupported: boolean;
   codexArgsOptions: ComposerProps["codexArgsOptions"];
   selectedCodexArgsOverride: ComposerProps["selectedCodexArgsOverride"];
@@ -268,6 +270,7 @@ function buildPrimarySurface({
   sidebarAccount,
   homeRateLimits,
   homeAccount,
+  monitorAccountMenu,
   accountSwitching,
   onSwitchAccount,
   onCancelSwitchAccount,
@@ -322,6 +325,7 @@ function buildPrimarySurface({
   selectedEffort,
   onSelectEffort,
   selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
   codexArgsOptions,
   selectedCodexArgsOverride,
@@ -411,6 +415,7 @@ function buildPrimarySurface({
       accountInfo: sidebarAccount,
       onSwitchAccount,
       onCancelSwitchAccount,
+      monitorAccountMenu,
       accountSwitching,
       onOpenSettings: sidebarHandlers.onOpenSettings,
       onOpenDebug: handleDebugClick,
@@ -495,6 +500,7 @@ function buildPrimarySurface({
           isProcessing: composerWorkspaceState.isProcessing,
           draftId: composerWorkspaceState.activeDraftId,
           draftText: composerWorkspaceState.activeDraft,
+          draftInsertRevision: composerWorkspaceState.draftInsertRevision,
           onDraftChange: composerWorkspaceState.handleDraftChange,
           attachedImages: composerWorkspaceState.activeImages,
           onPickImages: composerWorkspaceState.pickImages,
@@ -524,6 +530,7 @@ function buildPrimarySurface({
           selectedEffort,
           onSelectEffort,
           selectedServiceTier,
+          onSelectServiceTier,
           reasoningSupported,
           codexArgsOptions,
           selectedCodexArgsOverride,
@@ -1006,6 +1013,7 @@ export function useMainAppLayoutSurfaces({
   activeAccount,
   homeRateLimits,
   homeAccount,
+  monitorAccountMenu,
   accountSwitching,
   onSwitchAccount,
   onCancelSwitchAccount,
@@ -1065,6 +1073,7 @@ export function useMainAppLayoutSurfaces({
   selectedEffort,
   onSelectEffort,
   selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
   codexArgsOptions,
   selectedCodexArgsOverride,
@@ -1172,6 +1181,7 @@ export function useMainAppLayoutSurfaces({
     activeAccount,
     homeRateLimits,
     homeAccount,
+    monitorAccountMenu,
     accountSwitching,
     onSwitchAccount,
     onCancelSwitchAccount,
@@ -1231,6 +1241,7 @@ export function useMainAppLayoutSurfaces({
     selectedEffort,
     onSelectEffort,
     selectedServiceTier,
+    onSelectServiceTier,
     reasoningSupported,
     codexArgsOptions,
     selectedCodexArgsOverride,

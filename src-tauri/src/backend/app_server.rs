@@ -431,7 +431,24 @@ fn build_initialize_params(client_version: &str) -> Value {
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
+// Codex can acknowledge a submission before publishing turn/started. Track
+// both in the serialized reader before waking the caller that holds turn_gate.
+fn turn_activity<'a>(value: &'a Value, event: Option<&str>, request: Option<&str>) -> Option<(&'a str, bool)> {
+    let (turn, active) = match (event, request) {
+        (Some("turn/started"), _) => (value.pointer("/params/turn")?, true),
+        (Some("turn/completed"), _) => (value.pointer("/params/turn")?, false),
+        (_, Some("turn/start" | "review/start")) => {
+            let turn = value.pointer("/result/turn")?;
+            (turn, turn["status"] == "inProgress")
+        }
+        _ => return None,
+    };
+    Some((turn.get("id")?.as_str()?, active))
+}
+
 pub(crate) struct WorkspaceSession {
+    pub(crate) active_turns: Mutex<HashSet<String>>,
+    pub(crate) turn_gate: tokio::sync::RwLock<()>,
     pub(crate) codex_args: Option<String>,
     pub(crate) child: Mutex<Child>,
     pub(crate) stdin: Mutex<Option<ChildStdin>>,
@@ -515,6 +532,12 @@ impl WorkspaceSession {
         params: Value,
         request_timeout: Duration,
     ) -> Result<Value, String> {
+        // A profile change must never close a server during a turn submission.
+        let _guard = if matches!(method, "turn/start" | "turn/steer" | "review/start" | "thread/compact/start") {
+            Some(self.turn_gate.read().await)
+        } else {
+            None
+        };
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.register_workspace(workspace_id).await;
@@ -790,11 +813,26 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
     client_version: String,
     event_sink: E,
 ) -> Result<Arc<WorkspaceSession>, String> {
-    let mut command = build_codex_command_with_bin(
-        default_codex_bin,
-        codex_args.as_deref(),
-        vec!["app-server".to_string()],
-    )?;
+    spawn_configured_session(entry, default_codex_bin, codex_args, codex_home, client_version, event_sink, vec![]).await
+}
+
+pub(crate) async fn spawn_configured_session<E: EventSink>(
+    entry: WorkspaceEntry,
+    default_codex_bin: Option<String>,
+    codex_args: Option<String>,
+    codex_home: Option<PathBuf>,
+    client_version: String,
+    event_sink: E,
+    mut overrides: Vec<String>,
+) -> Result<Arc<WorkspaceSession>, String> {
+    let isolated = !overrides.is_empty();
+    overrides.push("app-server".into());
+    let mut command = build_codex_command_with_bin(default_codex_bin, codex_args.as_deref(), overrides)?;
+    if isolated {
+        for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
+            command.env_remove(name);
+        }
+    }
     command.current_dir(&entry.path);
     if let Some(path) = codex_home.as_ref() {
         command.env("CODEX_HOME", path);
@@ -820,6 +858,8 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
         stdin: Mutex::new(Some(stdin)),
         pending: Mutex::new(HashMap::new()),
         request_context: Mutex::new(HashMap::new()),
+        active_turns: Default::default(),
+        turn_gate: Default::default(),
         thread_workspace: Mutex::new(HashMap::new()),
         hidden_thread_ids: Mutex::new(HashSet::new()),
         next_id: AtomicU64::new(1),
@@ -871,6 +911,15 @@ pub(crate) async fn spawn_workspace_session<E: EventSink>(
                         request_workspace = Some(context.workspace_id);
                         request_method = Some(context.method);
                     }
+                }
+            }
+
+            if let Some((turn_id, active)) = turn_activity(&value, method_name, request_method.as_deref()) {
+                let mut turns = session_clone.active_turns.lock().await;
+                if active {
+                    turns.insert(turn_id.to_owned());
+                } else {
+                    turns.remove(turn_id);
                 }
             }
 
@@ -1152,6 +1201,19 @@ mod tests {
     };
     use std::collections::HashMap;
     use serde_json::json;
+
+    #[test]
+    fn account_switch_waits_for_completion_in_either_submission_order() {
+        let reply = json!({"result":{"turn":{"id":"test","status":"inProgress"}}});
+        let event = json!({"params":{"turn":{"id":"test"}}});
+        let ack = super::turn_activity(&reply, None, Some("turn/start"));
+        let start = super::turn_activity(&event, Some("turn/started"), None);
+        let done = super::turn_activity(&event, Some("turn/completed"), None);
+        for order in [[ack, start, done], [start, ack, done]] {
+            assert_eq!(order, [Some(("test", true)), Some(("test", true)), Some(("test", false))]);
+        }
+        assert_eq!(super::turn_activity(&json!({"error":{}}), None, Some("turn/start")), None);
+    }
 
     #[test]
     fn history_warning_bursts_are_scoped_to_one_turn() {

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useRef } from "react";
+import { createElement, useRef, type PropsWithChildren } from "react";
+import { MachinePrefix } from "@app/hooks/machineSession";
 import {
   useThreadCodexOrchestration,
 } from "./useThreadCodexOrchestration";
@@ -45,5 +46,31 @@ describe("useThreadCodexOrchestration", () => {
       expect.objectContaining({ serviceTier: "fast" }),
     );
     expect(result.current.getThreadCodexParams("ws-1", "thread-1")).toBeNull();
+  });
+
+  it("restores the draft speed only on the machine where it was selected", () => {
+    const mount = (prefix: string) => renderHook(() => {
+      const activeWorkspaceIdForParamsRef = useRef<string | null>("ws-1");
+      return useThreadCodexOrchestration({ activeWorkspaceIdForParamsRef });
+    }, {
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(MachinePrefix.Provider, { value: prefix }, children),
+    });
+
+    const local = mount("");
+    act(() => local.result.current.persistThreadCodexParams({ serviceTier: "fast" }));
+    local.unmount();
+
+    const paired = mount("codexmonitor.paired.other.");
+    expect(paired.result.current.getThreadCodexParams("ws-1", "__no_thread__")).toBeNull();
+    act(() => paired.result.current.persistThreadCodexParams({ serviceTier: null }));
+    paired.unmount();
+
+    const tcp = mount("codexmonitor.machine.tcp.");
+    expect(tcp.result.current.getThreadCodexParams("ws-1", "__no_thread__")).toBeNull();
+    tcp.unmount();
+
+    const reopened = mount("");
+    expect(reopened.result.current.getThreadCodexParams("ws-1", "__no_thread__")?.serviceTier).toBe("fast");
   });
 });

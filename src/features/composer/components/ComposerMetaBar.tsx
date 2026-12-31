@@ -1,7 +1,8 @@
-import { Check, ChevronDown, Zap } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { ServiceTier } from "../../../types";
 import { PopoverMenuItem } from "../../design-system/components/popover/PopoverPrimitives";
 import { ComposerActionMenu } from "./ComposerActionMenu";
+import { ComposerSpeedMenu } from "./ComposerSpeedMenu";
 
 type ComposerMetaBarProps = {
   disabled: boolean;
@@ -12,6 +13,7 @@ type ComposerMetaBarProps = {
   selectedEffort: string | null;
   onSelectEffort: (effort: string) => void;
   selectedServiceTier: ServiceTier | null;
+  onSelectServiceTier: (tier: "fast" | null) => void;
   reasoningSupported: boolean;
 };
 
@@ -24,6 +26,7 @@ export function ComposerMetaBar({
   selectedEffort,
   onSelectEffort,
   selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
 }: ComposerMetaBarProps) {
   const model = models.find((entry) => entry.id === selectedModelId);
@@ -78,11 +81,11 @@ export function ComposerMetaBar({
           ))}
         </ComposerActionMenu>
       )}
-      {selectedServiceTier === "fast" && (
-        <span className="composer-fast-indicator" role="status" aria-label="Fast mode enabled" title="Fast mode enabled">
-          <Zap size={12} aria-hidden />
-        </span>
-      )}
+      <ComposerSpeedMenu
+        disabled={disabled}
+        selectedServiceTier={selectedServiceTier}
+        onSelectServiceTier={onSelectServiceTier}
+      />
     </div>
   );
 }

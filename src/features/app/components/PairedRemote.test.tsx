@@ -14,7 +14,7 @@ const pc = { name: "Office", environmentId: "pc", online: true };
 it("waits for a valid code, clears it and opens only the selected host", async () => {
   api.pair.mockResolvedValue([pc, { ...pc, environmentId: "x", name: "Home", online: false }]);
   const connect = vi.fn();
-  render(<PairDialog onClose={vi.fn()} onConnect={connect} />);
+  render(<PairDialog scope="second" onClose={vi.fn()} onConnect={connect} />);
   const code = await screen.findByLabelText("Pairing code") as HTMLInputElement;
   const button = screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
   await waitFor(() => expect(api.hosts).toHaveBeenCalled());
@@ -33,7 +33,7 @@ it("waits for a valid code, clears it and opens only the selected host", async (
 it("offers the same paired host in a separate window", async () => {
   api.hosts.mockResolvedValueOnce([pc]);
   const connect = vi.fn();
-  render(<PairDialog onClose={vi.fn()} onConnect={connect} />);
+  render(<PairDialog scope="second" onClose={vi.fn()} onConnect={connect} />);
   fireEvent.click(await screen.findByRole("button", {name:"Open Office in new window"}));
   await waitFor(() => expect(connect).toHaveBeenCalledWith(pc, true));
 });
@@ -43,12 +43,12 @@ it("does not switch machines when a connection finishes after dismissal", async 
   let finish!: () => void;
   api.open.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
   const connect = vi.fn();
-  const { unmount } = render(<PairDialog onClose={vi.fn()} onConnect={connect} />);
+  const { unmount } = render(<PairDialog scope="second" onClose={vi.fn()} onConnect={connect} />);
   fireEvent.click(await screen.findByRole("button",{name:/Office Connect/}));
   unmount();
   await act(async () => finish());
   expect(connect).not.toHaveBeenCalled();
-  expect(api.close).toHaveBeenCalledWith("pc");
+  expect(api.close).toHaveBeenCalledWith("pc", "second");
 });
 
 it("keeps temporary codes out of enrollment and lets the user retry a declined request", async () => {
@@ -56,7 +56,7 @@ it("keeps temporary codes out of enrollment and lets the user retry a declined r
   api.authorize.mockRejectedValueOnce(new Error("OpenAI declined authorization.")).mockResolvedValueOnce(undefined);
   api.pair.mockClear();
   api.hosts.mockClear();
-  render(<PairDialog onClose={vi.fn()} onConnect={vi.fn()} />);
+  render(<PairDialog scope="second" onClose={vi.fn()} onConnect={vi.fn()} />);
   const authorize = await screen.findByRole("button", {name:"Authorize this Mac"});
   expect(screen.queryByLabelText("Pairing code")).toBeNull();
   fireEvent.click(authorize);
@@ -67,4 +67,14 @@ it("keeps temporary codes out of enrollment and lets the user retry a declined r
   expect(await screen.findByLabelText("Pairing code")).toBeTruthy();
   expect(api.hosts).toHaveBeenCalledOnce();
   expect(api.pair).not.toHaveBeenCalled();
+});
+
+it("releases a preconnected PC when an account switch cancels the window", async () => {
+  api.hosts.mockResolvedValueOnce([pc]);
+  api.close.mockClear();
+  const connect = vi.fn().mockRejectedValue(new Error("Account changed"));
+  render(<PairDialog scope="previous" onClose={vi.fn()} onConnect={connect} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Office Connect/ }));
+  await screen.findByRole("alert");
+  expect(api.close).toHaveBeenCalledWith("pc", "previous");
 });

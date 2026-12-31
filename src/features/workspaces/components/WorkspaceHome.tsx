@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type RefObject,
 } from "react";
@@ -60,6 +61,8 @@ type WorkspaceHomeProps = {
   reasoningOptions: string[];
   selectedEffort: string | null;
   onSelectEffort: (effort: string) => void;
+  selectedServiceTier: ComponentProps<typeof WorkspaceHomeRunControls>["selectedServiceTier"];
+  onSelectServiceTier: ComponentProps<typeof WorkspaceHomeRunControls>["onSelectServiceTier"];
   reasoningSupported: boolean;
   error: string | null;
   isSubmitting: boolean;
@@ -123,6 +126,8 @@ export function WorkspaceHome({
   reasoningOptions,
   selectedEffort,
   onSelectEffort,
+  selectedServiceTier,
+  onSelectServiceTier,
   reasoningSupported,
   error,
   isSubmitting,
@@ -214,17 +219,21 @@ export function WorkspaceHome({
     onFileAutocompleteActiveChange?.(fileTriggerActive);
   }, [fileTriggerActive, onFileAutocompleteActiveChange]);
 
+  const isDictationBusy = dictationState !== "idle";
   const {
     handleHistoryKeyDown,
     handleHistoryTextChange,
     recordHistory,
     resetHistoryNavigation,
+    completion,
   } = usePromptHistory({
     historyKey: workspace.id,
     text: prompt,
     hasAttachments: activeImages.length > 0,
     disabled: isSubmitting,
+    completionDisabled: isDictationBusy || fileTriggerActive,
     isAutocompleteOpen,
+    selectionStart,
     textareaRef,
     setText: onPromptChange,
     setSelectionStart,
@@ -234,8 +243,6 @@ export function WorkspaceHome({
     handleHistoryTextChange(next);
     handleTextChange(next, cursor);
   };
-
-  const isDictationBusy = dictationState !== "idle";
 
   useEffect(() => {
     setShowIcon(true);
@@ -375,6 +382,7 @@ export function WorkspaceHome({
         <div className="composer">
           <ComposerInput
             text={prompt}
+            promptCompletion={completion}
             disabled={isSubmitting}
             sendLabel="Send"
             canStop={false}
@@ -433,6 +441,8 @@ export function WorkspaceHome({
         reasoningOptions={reasoningOptions}
         selectedEffort={selectedEffort}
         onSelectEffort={onSelectEffort}
+        selectedServiceTier={selectedServiceTier}
+        onSelectServiceTier={onSelectServiceTier}
         reasoningSupported={reasoningSupported}
         isSubmitting={isSubmitting}
       />

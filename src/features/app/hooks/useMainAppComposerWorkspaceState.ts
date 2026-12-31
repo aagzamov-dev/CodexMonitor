@@ -280,7 +280,7 @@ export function useMainAppComposerWorkspaceState({
     draftText: showWorkspaceHome ? workspaceHomeState.draft : composerState.activeDraft,
     onDraftChange: showWorkspaceHome
       ? workspaceHomeState.setDraft
-      : composerState.handleDraftChange,
+      : composerState.handleDraftInsert,
     textareaRef: showWorkspaceHome ? workspaceHomeTextareaRef : composerInputRef,
   });
 

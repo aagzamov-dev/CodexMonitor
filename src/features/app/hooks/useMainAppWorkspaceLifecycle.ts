@@ -12,8 +12,10 @@ import type { WorkspaceInfo } from "@/types";
 import { paired } from "@services/tauri";
 import { pairedHost } from "@services/pairedHost";
 
-const pairedEnvironmentId = pairedHost?.environmentId;
-const reopenPairedBackend = pairedEnvironmentId ? () => paired.open(pairedEnvironmentId) : undefined;
+const currentHost = pairedHost;
+const reopenPairedBackend = currentHost
+  ? () => paired.open(currentHost.environmentId, currentHost.scope)
+  : undefined;
 
 type UseMainAppWorkspaceLifecycleArgs = {
   activeTab: "home" | "projects" | "codex" | "git" | "log";

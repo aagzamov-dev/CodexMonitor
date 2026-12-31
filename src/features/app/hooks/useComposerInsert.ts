@@ -27,7 +27,7 @@ export function useComposerInsert({
         return;
       }
       const textarea = textareaRef.current;
-      const currentText = draftTextRef.current ?? "";
+      const currentText = textarea?.value ?? draftTextRef.current;
       const start = textarea?.selectionStart ?? currentText.length;
       const end = textarea?.selectionEnd ?? start;
       const before = currentText.slice(0, start);

@@ -1,5 +1,4 @@
 import {
-  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -64,17 +63,6 @@ export function useMessagesViewState({
   const [dismissedPlanFollowupByThread, setDismissedPlanFollowupByThread] =
     useState<Record<string, string>>({});
 
-  // Keep parsing and layout of earlier tool output off the first writable frame.
-  const [filled, setFilled] = useState<{ id: string | null } | null>(null);
-  const pendingHistory = items.length > 16 && filled?.id !== threadId;
-  useEffect(() => {
-    if (!pendingHistory) return;
-    const timer = window.setTimeout(() => {
-      startTransition(() => setFilled({ id: threadId }));
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [pendingHistory, threadId]);
-
   const scrollKey = `${scrollKeyForItems(items)}-${activeUserInputRequestId ?? "no-input"}`;
 
   const isNearBottom = useCallback(
@@ -120,7 +108,7 @@ export function useMessagesViewState({
       return;
     }
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [scrollKey, isThinking, isNearBottom, threadId, pendingHistory, items.length]);
+  }, [scrollKey, isThinking, isNearBottom, threadId, items.length]);
 
   useEffect(() => {
     return () => {
@@ -213,7 +201,7 @@ export function useMessagesViewState({
 
   const visibleItems = useMemo(
     () =>
-      (pendingHistory ? items.slice(-16) : items).filter((item) => {
+      items.filter((item) => {
         if (
           item.kind === "message" &&
           item.role === "user" &&
@@ -226,7 +214,7 @@ export function useMessagesViewState({
         }
         return reasoningMetaById.get(item.id)?.hasBody ?? false;
       }),
-    [items, pendingHistory, reasoningMetaById],
+    [items, reasoningMetaById],
   );
 
   useEffect(() => {
@@ -295,6 +283,7 @@ export function useMessagesViewState({
   }, [planFollowup.planItemId, threadId]);
 
   return {
+    autoScrollRef,
     bottomRef,
     containerRef,
     updateAutoScroll,

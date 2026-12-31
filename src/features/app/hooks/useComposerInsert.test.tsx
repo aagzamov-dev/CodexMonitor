@@ -5,7 +5,7 @@ import type { RefObject } from "react";
 import { useComposerInsert } from "./useComposerInsert";
 
 describe("useComposerInsert", () => {
-  it("inserts text when enabled", () => {
+  it("inserts into live text before the saved draft catches up", () => {
     const textarea = document.createElement("textarea");
     textarea.value = "Hello";
     textarea.selectionStart = 5;
@@ -16,7 +16,7 @@ describe("useComposerInsert", () => {
     const { result } = renderHook(() =>
       useComposerInsert({
         isEnabled: true,
-        draftText: "Hello",
+        draftText: "Hel",
         onDraftChange,
         textareaRef,
       }),

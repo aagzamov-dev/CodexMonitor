@@ -54,15 +54,67 @@ describe("Messages", () => {
     exportMarkdownFileMock.mockReset();
   });
 
-  it("renders the tail first and fills earlier history after opening", async () => {
-    const items = Array.from({ length: 80 }, (_, i): ConversationItem => ({
-      id: String(i), kind: "message", role: "user", text: "Message " + i,
-    }));
-    render(<Messages items={items} threadId="long" isThinking={false}
-      openTargets={[]} selectedOpenAppId="" />);
-    expect(screen.getByText("Message 79")).toBeTruthy();
-    expect(screen.queryByText("Message 0")).toBeNull();
-    expect(await screen.findByText("Message 0")).toBeTruthy();
+  it("keeps long histories windowed and reaches the oldest row on scroll", () => {
+    vi.useFakeTimers();
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("messages") ? 600 : 120;
+      });
+    try {
+      const items = Array.from({ length: 400 }, (_, i): ConversationItem => ({
+        id: String(i), kind: "message", role: "user", text: "Message " + i,
+      }));
+      const { container } = render(<Messages items={items} threadId="long" isThinking={false}
+        openTargets={[]} selectedOpenAppId="" />);
+      expect(screen.getByText("Message 399")).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(container.querySelectorAll(".message").length).toBeLessThan(40);
+      const panel = container.querySelector(".messages") as HTMLElement;
+      panel.scrollTop = 0;
+      fireEvent.scroll(panel);
+      expect(screen.getByText("Message 0")).toBeTruthy();
+      expect(screen.queryByText("Message 399")).toBeNull();
+    } finally {
+      height.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the reading position when a tall reply grows below the viewport", () => {
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(node: Element) { observers.set(node, this.callback); }
+      unobserve(node: Element) { observers.delete(node); }
+      disconnect() {}
+    });
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("messages")) return 500;
+        return this.dataset.index === "39" ? 1200 : 120;
+      });
+    try {
+      const items = Array.from({ length: 40 }, (_, i): ConversationItem => ({
+        id: String(i), kind: "message", role: "assistant", text: "Reply " + i,
+      }));
+      const { container } = render(<Messages items={items} threadId="reading" isThinking
+        openTargets={[]} selectedOpenAppId="" />);
+      const panel = container.querySelector(".messages") as HTMLElement;
+      const last = container.querySelector('[data-index="39"]') as HTMLElement;
+      Object.defineProperty(panel, "scrollHeight", { value: 6500 });
+      Object.defineProperty(panel, "clientHeight", { value: 500 });
+      panel.scrollTop = 5500;
+      fireEvent.scroll(panel);
+      panel.scrollTo = vi.fn();
+      act(() => observers.get(last)!([{
+        target: last, borderBoxSize: [{ blockSize: 1500, inlineSize: 800 }],
+      } as unknown as ResizeObserverEntry], {} as ResizeObserver));
+      expect(panel.scrollTo).not.toHaveBeenCalled();
+      expect(panel.scrollTop).toBe(5500);
+    } finally {
+      height.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders image grid above message text and opens lightbox", () => {

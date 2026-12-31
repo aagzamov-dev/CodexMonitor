@@ -173,6 +173,8 @@ mod tests {
             stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             request_context: Mutex::new(HashMap::new()),
+            active_turns: Default::default(),
+            turn_gate: Default::default(),
             thread_workspace: Mutex::new(HashMap::new()),
             hidden_thread_ids: Mutex::new(HashSet::new()),
             next_id: AtomicU64::new(0),

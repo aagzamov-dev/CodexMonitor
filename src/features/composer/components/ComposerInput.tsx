@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -19,6 +19,7 @@ import type { ReviewPromptState, ReviewPromptStep } from "../../threads/hooks/us
 
 type ComposerInputProps = {
   text: string;
+  promptCompletion?: string | null;
   disabled: boolean;
   sendLabel: string;
   canStop: boolean;
@@ -79,6 +80,7 @@ type ComposerInputProps = {
 
 export function ComposerInput({
   text,
+  promptCompletion,
   disabled,
   sendLabel,
   canStop,
@@ -134,6 +136,8 @@ export function ComposerInput({
   onReviewPromptUpdateCustomInstructions,
   onReviewPromptConfirmCustom,
 }: ComposerInputProps) {
+  const [textareaFocused, setTextareaFocused] = useState(false);
+  const [isComposing, setIsComposing] = useState(false);
   const suggestionListRef = useRef<HTMLDivElement | null>(null);
   const suggestionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   useComposerInputLayout({
@@ -232,13 +236,30 @@ export function ComposerInput({
           onChange={handleTextareaChange}
           onSelect={handleTextareaSelect}
           disabled={disabled}
-          onKeyDown={onKeyDown}
+          onFocus={() => setTextareaFocused(true)}
+          onBlur={() => {
+            setTextareaFocused(false);
+            setIsComposing(false);
+          }}
+          onCompositionStart={() => setIsComposing(true)}
+          onCompositionEnd={() => setIsComposing(false)}
+          onKeyDown={isComposing ? undefined : onKeyDown}
           onDragOver={handleDragOver}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onPaste={handleTextareaPaste}
         />
+        {textareaFocused && !isComposing && promptCompletion && (
+          <div
+            className="composer-prompt-completion"
+            role="status"
+            aria-label="Prompt history suggestion"
+          >
+            <span>{promptCompletion}</span>
+            <kbd title="Accept with Tab or dismiss with Escape">Tab</kbd>
+          </div>
+        )}
         <div className="composer-toolbar">
           <ComposerOptionsMenu
             disabled={disabled}

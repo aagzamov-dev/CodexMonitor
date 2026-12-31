@@ -1,0 +1,136 @@
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -62,6 +62,7 @@
+ pub struct RelayApi {
+     client: reqwest::Client,
+     auth_path: PathBuf,
++    monitor: Option<CodexAuth>,
+ }
+ 
+ impl RelayApi {
+@@ -72,14 +73,22 @@
+             .user_agent(format!("rcodex/{}", env!("CARGO_PKG_VERSION")))
+             .build()
+             .context("build rcodex HTTP client")?;
+-        Ok(Self { client, auth_path })
++        Ok(Self { client, auth_path, monitor: None })
+     }
+ 
++    pub fn with_monitor_account(mut self, account: CodexAuth) -> Self {
++        self.monitor = Some(account);
++        self
++    }
++
+     pub fn http_client(&self) -> &reqwest::Client {
+         &self.client
+     }
+ 
+     pub async fn auth(&self) -> Result<CodexAuth> {
++        if let Some(auth) = &self.monitor {
++            return Ok(auth.clone());
++        }
+         let auth = load_codex_auth(&self.auth_path)?;
+         if auth.needs_refresh(chrono::Utc::now().timestamp()) {
+             return refresh_codex_auth(&self.client, &self.auth_path).await;
+@@ -219,7 +228,7 @@
+                 .send()
+                 .await
+                 .context("send remote-control request")?;
+-            if response.status() == StatusCode::UNAUTHORIZED && !refreshed_after_unauthorized {
++            if self.monitor.is_none() && response.status() == StatusCode::UNAUTHORIZED && !refreshed_after_unauthorized {
+                 auth = refresh_codex_auth(&self.client, &self.auth_path).await?;
+                 refreshed_after_unauthorized = true;
+                 continue;
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -137,6 +137,17 @@
+     let tokens = document.tokens.context("Codex auth file has no tokens")?;
+     validate_secret("access token", &tokens.access_token)?;
+     validate_secret("refresh token", &tokens.refresh_token)?;
++    from_tokens(tokens)
++}
++
++impl CodexAuth {
++    pub fn monitor_token(access_token: String) -> Result<Self> {
++        validate_secret("access token", &access_token)?;
++        from_tokens(AuthTokens { access_token, account_id: None, refresh_token: String::new() })
++    }
++}
++
++fn from_tokens(tokens: AuthTokens) -> Result<CodexAuth> {
+     let claims = decode_access_token(&tokens.access_token)?;
+     let claim_account_id = claims
+         .auth
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,3 +1,4 @@
++mod monitor;
+ use std::{path::PathBuf, process::Stdio};
+ 
+ use anyhow::{Context, Result};
+@@ -65,6 +66,12 @@
+     /// Serve the isolated relay controller over bounded JSONL.
+     #[command(hide = true, about = "Serve the relay controller over bounded JSONL")]
+     Broker,
++    #[command(hide = true)]
++    MonitorScope,
++    #[command(hide = true)]
++    MonitorBroker,
++    #[command(hide = true)]
++    MonitorEnroll,
+ }
+ 
+ #[derive(Subcommand)]
+@@ -107,6 +114,31 @@
+     };
+     match command {
+         Command::Update { .. } => unreachable!("handled before relay initialization"),
++        Command::MonitorScope | Command::MonitorBroker | Command::MonitorEnroll => {
++            let auth = monitor::current().await?;
++            let api = api.with_monitor_account(auth);
++            let root = PathBuf::from(std::env::var_os("MONITOR_REMOTE_ROOT").context("Missing Remote directory")?);
++            let scope = monitor::scope(&api, &paths.state, &root).await?;
++            if matches!(command, Command::MonitorScope) {
++                println!("{scope}");
++                return Ok(());
++            }
++            anyhow::ensure!(std::env::var("MONITOR_SCOPE").ok().as_ref() == Some(&scope),
++                "Remote account changed. Select the computer again.");
++            let mut paths = paths;
++            if !scope.starts_with("legacy-") {
++                paths.state = root.join(scope).join("state.json");
++            }
++            if matches!(command, Command::MonitorEnroll) {
++                enroll(&api, &paths.state).await?;
++            } else {
++                let state = load_controller_state(&paths.state)?;
++                let account = api.auth().await?;
++                anyhow::ensure!(account.matches_relay_account_user_id(&state.enrollment.account_user_id),
++                    "Enrollment belongs to a different account");
++                run_broker(&api, &paths).await?;
++            }
++        }
+         Command::Devices => {
+             let client_id = if paths.state.exists() {
+                 Some(load_controller_state(&paths.state)?.enrollment.client_id)
+@@ -605,9 +637,10 @@
+ }
+ 
+ async fn inspect_stock_codex() -> Result<String> {
++    let codex = std::env::var_os("MONITOR_CODEX_BIN").unwrap_or_else(|| "codex".into());
+     let output = tokio::time::timeout(
+         std::time::Duration::from_secs(5),
+-        tokio::process::Command::new("codex")
++        tokio::process::Command::new(&codex)
+             .arg("--version")
+             .kill_on_drop(true)
+             .output(),
+@@ -622,7 +655,7 @@
+     )?;
+     let help = tokio::time::timeout(
+         std::time::Duration::from_secs(5),
+-        tokio::process::Command::new("codex")
++        tokio::process::Command::new(&codex)
+             .arg("--help")
+             .kill_on_drop(true)
+             .output(),

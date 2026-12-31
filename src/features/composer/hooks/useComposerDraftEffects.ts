@@ -6,6 +6,7 @@ import type { AppMentionBinding } from "../../apps/utils/appMentions";
 type UseComposerDraftEffectsArgs = {
   hasTabMentions: boolean;
   draftText: string;
+  draftInsertRevision?: number;
   historyKey: string | null;
   prefillDraft: QueuedMessage | null;
   onPrefillHandled?: (id: string) => void;
@@ -48,6 +49,7 @@ function applyQueuedMessage({
 export function useComposerDraftEffects({
   hasTabMentions,
   draftText,
+  draftInsertRevision,
   historyKey,
   prefillDraft,
   onPrefillHandled,
@@ -67,7 +69,7 @@ export function useComposerDraftEffects({
 }: UseComposerDraftEffectsArgs) {
   useEffect(() => {
     syncDraftText(draftText);
-  }, [draftText, syncDraftText]);
+  }, [draftText, draftInsertRevision, syncDraftText]);
 
   useEffect(() => {
     if (!hasTabMentions) {

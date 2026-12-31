@@ -37,7 +37,10 @@ export function buildPrimaryNodes(options: PrimaryLayoutNodesOptions): PrimaryLa
   const messagesNode = <Messages {...options.messagesProps} />;
 
   const composerNode = options.composerProps ? (
-    <Composer key={options.composerProps.draftId} {...options.composerProps} />
+    <Composer
+      key={options.messagesProps.threadId ?? options.composerProps.draftId}
+      {...options.composerProps}
+    />
   ) : null;
 
   const approvalToastsNode = <ApprovalToasts {...options.approvalToastsProps} />;

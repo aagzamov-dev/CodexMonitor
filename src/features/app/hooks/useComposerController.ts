@@ -76,9 +76,11 @@ export function useComposerController({
   startFast: (text: string) => Promise<void>;
   startStatus: (text: string) => Promise<void>;
 }) {
+  const draftKey = activeThreadId ?? (activeDraftId ? `draft:${activeDraftId}` : null);
   const [composerDraftsByThread, setComposerDraftsByThread] = useTabDrafts(
     "codexmonitor.tabText",
     (value): value is string => typeof value === "string",
+    draftKey,
   );
   const [mentions, setMentions] = useTabDrafts(
     "codexmonitor.tabMentions",
@@ -135,7 +137,6 @@ export function useComposerController({
     clearActiveImages,
   });
 
-  const draftKey = activeThreadId ?? (activeDraftId ? `draft:${activeDraftId}` : null);
   const setBindings = useCallback((bindings: AppMentionBinding[]) => {
     if (draftKey) {
       setMentions((previous) => ({ ...previous, [draftKey]: bindings }));
@@ -148,12 +149,26 @@ export function useComposerController({
   const getTabDraftText = (id: string) => composerDraftsByThread[`draft:${id}`] ?? "";
 
   const handleDraftChange = useCallback(
-    (next: string) => {
+    (next: string, insert = false) => {
       if (draftKey) {
-        setComposerDraftsByThread((prev) => ({ ...prev, [draftKey]: next }));
+        // Only new tabs display the live draft as their title.
+        setComposerDraftsByThread(
+          (prev) => ({ ...prev, [draftKey]: next }),
+          { notify: insert || Boolean(activeDraftId), immediate: insert || next === "" },
+        );
       }
     },
-    [draftKey, setComposerDraftsByThread],
+    [activeDraftId, draftKey, setComposerDraftsByThread],
+  );
+
+  const [draftInsertRevision, setDraftInsertRevision] = useState(0);
+  const handleDraftInsert = useCallback(
+    (next: string) => {
+      handleDraftChange(next, true);
+      // The live editor can differ even when the inserted result matches the last prop.
+      setDraftInsertRevision((value) => value + 1);
+    },
+    [handleDraftChange],
   );
 
   const handleSendPrompt = useCallback(
@@ -195,7 +210,7 @@ export function useComposerController({
       }
       const { [threadId]: _, ...rest } = prev;
       return rest;
-    });
+    }, { immediate: true });
   }, [setComposerDraftsByThread]);
 
   const clearTabDraft = useCallback((id: string) => {
@@ -229,6 +244,8 @@ export function useComposerController({
     setComposerInsert,
     activeDraft,
     handleDraftChange,
+    handleDraftInsert,
+    draftInsertRevision,
     handleSendPrompt,
     handleEditQueued,
     handleDeleteQueued,

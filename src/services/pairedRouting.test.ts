@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({invoke:native}));
-vi.mock("./pairedHost", () => ({pairedHost:{name:"Office",environmentId:"office",online:true}}));
+vi.mock("./pairedHost", () => ({pairedHost:{scope:"second",name:"Office",environmentId:"office",online:true}}));
 import { addWorktree, listWorkspaces, getGitStatus, stageGitFile, updateAppSettings, getAppSettings, paired } from "./tauri";
 
 it("routes shared components to their paired window without touching local workspaces, Git or TCP settings", async () => {
@@ -41,6 +41,6 @@ it("routes shared components to their paired window without touching local works
   await updateAppSettings(settings);
   expect(native.mock.calls.some(([command]) => command === "update_app_settings")).toBe(false);
   const host = {name:"Other",environmentId:"different",online:true};
-  await paired.window(host,true);
-  expect(native).toHaveBeenCalledWith("paired_window",{host,keepCurrent:true});
+  await paired.window(host,true,"second");
+  expect(native).toHaveBeenCalledWith("paired_window",{host,keepCurrent:true,scope:"second"});
 });

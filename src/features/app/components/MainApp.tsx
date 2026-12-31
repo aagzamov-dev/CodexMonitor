@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@utils/platformPaths";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import successSoundUrl from "@/assets/success-notification.mp3";
@@ -59,6 +60,7 @@ import type {
   WorkspaceInfo,
 } from "@/types";
 import { useOpenAppIcons } from "@app/hooks/useOpenAppIcons";
+import { useMonitorAccounts } from "@app/hooks/useMonitorAccounts";
 import { useAccountSwitching } from "@app/hooks/useAccountSwitching";
 import { useNewAgentDraft } from "@app/hooks/useNewAgentDraft";
 import { useDesktopChatTabs, type DesktopChatTab, type TabCloseMode } from "@app/hooks/useDesktopChatTabs";
@@ -738,6 +740,23 @@ export default function MainApp({
     onDebug: addDebugEntry,
   });
 
+  const monitorAccountMenu = useMonitorAccounts(
+    isMacPlatform() && !pairedHost && appSettings.backendMode === "local",
+    appSettingsLoading || Object.values(threadStatusById).some((status) => status.isProcessing) ||
+      Object.values(activeTurnIdByThread).some(Boolean),
+    async () => {
+      invalidateThreadConnections();
+      const updates = workspaces
+        .filter((workspace) => workspace.connected)
+        .flatMap(({ id }) => [refreshAccountInfo(id), refreshAccountRateLimits(id)]);
+      if (activeWorkspace?.connected && activeThreadId) {
+        await Promise.all([...updates, refreshThread(activeWorkspace.id, activeThreadId)]);
+        return;
+      }
+      await Promise.all(updates);
+    },
+    alertError,
+  );
   const {
     activeAccount,
     accountSwitching,
@@ -1725,6 +1744,8 @@ export default function MainApp({
           reasoningOptions,
           selectedEffort,
           onSelectEffort: setSelectedEffort,
+          selectedServiceTier: selectedServiceTier ?? null,
+          onSelectServiceTier: handleSelectServiceTier,
           reasoningSupported,
           error: workspaceRunError,
           isSubmitting: workspaceRunSubmitting,
@@ -1769,10 +1790,11 @@ export default function MainApp({
       : null,
   });
   const { workspaceHomeNode } = displayNodes;
+  const handleForkChat = useCallback(() => void startFork("/fork"), [startFork]);
   const layoutSurfaces = useMainAppLayoutSurfaces({
     onForkChat: activeWorkspace && activeThreadId && !activeDraftId && activeThreadWritable &&
       !composerWorkspaceState.isProcessing && !reconnecting
-      ? () => void startFork("/fork") : undefined,
+      ? handleForkChat : undefined,
     onSelectFollowUpBehavior: (followUpMessageBehavior) => {
       if (followUpMessageBehavior === appSettings.followUpMessageBehavior) return;
       const next = { ...appSettings, followUpMessageBehavior };
@@ -1832,6 +1854,7 @@ export default function MainApp({
     homeRateLimits,
     homeAccount,
     accountSwitching,
+    monitorAccountMenu,
     onSwitchAccount: handleSwitchAccount,
     onCancelSwitchAccount: handleCancelSwitchAccount,
     onDecision: handleApprovalDecision,
@@ -1856,6 +1879,7 @@ export default function MainApp({
     onUsageWorkspaceChange: setUsageWorkspaceId,
     gitState,
     selectedServiceTier: selectedServiceTier ?? null,
+    onSelectServiceTier: handleSelectServiceTier,
     composerWorkspaceState,
     promptActions,
     worktreeState,

@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
+import Check from "lucide-react/dist/esm/icons/check";
+import Copy from "lucide-react/dist/esm/icons/copy";
+import CircleAlert from "lucide-react/dist/esm/icons/circle-alert";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -349,6 +352,50 @@ function FileReferenceLink({
   );
 }
 
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  const table = useRef<HTMLTableElement>(null);
+  const [status, setStatus] = useState<"Copied" | "Copy failed" | null>(null);
+
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  const copyTable = async () => {
+    if (!table.current) return;
+    const text = Array.from(table.current.rows, (row) =>
+      Array.from(row.cells, (cell) =>
+        (cell.textContent ?? "").trim().replace(/[\t\r\n]+/g, " "),
+      ).join("\t"),
+    ).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Copied");
+    } catch {
+      setStatus("Copy failed");
+    }
+  };
+
+  const Icon = status === "Copied" ? Check : status ? CircleAlert : Copy;
+  return (
+    <div className="markdown-table-wrap">
+      <div className="markdown-table-scroll">
+        <table className="markdown-table" ref={table}>{children}</table>
+      </div>
+      <button
+        type="button"
+        className="ghost markdown-table-copy"
+        aria-label={status ?? "Copy table"}
+        title={status ?? "Copy table"}
+        onClick={copyTable}
+      >
+        <Icon size={15} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function CodeBlock({ className, value, copyUseModifier }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const copyTimeoutRef = useRef<number | null>(null);
@@ -477,11 +524,7 @@ export function Markdown({
     return resolvedPath;
   };
   const components: Components = {
-    table: ({ children }) => (
-      <div className="markdown-table-wrap">
-        <table className="markdown-table">{children}</table>
-      </div>
-    ),
+    table: MarkdownTable,
     a: ({ href, children }) => {
       const url = (href ?? "").trim();
       const threadId = url.startsWith("thread://")

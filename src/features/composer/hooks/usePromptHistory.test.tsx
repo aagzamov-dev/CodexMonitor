@@ -2,6 +2,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { MachinePrefix } from "@app/hooks/machineSession";
 import { usePromptHistory } from "./usePromptHistory";
 
 const STORAGE_PREFIX = "codexmonitor.promptHistory.";
@@ -43,7 +44,9 @@ describe("usePromptHistory", () => {
           historyKey,
           text,
           disabled: false,
+          completionDisabled: false,
           isAutocompleteOpen: false,
+          selectionStart: null,
           textareaRef,
           setText,
           setSelectionStart,
@@ -108,7 +111,9 @@ describe("usePromptHistory", () => {
           historyKey,
           text,
           disabled: false,
+          completionDisabled: false,
           isAutocompleteOpen: false,
+          selectionStart: null,
           textareaRef,
           setText,
           setSelectionStart,
@@ -128,5 +133,42 @@ describe("usePromptHistory", () => {
 
     unmount();
     textarea.remove();
+  });
+
+  it("suggests completions only from the active machine and workspace", () => {
+    globalThis.localStorage.clear();
+    const machinePrefix = "codexmonitor.machine.remote.";
+    globalThis.localStorage.setItem(
+      getStorageKey("ws-a"),
+      JSON.stringify(["Inspect the local parser"]),
+    );
+    globalThis.localStorage.setItem(
+      getStorageKey(machinePrefix + "ws-a"),
+      JSON.stringify(["Inspect the remote parser"]),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ historyKey }) => usePromptHistory({
+        historyKey,
+        text: "Inspect",
+        selectionStart: 7,
+        disabled: false,
+        completionDisabled: false,
+        isAutocompleteOpen: false,
+        textareaRef: useRef<HTMLTextAreaElement>(null),
+        setText: vi.fn(),
+        setSelectionStart: vi.fn(),
+      }),
+      {
+        initialProps: { historyKey: "ws-a" },
+        wrapper: ({ children }) => (
+          <MachinePrefix.Provider value={machinePrefix}>{children}</MachinePrefix.Provider>
+        ),
+      },
+    );
+
+    expect(result.current.completion).toBe(" the remote parser");
+    rerender({ historyKey: "ws-b" });
+    expect(result.current.completion).toBeNull();
   });
 });

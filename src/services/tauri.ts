@@ -1,3 +1,4 @@
+import { pairedPrefix } from "./pairedStorage";
 import { pairedHost } from "./pairedHost";
 import { createPairedAdapter } from "./pairedAdapter";
 import { pairedGit } from "./pairedGit";
@@ -789,6 +790,23 @@ export async function getAccountInfo(workspaceId: string) {
   return invoke<any>("account_read", { workspaceId });
 }
 
+export type MonitorAccounts = {
+  activeId: string;
+  accounts: { id: string; label: string }[];
+};
+
+export function monitorAccounts() {
+  return nativeInvoke<MonitorAccounts>("monitor_accounts");
+}
+
+export function monitorAddAccount() {
+  return nativeInvoke<MonitorAccounts>("monitor_add_account");
+}
+
+export function monitorSwitchAccount(id: string) {
+  return nativeInvoke<MonitorAccounts>("monitor_switch_account", { id });
+}
+
 export async function runCodexLogin(workspaceId: string) {
   return invoke<{ loginId: string; authUrl: string; raw?: unknown }>("codex_login", {
     workspaceId,
@@ -1243,14 +1261,15 @@ export async function sendNotification(
 
 export type PairedHost = { environmentId: string; name: string; online: boolean };
 export const paired = {
-  window: (host: PairedHost, keepCurrent: boolean) => nativeInvoke<void>("paired_window", {host, keepCurrent}),
+  scope: () => nativeInvoke<string>("paired_scope"),
+  window: (host: PairedHost, keepCurrent: boolean, scope: string) => nativeInvoke<void>("paired_window", {host, keepCurrent, scope}),
   returnToMain: (disconnect: boolean) => nativeInvoke<void>("paired_return", {disconnect}),
-  isAuthorized: () => nativeInvoke<boolean>("paired_is_authorized"),
-  authorize: () => nativeInvoke<void>("paired_authorize"),
-  hosts: () => nativeInvoke<PairedHost[]>("paired_hosts"),
-  pair: (code: string) => nativeInvoke<PairedHost[]>("paired_pair", { code }),
-  open: (environmentId: string) => nativeInvoke<void>("paired_open", { environmentId }),
-  close: (environmentId: string) => nativeInvoke<void>("paired_close", { environmentId }),
+  isAuthorized: (scope: string) => nativeInvoke<boolean>("paired_is_authorized", { scope }),
+  authorize: (scope: string) => nativeInvoke<void>("paired_authorize", { scope }),
+  hosts: (scope: string) => nativeInvoke<PairedHost[]>("paired_hosts", { scope }),
+  pair: (code: string, scope: string) => nativeInvoke<PairedHost[]>("paired_pair", { code, scope }),
+  open: (environmentId: string, scope: string) => nativeInvoke<void>("paired_open", { environmentId, scope }),
+  close: (environmentId: string, scope: string) => nativeInvoke<void>("paired_close", { environmentId, scope }),
   request: <T>(environmentId: string, method: string, params: Record<string, unknown>) =>
     nativeInvoke<T>("paired_request", { environmentId, method, params }),
 };
@@ -1263,7 +1282,7 @@ export const pairedAdapter = pairedId
         cwd,
         operation: "worktree",
         value: JSON.stringify(options),
-      }))
+      }), pairedHost?.scope)
   : null;
 
 async function invoke<T>(command: string, payload?: Record<string, unknown>): Promise<T> {
@@ -1276,7 +1295,7 @@ async function invoke<T>(command: string, payload?: Record<string, unknown>): Pr
   switch (command) {
     case "get_app_settings": {
       const settings = await nativeInvoke<AppSettings>("get_app_settings");
-      const saved = localStorage.getItem(`codexmonitor.paired.${environmentId}.preferences`);
+      const saved = localStorage.getItem(pairedPrefix(pairedHost.scope, environmentId) + "preferences");
       const preferences = saved ? JSON.parse(saved) as Partial<AppSettings> : {};
       return {...settings, ...preferences, defaultAccessMode: "current", backendMode:"local", remoteBackends:[], remoteBackendToken:null,
         activeRemoteBackendId:null, remoteBackendHost:""} as T;
@@ -1285,7 +1304,7 @@ async function invoke<T>(command: string, payload?: Record<string, unknown>): Pr
       const settings = args.settings as AppSettings;
       if (settings.backendMode !== "local") throw new Error("Manage TCP connections in the main window.");
       const {remoteBackendToken: _token, remoteBackends: _targets, ...preferences} = settings;
-      localStorage.setItem(`codexmonitor.paired.${environmentId}.preferences`, JSON.stringify(preferences));
+      localStorage.setItem(pairedPrefix(pairedHost.scope, environmentId) + "preferences", JSON.stringify(preferences));
       return settings as T;
     }
     case "app_build_type": case "is_macos_debug_build": case "is_mobile_runtime":

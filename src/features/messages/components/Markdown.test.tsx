@@ -543,6 +543,21 @@ describe("Markdown file-like href behavior", () => {
     expect(screen.getByText("Split helpers by concern.")).toBeTruthy();
   });
 
+  it("copies only the selected table with headers and tab-separated cells", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const first = "| Name | Value |\n| --- | --- |\n| Status | Ready |";
+      const second = "| Phase | Task |\n| --- | --- |\n| 1 | **Web** review |\n| 2 | Mobile |";
+      render(<Markdown value={[first, second].join("\n\n")} className="markdown" />);
+      fireEvent.click(screen.getAllByRole("button", { name: "Copy table" })[1]);
+      expect(writeText).toHaveBeenCalledWith("Phase\tTask\n1\tWeb review\n2\tMobile");
+      expect(await screen.findByTitle("Copied")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("wraps standard gfm tables in the styled table container", () => {
     const { container } = render(
       <Markdown

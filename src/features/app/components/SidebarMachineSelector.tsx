@@ -1,5 +1,7 @@
 import { pairedHost } from "@services/pairedHost";
-import { paired } from "@services/tauri";
+import { paired, type PairedHost } from "@services/tauri";
+import { PairedScope } from "../hooks/usePairedScope";
+import { usePairedComputers } from "../hooks/usePairedComputers";
 import { ShowPairDialog } from "../hooks/machineSession";
 import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronsUpDown, Laptop, Server, Settings2 } from "lucide-react";
@@ -27,13 +29,16 @@ export function SidebarMachineSelector({
 }: SidebarMachineSelectorProps) {
   const showPairDialog = useContext(ShowPairDialog);
   const localMachineName = isMacPlatform() ? "This Mac" : "This computer";
-  const machines = pairedHost
-    ? [{id: pairedHost.environmentId, name: pairedHost.name, host: "Codex Remote"}]
-    : [{ id: null, name: localMachineName, host: null }, ...remoteMachines];
-  if (pairedHost) activeMachineId = pairedHost.environmentId;
-  const activeMachine = machines.find((machine) => machine.id === activeMachineId);
-  const activeName = activeMachine?.name ?? "Remote machine";
-  const ActiveIcon = activeMachineId === null ? Laptop : Server;
+  const tcp = remoteMachines.find(entry => entry.id === activeMachineId);
+  const scope = useContext(PairedScope);
+  const { computers, mainName } = usePairedComputers(Boolean(showPairDialog && isMacPlatform()), tcp?.name, scope);
+  const machines: { id: string | null; name: string; host: string | null; pc?: PairedHost }[] = [
+    { id: null, name: mainName || localMachineName, host: mainName ? "TCP" : null },
+    ...remoteMachines,
+    ...computers.map(pc => ({ id: pc.environmentId, name: pc.name, host: "Codex Remote", pc })),
+  ];
+  const activeName = pairedHost?.name ?? (activeMachineId === null ? localMachineName : tcp?.name ?? "Remote machine");
+  const ActiveIcon = !pairedHost && activeMachineId === null ? Laptop : Server;
   const menu = useMenuController();
   const menuId = useId();
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -55,15 +60,17 @@ export function SidebarMachineSelector({
     menu.close();
   };
 
-  const selectMachine = async (targetId: string | null) => {
+  const selectMachine = async (targetId: string | null, current: boolean, pc?: PairedHost) => {
     closeAndFocusTrigger();
-    if (switching || targetId === activeMachineId) {
+    if (switching || current) {
       return;
     }
     setError(null);
     setSwitching(true);
     try {
-      await onSwitchMachine(targetId);
+      if (pc && scope) await paired.window(pc, false, scope);
+      else if (pairedHost) await paired.returnToMain(false);
+      else await onSwitchMachine(targetId);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
       setError(message || "Unable to switch machines.");
@@ -143,17 +150,17 @@ export function SidebarMachineSelector({
           aria-label="Machines"
           onKeyDown={handleMenuKeyDown}
         >
-          {machines.map(({ id, name, host }) => {
-            const current = id === activeMachineId;
+          {machines.map(({ id, name, host, pc }) => {
+            const current = pc ? pc.environmentId === pairedHost?.environmentId : !pairedHost && id === activeMachineId;
             return (
               <PopoverMenuItem
-                key={id === null ? "local" : `remote:${id}`}
+                key={pc ? `paired:${id}` : id === null ? "local" : `remote:${id}`}
                 role="menuitemradio"
                 aria-checked={current}
                 active={current}
-                icon={id === null ? <Laptop /> : <Server />}
+                icon={id === null && !mainName ? <Laptop /> : <Server />}
                 tabIndex={-1}
-                onClick={() => void selectMachine(id)}
+                onClick={() => void selectMachine(id, current, pc)}
               >
                 <span className="sidebar-machine-option">
                   <span className="sidebar-machine-name" title={name}>{name}</span>
@@ -170,16 +177,12 @@ export function SidebarMachineSelector({
               Codex Remote…
             </PopoverMenuItem>
           )}
-          {pairedHost ? <>
-            <PopoverMenuItem role="menuitem" icon={<Laptop />} tabIndex={-1}
-              onClick={() => { closeAndFocusTrigger(); void paired.returnToMain(false); }}>
-              Show Main Window
-            </PopoverMenuItem>
+          {pairedHost ?
             <PopoverMenuItem role="menuitem" icon={<Server />} tabIndex={-1}
               onClick={() => { closeAndFocusTrigger(); void paired.returnToMain(true); }}>
               Disconnect
             </PopoverMenuItem>
-          </> : <PopoverMenuItem
+          : <PopoverMenuItem
             role="menuitem"
             icon={<Settings2 />}
             tabIndex={-1}

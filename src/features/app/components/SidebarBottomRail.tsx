@@ -1,3 +1,4 @@
+import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import { useState } from "react";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
 import CircleHelp from "lucide-react/dist/esm/icons/circle-help";
@@ -29,6 +30,7 @@ type SidebarBottomRailProps = {
   accountLabel: string;
   accountActionLabel: string;
   accountDisabled: boolean;
+  monitorAccountMenu?: MonitorAccountMenu;
   accountSwitching: boolean;
   accountCancelDisabled: boolean;
   onSwitchAccount: () => void;
@@ -64,6 +66,7 @@ function UsageRow({ label, limit, percent }: {
 
 export function SidebarBottomRail(props: SidebarBottomRailProps) {
   const { primary, secondary, sessionPercent, weeklyPercent, accountLabel, onOpenSettings } = props;
+  const local = props.monitorAccountMenu;
   const menu = useMenuController();
   const [usage, setUsage] = useState(false);
   const percent = sessionPercent ?? weeklyPercent;
@@ -112,9 +115,26 @@ export function SidebarBottomRail(props: SidebarBottomRailProps) {
         </div>
         <button onClick={() => action(() => onOpenSettings())}><Settings />Settings</button>
         <button onClick={openUsage}><ChartPie />Usage</button>
-        {props.showAccountSwitcher && !pairedHost && <button disabled={props.accountDisabled}
+        {local && <>
+          <hr />
+          {local.accounts.map(({ id, label }) => (
+            <button key={id} type="button" title={label}
+              aria-pressed={id === local.activeId}
+              disabled={local.busy || local.switching || id === local.activeId}
+              onClick={() => void local.change(id)}>
+              <User /><span className="account-label">{label}</span>
+              {id === local.activeId && <small>Current</small>}
+            </button>
+          ))}
+          <button type="button" disabled={local.busy || local.switching}
+            onClick={() => void local.change()}>
+            <User />{local.switching ? "Switching account…" : "Add account"}
+          </button>
+          {local.busy && <small>Finish active turns to switch accounts</small>}
+        </>}
+        {!local && props.showAccountSwitcher && !pairedHost && <button disabled={props.accountDisabled}
           onClick={props.onSwitchAccount}><User />{props.accountActionLabel}</button>}
-        {props.accountSwitching && <button disabled={props.accountCancelDisabled}
+        {!local && props.accountSwitching && <button disabled={props.accountCancelDisabled}
           onClick={props.onCancelSwitchAccount}>Cancel account switch</button>}
         <hr />
         <button onClick={() => action(() => onOpenSettings("shortcuts"))}><Keyboard />Keyboard shortcuts</button>

@@ -1,4 +1,5 @@
-import { memo, useCallback } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { memo, useCallback, useLayoutEffect } from "react";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
@@ -23,6 +24,9 @@ import {
   WorkingIndicator,
 } from "./MessageRows";
 import { useMessagesViewState } from "./useMessagesViewState";
+
+const ESTIMATED_ROW_HEIGHT = 120;
+const ROW_GAP = 14;
 
 type MessagesProps = {
   items: ConversationItem[];
@@ -106,6 +110,7 @@ export const Messages = memo(function Messages({
       />
     ) : null;
   const {
+    autoScrollRef,
     bottomRef,
     containerRef,
     updateAutoScroll,
@@ -132,6 +137,33 @@ export const Messages = memo(function Messages({
     onPlanSubmitChanges,
     onQuoteMessage,
   });
+
+  const windowed = groupedItems.length > 32;
+  const getRowKey = useCallback((index: number) => {
+    const entry = groupedItems[index];
+    return entry.kind === "toolGroup" ? `group:${entry.group.id}` : entry.item.id;
+  }, [groupedItems]);
+  const history = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    enabled: windowed,
+    count: groupedItems.length,
+    getScrollElement: () => containerRef.current,
+    getItemKey: getRowKey,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    initialOffset: () => autoScrollRef.current
+      ? groupedItems.length * (ESTIMATED_ROW_HEIGHT + ROW_GAP)
+      : containerRef.current?.scrollTop ?? 0,
+    initialRect: { width: 900, height: 800 },
+    gap: ROW_GAP,
+    overscan: 8,
+  });
+  // A streaming reply may span the viewport. Only compensate for rows above it.
+  history.shouldAdjustScrollPositionOnItemSizeChange = (row, _delta, instance) =>
+    !autoScrollRef.current && row.end <= (instance.scrollOffset ?? 0);
+  const totalHeight = windowed ? history.getTotalSize() : 0;
+  useLayoutEffect(() => {
+    // A measured Markdown row can be taller than its estimate.
+    if (windowed && autoScrollRef.current) requestAutoScroll();
+  }, [autoScrollRef, requestAutoScroll, totalHeight, windowed]);
 
   const planFollowupNode =
     planFollowup.shouldShow && onPlanAccept && onPlanSubmitChanges ? (
@@ -235,6 +267,55 @@ export const Messages = memo(function Messages({
     return null;
   };
 
+  const renderEntry = (entry: (typeof groupedItems)[number]) => {
+    if (entry.kind === "toolGroup") {
+      const { group } = entry;
+      const groupKey = `${threadId ?? ""}:${group.id}`;
+      const showByDefault = group.items.some(
+        (item) => item.kind === "userInput" || (item.kind === "tool" && item.toolType === "plan"),
+      );
+      const isExpanded = toolGroupOverrides.get(groupKey) ?? showByDefault;
+      const summaryParts = [
+        formatCount(group.toolCount, "tool call", "tool calls"),
+      ];
+      if (group.messageCount > 0) {
+        summaryParts.push(formatCount(group.messageCount, "message", "messages"));
+      }
+      const summaryText = summaryParts.join(", ");
+      const groupBodyId = `tool-group-${group.id}`;
+      const ChevronIcon = isExpanded ? ChevronUp : ChevronDown;
+      return (
+        <div
+          key={`tool-group-${group.id}`}
+          className={`tool-group ${isExpanded ? "" : "tool-group-collapsed"}`}
+        >
+          <div className="tool-group-header">
+            <button
+              type="button"
+              className="tool-group-toggle"
+              onClick={() => setToolGroupExpanded(groupKey, !isExpanded)}
+              aria-expanded={isExpanded}
+              aria-controls={groupBodyId}
+              aria-label={isExpanded ? "Collapse tool calls" : "Expand tool calls"}
+            >
+              <Terminal size={14} aria-hidden />
+              <span className="tool-group-summary">{summaryText}</span>
+              <span className="tool-group-chevron" aria-hidden>
+                <ChevronIcon size={14} />
+              </span>
+            </button>
+          </div>
+          {isExpanded && (
+            <div className="tool-group-body" id={groupBodyId}>
+              {group.items.map(renderItem)}
+            </div>
+          )}
+        </div>
+      );
+    }
+    return renderItem(entry.item);
+  };
+
   return (
     <div
       className="messages messages-full"
@@ -242,54 +323,19 @@ export const Messages = memo(function Messages({
       onScroll={updateAutoScroll}
     >
       <div className="messages-inner">
-        {groupedItems.map((entry) => {
-          if (entry.kind === "toolGroup") {
-            const { group } = entry;
-            const groupKey = `${threadId ?? ""}:${group.id}`;
-            const showByDefault = group.items.some(
-              (item) => item.kind === "userInput" || (item.kind === "tool" && item.toolType === "plan"),
-            );
-            const isExpanded = toolGroupOverrides.get(groupKey) ?? showByDefault;
-            const summaryParts = [
-              formatCount(group.toolCount, "tool call", "tool calls"),
-            ];
-            if (group.messageCount > 0) {
-              summaryParts.push(formatCount(group.messageCount, "message", "messages"));
-            }
-            const summaryText = summaryParts.join(", ");
-            const groupBodyId = `tool-group-${group.id}`;
-            const ChevronIcon = isExpanded ? ChevronUp : ChevronDown;
-            return (
-              <div
-                key={`tool-group-${group.id}`}
-                className={`tool-group ${isExpanded ? "" : "tool-group-collapsed"}`}
-              >
-                <div className="tool-group-header">
-                  <button
-                    type="button"
-                    className="tool-group-toggle"
-                    onClick={() => setToolGroupExpanded(groupKey, !isExpanded)}
-                    aria-expanded={isExpanded}
-                    aria-controls={groupBodyId}
-                    aria-label={isExpanded ? "Collapse tool calls" : "Expand tool calls"}
-                  >
-                    <Terminal size={14} aria-hidden />
-                    <span className="tool-group-summary">{summaryText}</span>
-                    <span className="tool-group-chevron" aria-hidden>
-                      <ChevronIcon size={14} />
-                    </span>
-                  </button>
-                </div>
-                {isExpanded && (
-                  <div className="tool-group-body" id={groupBodyId}>
-                    {group.items.map(renderItem)}
-                  </div>
-                )}
-              </div>
-            );
-          }
-          return renderItem(entry.item);
-        })}
+        {windowed ? history.getVirtualItems().map((row, index, rows) => (
+          <div
+            key={row.key}
+            data-index={row.index}
+            ref={history.measureElement}
+            style={{
+              marginTop: index === 0 ? row.start : 0,
+              marginBottom: index === rows.length - 1 ? totalHeight - row.end : 0,
+            }}
+          >
+            {renderEntry(groupedItems[row.index])}
+          </div>
+        )) : groupedItems.map(renderEntry)}
         {planFollowupNode}
         {userInputNode}
         <WorkingIndicator
