@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useProjectOrder } from "../hooks/useProjectOrder";
+import type { WorkspaceGroupSection } from "@/features/workspaces/domain/workspaceGroups";
 import type { WorkspaceInfo } from "@/types";
 import { useLocalUsage } from "@/features/home/hooks/useLocalUsage";
 
@@ -30,8 +32,7 @@ type UseWorkspaceInsightsOrchestrationOptions = {
 };
 
 type UseWorkspaceOrderingOrchestrationOptions = {
-  workspaces: WorkspaceInfo[];
-  workspacesById: Map<string, WorkspaceInfo>;
+  groupedWorkspaces: WorkspaceGroupSection[];
   updateWorkspaceSettings: (
     workspaceId: string,
     settings: Partial<WorkspaceInfo["settings"]>,
@@ -147,66 +148,32 @@ export function useWorkspaceInsightsOrchestration({
 }
 
 export function useWorkspaceOrderingOrchestration({
-  workspaces,
-  workspacesById,
+  groupedWorkspaces,
   updateWorkspaceSettings,
 }: UseWorkspaceOrderingOrchestrationOptions) {
-  const orderValue = useCallback(
-    (entry: WorkspaceInfo) =>
-      typeof entry.settings.sortOrder === "number"
-        ? entry.settings.sortOrder
-        : Number.MAX_SAFE_INTEGER,
-    [],
-  );
+  const { orderedGroups, moveProject, hasGroupOrder } = useProjectOrder(groupedWorkspaces);
 
-  const handleMoveWorkspace = useCallback(
-    async (workspaceId: string, direction: "up" | "down") => {
-      const target = workspacesById.get(workspaceId);
-      if (!target || (target.kind ?? "main") === "worktree") {
-        return;
-      }
+  async function handleMoveWorkspace(workspaceId: string, direction: "up" | "down") {
+    const group = orderedGroups.find(entry =>
+      entry.workspaces.some(workspace => workspace.id === workspaceId),
+    );
+    if (!group) return;
+    const index = group.workspaces.findIndex(entry => entry.id === workspaceId);
+    const destination = index + (direction === "up" ? -1 : 1);
+    if (!group.workspaces[destination]) return;
 
-      const targetGroupId = target.settings.groupId ?? null;
-      const ordered = workspaces
-        .filter(
-          (entry) =>
-            (entry.kind ?? "main") !== "worktree" &&
-            (entry.settings.groupId ?? null) === targetGroupId,
-        )
-        .slice()
-        .sort((a, b) => {
-          const orderDiff = orderValue(a) - orderValue(b);
-          if (orderDiff !== 0) {
-            return orderDiff;
-          }
-          return a.name.localeCompare(b.name);
-        });
+    if (hasGroupOrder(group.id)) {
+      moveProject(group.id, index, destination);
+      return;
+    }
 
-      const index = ordered.findIndex((entry) => entry.id === workspaceId);
-      if (index === -1) {
-        return;
-      }
+    // Keep the original Settings order as the fallback when manual sorting is reset.
+    const next = group.workspaces.slice();
+    [next[index], next[destination]] = [next[destination], next[index]];
+    await Promise.all(next.map((entry, sortOrder) =>
+      updateWorkspaceSettings(entry.id, { sortOrder }),
+    ));
+  }
 
-      const nextIndex = direction === "up" ? index - 1 : index + 1;
-      if (nextIndex < 0 || nextIndex >= ordered.length) {
-        return;
-      }
-
-      const next = ordered.slice();
-      const temp = next[index];
-      next[index] = next[nextIndex];
-      next[nextIndex] = temp;
-
-      await Promise.all(
-        next.map((entry, idx) =>
-          updateWorkspaceSettings(entry.id, {
-            sortOrder: idx,
-          }),
-        ),
-      );
-    },
-    [orderValue, updateWorkspaceSettings, workspaces, workspacesById],
-  );
-
-  return { handleMoveWorkspace };
+  return { handleMoveWorkspace, orderedGroups };
 }

@@ -12,6 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { MouseEvent, RefObject } from "react";
 import { FolderOpen, SquarePen } from "lucide-react";
 import { SidebarBottomRail } from "./SidebarBottomRail";
+import { useProjectOrder } from "../hooks/useProjectOrder";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarMachineSelector, type SidebarMachineSelectorProps } from "./SidebarMachineSelector";
 import { SidebarSearchBar } from "./SidebarSearchBar";
@@ -819,6 +820,13 @@ export const Sidebar = memo(function Sidebar({
     return { clonesBySource: clones, cloneChildIds: cloneIds };
   }, [workspaces]);
 
+  const projectGroups = useMemo(() => groupedWorkspacesForRender.map(group => ({
+    ...group,
+    workspaces: group.workspaces.filter(project => !cloneChildIds.has(project.id)),
+  })), [groupedWorkspacesForRender, cloneChildIds]);
+  const { orderedGroups: manualGroups, moveProject, resetOrder, hasManualOrder } =
+    useProjectOrder(projectGroups);
+  const manualMode = threadListOrganizeMode === "by_project";
   const projectOptionsForNewThread = useMemo(() => {
     const seen = new Set<string>();
     const projects: WorkspaceInfo[] = [];
@@ -942,6 +950,7 @@ export const Sidebar = memo(function Sidebar({
         ) : null}
       </div>
       <SidebarHeader
+        onResetProjectOrder={hasManualOrder ? resetOrder : undefined}
         onSelectHome={onSelectHome}
         onAddWorkspace={onAddWorkspace}
         onToggleSearch={() => setIsSearchOpen((prev) => !prev)}
@@ -1030,7 +1039,8 @@ export const Sidebar = memo(function Sidebar({
               )
             : (
                 <SidebarWorkspaceGroups
-                  groups={groupedWorkspacesForRender}
+                  groups={manualMode ? manualGroups : projectGroups}
+                  moveProject={manualMode && !isSearchActive ? moveProject : undefined}
                   hasWorkspaceGroups={hasWorkspaceGroups}
                   collapsedGroups={collapsedGroups}
                   ungroupedCollapseId={UNGROUPED_COLLAPSE_ID}

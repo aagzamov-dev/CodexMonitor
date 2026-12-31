@@ -4,6 +4,8 @@ import type { MouseEvent } from "react";
 import type { WorkspaceInfo } from "../../../types";
 
 type WorkspaceCardProps = {
+  reorderProps?: React.HTMLAttributes<HTMLButtonElement>;
+  insertion?: "before" | "after";
   workspace: WorkspaceInfo;
   workspaceName?: React.ReactNode;
   summary?: string | null;
@@ -26,6 +28,8 @@ type WorkspaceCardProps = {
 
 export function WorkspaceCard({
   workspace,
+  reorderProps,
+  insertion,
   workspaceName,
   summary = null,
   isActive,
@@ -42,7 +46,7 @@ export function WorkspaceCard({
   const contentCollapsedClass = isCollapsed ? " collapsed" : "";
 
   return (
-    <div className="workspace-card">
+    <div className="workspace-card" data-insertion={insertion}>
       <div
         className={`workspace-row ${isActive ? "active" : ""}`}
         onContextMenu={(event) => onShowWorkspaceMenu(event, workspace.id)}
@@ -56,6 +60,7 @@ export function WorkspaceCard({
           <ChevronRight size={14} className="workspace-toggle-icon" aria-hidden />
         </button>
         <button
+          {...reorderProps}
           className="workspace-copy"
           onClick={() => onSelectWorkspace(workspace.id)}
           title={workspace.path}

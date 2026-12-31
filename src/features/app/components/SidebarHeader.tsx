@@ -21,6 +21,7 @@ type SidebarHeaderProps = {
   onAddWorkspace: () => void;
   onToggleSearch: () => void;
   isSearchOpen: boolean;
+  onResetProjectOrder?: () => void;
   threadListSortKey: ThreadListSortKey;
   onSetThreadListSortKey: (sortKey: ThreadListSortKey) => void;
   threadListOrganizeMode: ThreadListOrganizeMode;
@@ -35,6 +36,7 @@ export function SidebarHeader({
   onAddWorkspace,
   onToggleSearch,
   isSearchOpen,
+  onResetProjectOrder,
   threadListSortKey,
   onSetThreadListSortKey,
   threadListOrganizeMode,
@@ -209,6 +211,18 @@ export function SidebarHeader({
                 Thread list
               </PopoverMenuItem>
               <div className="sidebar-sort-divider" aria-hidden />
+              {onResetProjectOrder && (
+                <PopoverMenuItem
+                  className="sidebar-sort-option"
+                  icon={<RefreshCw aria-hidden />}
+                  onClick={() => {
+                    sortMenu.close();
+                    onResetProjectOrder();
+                  }}
+                >
+                  Reset project order
+                </PopoverMenuItem>
+              )}
               <div className="sidebar-sort-section-label">Sort by</div>
               <PopoverMenuItem
                 className="sidebar-sort-option"

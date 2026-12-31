@@ -1028,9 +1028,8 @@ export default function MainApp({
     [appSettings.workspaceGroups],
   );
 
-  const { handleMoveWorkspace } = useWorkspaceOrderingOrchestration({
-    workspaces,
-    workspacesById,
+  const { handleMoveWorkspace, orderedGroups } = useWorkspaceOrderingOrchestration({
+    groupedWorkspaces,
     updateWorkspaceSettings,
   });
 
@@ -1066,7 +1065,7 @@ export default function MainApp({
     settingsViewComponent: SettingsView,
     workspaces,
     workspaceGroups,
-    groupedWorkspaces,
+    groupedWorkspaces: orderedGroups,
     ungroupedLabel,
     activeWorkspace,
     setActiveWorkspaceId,
@@ -1587,7 +1586,7 @@ export default function MainApp({
     },
     workspaceCycling: {
       workspaces,
-      groupedWorkspaces,
+      groupedWorkspaces: orderedGroups,
       threadsByWorkspace,
       getThreadRows,
       getPinTimestamp,

@@ -1,3 +1,4 @@
+import { useProjectDrag } from "../hooks/useProjectDrag";
 import { createPortal } from "react-dom";
 import type { MouseEvent, MutableRefObject, ReactNode } from "react";
 import Copy from "lucide-react/dist/esm/icons/copy";
@@ -23,6 +24,7 @@ import type {
 } from "./sidebarTypes";
 
 type SidebarWorkspaceGroupsProps = {
+  moveProject?: (groupId: string | null, source: number, destination: number) => void;
   groups: WorkspaceGroupSection[];
   hasWorkspaceGroups: boolean;
   collapsedGroups: Set<string>;
@@ -86,17 +88,22 @@ type SidebarWorkspaceGroupsProps = {
 
 type SidebarWorkspaceEntryProps = Omit<
   SidebarWorkspaceGroupsProps,
+  | "moveProject"
   | "groups"
   | "hasWorkspaceGroups"
   | "collapsedGroups"
   | "ungroupedCollapseId"
   | "toggleGroupCollapse"
 > & {
+  reorderProps?: React.HTMLAttributes<HTMLButtonElement>;
+  insertion?: "before" | "after";
   workspace: WorkspaceInfo;
 };
 
 function SidebarWorkspaceEntry({
   workspace,
+  reorderProps,
+  insertion,
   cloneChildIds,
   clonesBySource,
   worktreesByParent,
@@ -197,6 +204,8 @@ function SidebarWorkspaceEntry({
 
   return (
     <WorkspaceCard
+      reorderProps={reorderProps}
+      insertion={insertion}
       workspace={workspace}
       workspaceName={renderHighlightedName(workspace.name)}
       summary={
@@ -380,13 +389,16 @@ function SidebarWorkspaceEntry({
 
 export function SidebarWorkspaceGroups({
   groups,
+  moveProject,
   hasWorkspaceGroups,
   collapsedGroups,
   ungroupedCollapseId,
   toggleGroupCollapse,
   ...entryProps
 }: SidebarWorkspaceGroupsProps) {
+  const { marker, buttonProps } = useProjectDrag(moveProject);
   return groups.map((group) => {
+    const slot = marker?.groupId === group.id ? marker.slot : null;
     const showGroupHeader = Boolean(group.id) || hasWorkspaceGroups;
     const toggleId = group.id ?? (showGroupHeader ? ungroupedCollapseId : null);
     const isGroupCollapsed = Boolean(toggleId && collapsedGroups.has(toggleId));
@@ -400,9 +412,13 @@ export function SidebarWorkspaceGroups({
         isCollapsed={isGroupCollapsed}
         onToggleCollapse={toggleGroupCollapse}
       >
-        {group.workspaces.map((workspace) => (
+        {group.workspaces.map((workspace, index) => (
+
           <SidebarWorkspaceEntry
             key={workspace.id}
+            reorderProps={buttonProps(group.id, index, group.workspaces.length)}
+            insertion={slot === index ? "before" :
+              slot === group.workspaces.length && index === slot - 1 ? "after" : undefined}
             workspace={workspace}
             {...entryProps}
           />

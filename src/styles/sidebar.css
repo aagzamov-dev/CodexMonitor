@@ -781,6 +781,36 @@
   transform: rotate(90deg);
 }
 
+.workspace-card[data-insertion] {
+  position: relative;
+}
+
+.workspace-card[data-insertion]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  top: 0;
+  height: 2px;
+  background: var(--border-accent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.workspace-card[data-insertion="after"]::before {
+  top: auto;
+  bottom: 0;
+}
+
+.workspace-copy[aria-keyshortcuts] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.workspace-copy[aria-keyshortcuts]:active {
+  cursor: grabbing;
+}
+
 .workspace-card {
   display: flex;
   flex-direction: column;

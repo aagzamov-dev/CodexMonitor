@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
+import { MachinePrefix } from "../hooks/machineSession";
 import { Sidebar } from "./Sidebar";
 
 afterEach(() => {
@@ -77,6 +78,77 @@ describe("Sidebar", () => {
     connected: true,
     settings: { sidebarCollapsed: false },
   };
+
+  it("saves manual project order and appends new projects after reopening", () => {
+    const second = { ...project, id: "second", name: "Second" };
+    const third = { ...project, id: "third", name: "Third" };
+    const sidebar = (workspaces: typeof project[]) => (
+      <Sidebar {...baseProps} workspaces={workspaces}
+        groupedWorkspaces={[{ id: "manual", name: "Projects", workspaces }]} />
+    );
+    const { unmount } = render(sidebar([project, second]));
+    const names = () => Array.from(document.querySelectorAll(".workspace-name"), row => row.textContent);
+    expect(names()).toEqual(["Project", "Second"]);
+    const button = screen.getByRole("button", { name: "Second" });
+    for (const modifiers of [{ ctrlKey: true }, { ctrlKey: true, shiftKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      expect(fireEvent.keyDown(button, { ...modifiers, altKey: true, key: "ArrowUp" })).toBe(true);
+      expect(names()).toEqual(["Project", "Second"]);
+    }
+    fireEvent.keyDown(button, { altKey: true, key: "ArrowUp" });
+    expect(names()).toEqual(["Second", "Project"]);
+    unmount();
+    const reopened = render(sidebar([third, project, second]));
+    expect(names()).toEqual(["Second", "Project", "Third"]);
+    reopened.rerender(
+      <MachinePrefix.Provider value="remote.">{sidebar([project, second])}</MachinePrefix.Provider>,
+    );
+    expect(names()).toEqual(["Project", "Second"]);
+    reopened.rerender(sidebar([third, project, second]));
+    expect(names()).toEqual(["Second", "Project", "Third"]);
+    localStorage.removeItem("codexmonitor.projectOrder");
+  });
+
+  it("keeps small pointer moves clickable and suppresses selection after dragging", () => {
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    const second = { ...project, id: "second", name: "Second" };
+    const workspaces = [project, second];
+    const onSelectWorkspace = vi.fn();
+    try {
+      render(<Sidebar {...baseProps} workspaces={workspaces} onSelectWorkspace={onSelectWorkspace}
+        groupedWorkspaces={[{ id: "drag", name: "Projects", workspaces }]} />);
+      const button = screen.getByRole("button", { name: "Project" });
+      Object.defineProperty(button, "setPointerCapture", { value: vi.fn() });
+      document.querySelectorAll(".workspace-row").forEach((row, index) => {
+        vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 180, 40));
+      });
+      fireEvent.pointerDown(button, { clientY: 10 });
+      fireEvent.pointerMove(button, { clientY: 12 });
+      fireEvent.pointerUp(button, { clientY: 12 });
+      fireEvent.click(button, { detail: 1 });
+      expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
+      fireEvent.pointerDown(button, { clientY: 10 });
+      fireEvent.pointerMove(button, { clientY: 75 });
+      expect(document.querySelector('[data-insertion="after"]')).toBeTruthy();
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.pointerUp(button, { clientY: 75 });
+      fireEvent.click(button, { detail: 1 });
+      expect(document.querySelector("[data-insertion]")).toBeNull();
+      expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".workspace-name")?.textContent).toBe("Project");
+      fireEvent.pointerDown(button, { clientY: 10 });
+      fireEvent.pointerMove(button, { clientY: 75 });
+      fireEvent.pointerUp(button, { clientY: 75 });
+      fireEvent.click(button, { detail: 1 });
+      expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".workspace-name")?.textContent).toBe("Second");
+      fireEvent.click(screen.getByRole("button", { name: "Organize and sort threads" }));
+      fireEvent.click(screen.getByText("Reset project order"));
+      expect(document.querySelector(".workspace-name")?.textContent).toBe("Project");
+    } finally {
+      vi.unstubAllGlobals();
+      localStorage.removeItem("codexmonitor.projectOrder");
+    }
+  });
 
   const remoteMachines = [{ id: "studio", name: "Studio", host: "studio.local:4732" }];
 
