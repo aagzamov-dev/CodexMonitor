@@ -188,6 +188,11 @@ it("routes Fetch to the clicked project root and preserves selection", async () 
   await result.current.fetchRepository("/project/web");
   expect(fetchGit).toHaveBeenCalledWith(gitTargetId(project.id, "/project/web"));
   expect(result.current.currentPath).toBe("/project");
+  act(() => result.current.select("/project/web"));
+  expect(result.current.workspaceFor("/project")?.id).toBe(gitTargetId(project.id, "/project"));
+  await result.current.fetchRepository("/project");
+  expect(fetchGit).toHaveBeenLastCalledWith(gitTargetId(project.id, "/project"));
+  expect(result.current.currentPath).toBe("/project/web");
   unmount();
 });
 

@@ -7,7 +7,7 @@ import type { ChatTargets } from "./ChatRepositories";
 
 const remote = vi.hoisted(() => ({ pairedHost: undefined as undefined | { name: string } }));
 vi.mock("@/services/pairedHost", () => remote);
-vi.mock("@/services/tauri", () => ({ pickWorkspacePath: vi.fn(async () => "/chosen") }));
+vi.mock("@/services/tauri", () => ({ pickWorkspacePath: vi.fn(async () => "/chosen"), listGitBranches: vi.fn(async () => ({branches:[{name:"client-only"}]})), checkoutGitBranch:vi.fn() }));
 
 afterEach(() => {
   cleanup();
@@ -21,6 +21,8 @@ function setup() {
     paths: ["/client/api", "/server/api"],
     selected: "/server/api",
     workspace: null,
+    workspaceFor: path => ({ id: "scoped:" + path, path, name: "api", connected: true, settings:{sidebarCollapsed:false, gitRoot:path} }),
+    refreshSummary: vi.fn(),
     chatKey: "chat",
     projectPaths: ["/code/project", "/code/project/web"],
     scope: "chat",
@@ -66,8 +68,8 @@ it("switches scope and layout while preserving per-repository branch and file co
   expect(targets.setView).toHaveBeenCalledWith("list");
   rerender(<GitRepositorySections {...actions} targets={{ ...targets, view: "list" }} />);
   const client = button("/client/api");
-  expect(within(client).getByText("topic")).toBeTruthy();
-  expect(within(client).getByText("4")).toBeTruthy();
+  expect(within(button("Branches for /client/api")).getByText("topic")).toBeTruthy();
+  expect(screen.getByText("4")).toBeTruthy();
   expect(screen.getByText("3")).toBeTruthy();
   fireEvent.click(client);
   expect(targets.select).toHaveBeenCalledWith("/client/api");
@@ -254,7 +256,9 @@ it("uses cached row details during verification and blocks branch and worktree o
   rerender(<GitRepositorySections {...actions} verified={false} branchName="older-branch" changes={0}
     targets={{ ...actions.targets, view: "list", currentPath: "/client/api" }} />);
   expect(within(button("Branches")).getByText("topic")).toBeTruthy();
-  expect(button("Branches").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Branches"));
+  expect(screen.getByText("Checking repository…")).toBeTruthy();
+  expect(screen.queryByText("feat/a")).toBeNull();
   expect(screen.getByText("4")).toBeTruthy();
   fireEvent.click(button("Repository actions"));
   expect(screen.queryByText("Switch worktree…")).toBeNull();
@@ -298,8 +302,11 @@ it("fetches either list row without switching repositories or repeating a pendin
   expect(targets.fetchRepository).toHaveBeenCalledExactlyOnceWith("/client/api");
   expect(targets.select).not.toHaveBeenCalled();
   expect(onFetch).not.toHaveBeenCalled();
-  await act(async () => finish());
+  expect(button("Fetch /client/api").querySelector("svg")).toBeTruthy();
+  expect(button("Fetch /client/api").getAttribute("aria-busy")).toBe("true");
   await act(async () => { fireEvent.click(button("Fetch /server/api")); });
+  expect(button("Fetch /client/api").getAttribute("aria-busy")).toBe("true");
+  await act(async () => finish());
   expect(onFetch).toHaveBeenCalledOnce();
   expect(screen.getByText("↓87")).toBeTruthy();
 });
@@ -335,4 +342,54 @@ it("uses the matching upstream and exposes a refused switch without falling back
   expect(open).toHaveBeenCalledWith("team","topic","review",false);
   expect(screen.getByRole("alert").textContent).toContain("Commit or stash");
   expect(actions.onCheckout).not.toHaveBeenCalled();
+});
+
+it("opens a sibling branch picker and checks out only in that repository", async () => {
+  const { actions, rerender } = setup();
+  const targets = { ...actions.targets, view: "list" as const };
+  rerender(<GitRepositorySections {...actions} targets={targets} />);
+  fireEvent.click(button("Branches for /client/api"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.queryByText("feat/a")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", {name:"Check out client-only"}));
+  const { checkoutGitBranch } = await import("@/services/tauri");
+  expect(checkoutGitBranch).toHaveBeenCalledWith("scoped:/client/api", "client-only");
+  expect(actions.onCheckout).not.toHaveBeenCalled();
+  expect(targets.select).not.toHaveBeenCalled();
+  await waitFor(() => expect(targets.refreshSummary).toHaveBeenCalledWith("/client/api"));
+});
+
+it("keeps the remote worktree action bound to the clicked row during active verification", async () => {
+  const { actions, rerender } = setup();
+  const { listGitBranches } = await import("@/services/tauri");
+  vi.mocked(listGitBranches).mockResolvedValueOnce({
+    branches: [{name:"origin/review", remote:"origin", lastCommit:1}],
+  });
+  const open = vi.fn();
+  const targets = { ...actions.targets, view: "list" as const };
+  rerender(<GitRepositorySections {...actions} targets={targets} verified={false}
+    onOpenRemote={open} onFetch={vi.fn()} />);
+  expect(button("Fetch /server/api").hasAttribute("disabled")).toBe(true);
+  expect(button("Fetch /client/api").hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button("Branches for /client/api"));
+  fireEvent.click(await screen.findByText("origin/review"));
+  await act(async () => fireEvent.click(button("Open in new worktree")));
+  expect(open).toHaveBeenCalledWith("origin", "review", "review", true, "/client/api");
+  expect(targets.select).not.toHaveBeenCalled();
+});
+
+it("does not replace another row's menu with a late response", async () => {
+  const { actions, rerender } = setup();
+  const { listGitBranches } = await import("@/services/tauri");
+  let resolve!: () => void;
+  vi.mocked(listGitBranches).mockImplementationOnce(() => new Promise(done => {
+    resolve = () => done({ branches: [{ name:"late", lastCommit:1 }] });
+  }));
+  rerender(<GitRepositorySections {...actions} targets={{ ...actions.targets, view:"list" }} />);
+  fireEvent.click(button("Branches for /client/api"));
+  expect(screen.getByText("Loading branches…")).toBeTruthy();
+  fireEvent.click(button("Branches"));
+  await act(async () => resolve());
+  expect(button("Check out feat/a")).toBeTruthy();
+  expect(screen.queryByText("late")).toBeNull();
 });

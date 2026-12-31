@@ -185,6 +185,7 @@ export function useGitBranches({ activeWorkspace, onDebug }: UseGitBranchesOptio
   );
 
   return {
+    loading: !!workspaceId && state.repository?.key !== key,
     branches: recentBranches,
     worktrees,
     error,

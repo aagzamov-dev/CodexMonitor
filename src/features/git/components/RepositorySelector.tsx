@@ -59,14 +59,16 @@ type RepositoryRowsProps = {
   close: () => void;
   menu?: boolean;
   onFetchRow?: (path: string) => Promise<void>;
-  fetchingPath: string | null;
+  fetchingPaths: ReadonlySet<string>;
+  onBranchRow: (path: string, button: HTMLButtonElement) => void;
+  branchPath: string | null;
   fetchDisabled: boolean;
   ready: boolean;
   children?: ReactNode;
 };
 
 export function RepositoryRows({
-  onFetchRow, fetchingPath, fetchDisabled, ready,
+  onFetchRow, fetchingPaths, onBranchRow, branchPath, fetchDisabled, ready,
   targets, branchName, changes, dropdownOpen, onDropdown, close, menu, children,
 }: RepositoryRowsProps) {
   const paths = targets.scope === "project" ? targets.projectPaths : targets.paths;
@@ -94,6 +96,7 @@ export function RepositoryRows({
         const active = path === current;
         if (dropdown && !active) return null;
         const label = labels[index];
+        const fetching = fetchingPaths.has(path);
         const summary = targets.summaries.get(path);
         const branch = active ? branchName : summary?.branch;
         const count = active ? changes : summary?.changes;
@@ -104,7 +107,7 @@ export function RepositoryRows({
         );
         return (
           <div key={path} className={`git-repo-row${active ? " is-current" : ""}`}>
-            {active && !menu ? (
+            {!menu ? (
               <div className="git-repo-details">
                 {dropdown ? (
                   <MenuTrigger aria-label="Repositories" className="git-repo-name" title={path}
@@ -112,8 +115,22 @@ export function RepositoryRows({
                     {content}
                     <ChevronDown size={13} aria-hidden />
                   </MenuTrigger>
-                ) : <span className="git-repo-name" title={path}>{content}</span>}
-                <div className="git-repo-ref">{children}</div>
+                ) : active ? <span className="git-repo-name" title={path}>{content}</span> : (
+                  <button type="button" className="git-repo-name" title={path} aria-label={label}
+                    onClick={() => { close(); targets.select(path); }}>
+                    {content}
+                  </button>
+                )}
+                <div className="git-repo-ref">
+                  {active ? children : (
+                    <MenuTrigger className="git-toolbar-branch" aria-label={`Branches for ${label}`}
+                      title={branch} popupRole="dialog" isOpen={branchPath === path}
+                      onClick={event => onBranchRow(path, event.currentTarget)}>
+                      <GitBranch size={14} aria-hidden /><span>{branch || "…"}</span>
+                      <ChevronDown size={12} aria-hidden />
+                    </MenuTrigger>
+                  )}
+                </div>
                 {badge}
               </div>
             ) : (
@@ -132,11 +149,10 @@ export function RepositoryRows({
             )}
             {!dropdown && onFetchRow && (
               <button type="button" className="git-repo-fetch" aria-label={`Fetch ${label}`}
-                title={`Fetch ${label} without merging`} aria-busy={fetchingPath === path}
-                disabled={!!fetchingPath || fetchDisabled || (active && !ready)}
+                title={`Fetch ${label} without merging`} aria-busy={fetching}
+                disabled={fetching || (active && (fetchDisabled || !ready))}
                 onClick={() => void onFetchRow(path)}>
-                {fetchingPath === path ? <span className="git-panel-spinner" aria-hidden /> :
-                  <RotateCw size={14} aria-hidden />}
+                <RotateCw size={14} aria-hidden />
               </button>
             )}
           </div>

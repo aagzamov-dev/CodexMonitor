@@ -66,7 +66,8 @@ export function useGitCommitController({
   );
   const [commitLoading, setCommitLoading] = useState(false);
   const [pullLoading, setPullLoading] = useState(false);
-  const [fetchLoading, setFetchLoading] = useState(false);
+  const [fetching, setFetching] = useState(() => new Set<string>());
+  const fetchLoading = !!activeWorkspace && fetching.has(activeWorkspace.id);
   const [pushLoading, setPushLoading] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
@@ -292,18 +293,24 @@ export function useGitCommitController({
     if (!activeWorkspace || fetchLoading) {
       return;
     }
-    setFetchLoading(true);
+    setFetching(previous => new Set(previous).add(activeWorkspace.id));
     setFetchError(null);
     try {
       await fetchGit(activeWorkspace.id);
       refreshGitStatus();
       refreshGitLog?.();
     } catch (error) {
-      setFetchError(error instanceof Error ? error.message : String(error));
+      if (activeWorkspaceIdRef.current === activeWorkspace.id) {
+        setFetchError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setFetchLoading(false);
+      setFetching(previous => {
+        const next = new Set(previous);
+        next.delete(activeWorkspace.id);
+        return next;
+      });
     }
-  }, [activeWorkspace, fetchLoading, refreshGitLog, refreshGitStatus]);
+  }, [activeWorkspace, activeWorkspaceIdRef, fetchLoading, refreshGitLog, refreshGitStatus]);
 
   const handleSync = useCallback(async () => {
     if (!activeWorkspace || syncLoading) {

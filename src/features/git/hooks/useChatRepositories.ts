@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { ConversationItem, WorkspaceInfo } from "@/types";
 import { absoluteRoots, useGitRepoScan } from "./useGitRepoScan";
 import { useRepositorySummaries } from "./useRepositorySummaries";
-import { fetchGit, listGitBranches, listGitRoots } from "@/services/tauri";
+import { fetchGit, getGitSummary, listGitBranches, listGitRoots } from "@/services/tauri";
 import { pushErrorToast } from "@/services/toasts";
 import { changeTargets, gitTargetId, panelKey, requestedTargets, validRoot, type Targets } from "../chatRepositories";
 
@@ -79,14 +79,33 @@ export function useChatRepositories(project: WorkspaceInfo | null, chat: string 
   const setScope = useCallback((value:Scope) => {
     store(key,{...readTargets(localStorage.getItem(key)),scope:value});
   },[key]);
-  const workspace = useMemo(() => scope === "chat" && !currentPath ? null : project && selected ? {
-    ...project, id:gitTargetId(project.id,selected), path:selected,
-    settings:{...project.settings,gitRoot:selected},
-  } : project, [scope,currentPath,project, selected]);
+  const resolveWorkspace = useCallback((path: string) => {
+    if (!project) return null;
+    return {
+      ...project, id: gitTargetId(project.id, path), path,
+      settings: { ...project.settings, gitRoot: path },
+    };
+  }, [project]);
+
+  function workspaceFor(path: string) {
+    return paths.includes(path) ? resolveWorkspace(path) : null;
+  }
+
+  const workspace = useMemo(() => {
+    if (scope === "chat" && !currentPath) return null;
+    return selected ? resolveWorkspace(selected) : project;
+  }, [currentPath, selected, resolveWorkspace, scope, project]);
+
+  async function refreshSummary(path: string) {
+    const target = workspaceFor(path);
+    if (!target) return;
+    const summary = await getGitSummary(target.id).catch(() => null);
+    if (summary) rememberSummary(path, summary);
+  }
 
   async function fetchRepository(path: string) {
-    if (!project || !paths.includes(path)) return;
-    await fetchGit(path === primary ? project.id : gitTargetId(project.id, path));
+    const target = workspaceFor(path);
+    if (target) await fetchGit(target.id);
   }
 
   const select = useCallback((path: string | null, remove = false) => {
@@ -159,7 +178,7 @@ export function useChatRepositories(project: WorkspaceInfo | null, chat: string 
         if (localStorage.getItem(key+".pending") === claim) localStorage.removeItem(key+".pending");
       });
   },[key,items,chat,project,add,processing]);
-  return { chatKey:key, workspace, primary, paths:state.paths, selected, select, add, fetchRepository,
+  return { chatKey:key, workspace, workspaceFor, refreshSummary, primary, paths:state.paths, selected, select, add, fetchRepository,
     projectPaths, currentPath, scope, setScope, view, setView, chatName, summaries, setPickerOpen,
     rememberSummary, scanState, rescan:scanState.scan, scanning:scanState.isLoading, scanError:scanState.error };
 }

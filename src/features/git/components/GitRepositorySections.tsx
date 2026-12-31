@@ -14,6 +14,7 @@ import RotateCw from "lucide-react/dist/esm/icons/rotate-cw";
 import { useDismissibleMenu } from "@app/hooks/useDismissibleMenu";
 import { MenuTrigger, PopoverMenuItem, PopoverSurface } from "@/features/design-system/components/popover/PopoverPrimitives";
 import type { BranchInfo, GitWorktreeInfo } from "@/types";
+import { useGitBranches } from "../hooks/useGitBranches";
 import { filterBranches, findExactBranch } from "../utils/branchSearch";
 import { validateBranchName } from "../utils/branchValidation";
 import { RepositoryControls, RepositoryRows } from "./RepositorySelector";
@@ -28,7 +29,7 @@ export type GitRepositoryActions = {
   worktrees: GitWorktreeInfo[];
   onRefresh: () => void;
   onRefreshStatus?: () => void;
-  onOpenRemote?: (remote: string, branch: string, localName: string, worktree: boolean) => Promise<void>;
+  onOpenRemote?: (remote: string, branch: string, localName: string, worktree: boolean, rowPath?: string) => Promise<void>;
   branchError?: string | null;
   onCheckout?: (name: string) => Promise<void>;
   onCreateBranch?: (name: string) => Promise<void>;
@@ -209,9 +210,15 @@ export function GitRepositorySections(props: ToolbarProps) {
     targets, branchName, worktrees, onOpenWorktree, onRefresh, onRefreshStatus,
     onAddWorktree, unavailable, ahead, behind,
   } = props;
-  const [fetchingPath, setFetchingPath] = useState<string | null>(null);
+  const [pending, setPending] = useState(() => new Set<string>());
+  const fetchingPaths = new Set(pending);
+  if (props.fetchLoading && targets) fetchingPaths.add(targets.currentPath);
+  const [branchPath, setBranchPath] = useState<string | null>(null);
   const [menuTop, setMenuTop] = useState(0);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const sibling = picker === "branches" && branchPath && branchPath !== targets?.currentPath
+    ? targets?.workspaceFor(branchPath) : null;
+  const refs = useGitBranches({ activeWorkspace: sibling ?? null });
   const toolbar = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -239,12 +246,14 @@ export function GitRepositorySections(props: ToolbarProps) {
     }
   }, [picker]);
 
-  function toggle(menu: Picker, button: HTMLButtonElement) {
+  function toggle(menu: Picker, button: HTMLButtonElement, path: string | null = null) {
     const top = toolbar.current?.getBoundingClientRect().top ?? 0;
     setMenuTop(button.getBoundingClientRect().bottom - top + 3);
     trigger.current = button;
-    setPicker(picker === menu ? null : menu);
-    if (menu === "branches" && picker !== menu) onRefresh();
+    const dismiss = picker === menu && (menu !== "branches" || path === branchPath);
+    setBranchPath(path);
+    setPicker(dismiss ? null : menu);
+    if (menu === "branches" && !dismiss && !path) onRefresh();
   }
 
   const previous = targets?.summaries.get(targets.currentPath);
@@ -253,7 +262,7 @@ export function GitRepositorySections(props: ToolbarProps) {
   const branchControl = (
     <>
       <MenuTrigger className="git-toolbar-branch" aria-label="Branches" title={displayBranch}
-        popupRole="dialog" isOpen={picker === "branches"} disabled={!ready}
+        popupRole="dialog" isOpen={picker === "branches" && !branchPath} disabled={unavailable}
         onClick={event => toggle("branches", event.currentTarget)}>
         <GitBranch size={14} aria-hidden /><span>{displayBranch}</span>
         <ChevronDown size={12} aria-hidden />
@@ -266,21 +275,56 @@ export function GitRepositorySections(props: ToolbarProps) {
     </>
   );
   async function fetchRow(path: string) {
-    if (!targets || fetchingPath || props.fetchLoading) return;
-    setFetchingPath(path);
+    if (!targets || fetchingPaths.has(path)) return;
+    setPending(previous => new Set(previous).add(path));
     try {
       if (path === targets.currentPath) await props.onFetch?.();
-      else await targets.fetchRepository(path);
+      else {
+        await targets.fetchRepository(path);
+        if (branchPath === path) await refs.refreshBranches();
+      }
     } catch (error) {
       pushErrorToast({ title: "Fetch failed for " + folderName(path), message: String(error) });
     } finally {
-      setFetchingPath(null);
+      setPending(previous => {
+        const next = new Set(previous);
+        next.delete(path);
+        return next;
+      });
     }
+  }
+
+  function branchMenu() {
+    if (!branchPath) {
+      if (!ready) return <small role="status">Checking repository…</small>;
+      return <BranchPicker key={targets?.currentPath} {...props}
+        fetchLoading={targets ? fetchingPaths.has(targets.currentPath) : props.fetchLoading} close={close} />;
+    }
+    if (!targets || !sibling) return <small role="status">Repository unavailable</small>;
+    if (refs.error) return <small role="alert">{refs.error}</small>;
+    if (refs.loading) return <small role="status">Loading branches…</small>;
+    const path = branchPath;
+    const openRemote = props.onOpenRemote;
+    const current = refs.worktrees.find(tree => tree.isCurrent);
+    const update = async (operation: () => Promise<void>) => {
+      await operation();
+      await targets.refreshSummary(path);
+    };
+    return <BranchPicker key={path} branches={refs.branches} worktrees={refs.worktrees}
+      branchName={current ? current.branch ?? "HEAD" : targets.summaries.get(path)?.branch ?? ""}
+      onCheckout={props.onCheckout && (name => update(() => refs.checkoutBranch(name)))}
+      onCreateBranch={props.onCreateBranch && (name => update(() => refs.createBranch(name)))}
+      onOpenRemote={openRemote && ((remote, branch, name, tree) =>
+        openRemote(remote, branch, name, tree, path))}
+      onFetch={props.onFetch && (() => fetchRow(path))} fetchLoading={fetchingPaths.has(path)}
+      close={close} />;
   }
 
   const rows = targets && {
     onFetchRow: props.onFetch ? fetchRow : undefined,
-    fetchingPath: fetchingPath ?? (props.fetchLoading ? targets.currentPath : null),
+    fetchingPaths,
+    branchPath: picker === "branches" ? branchPath : null,
+    onBranchRow: (path: string, button: HTMLButtonElement) => toggle("branches", button, path),
     fetchDisabled: Boolean(props.pullLoading || props.pushLoading || props.syncLoading),
     ready,
     targets,
@@ -344,7 +388,7 @@ export function GitRepositorySections(props: ToolbarProps) {
               </PopoverMenuItem>
             </>
           )}
-          {picker === "branches" && ready && <BranchPicker key={targets?.currentPath} {...props} fetchLoading={props.fetchLoading || !!fetchingPath} close={close} />}
+          {picker === "branches" && branchMenu()}
           {picker === "actions" && (
             <RepositoryActions targets={targets} close={close} newWorktree={ready ? onAddWorktree : undefined}
               openWorktrees={!ready ? undefined : () => { setPicker("worktrees"); onRefresh(); }} />

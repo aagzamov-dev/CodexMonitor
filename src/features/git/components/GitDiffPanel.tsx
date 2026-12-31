@@ -231,7 +231,7 @@ export function GitDiffPanel({
   const verified = repository?.verified !== false;
   const {
     onStageFile, onStageAllChanges, onUnstageFile, onUnstageAllChanges, onRevertFile,
-    onCommit, onPull, onPush, onFetch, onSync: _onSync, onApplyWorktreeChanges,
+    onCommit, onPull, onPush, onSync: _onSync, onApplyWorktreeChanges,
   } = verified ? operations : {};
   const [dismissedErrorSignatures, setDismissedErrorSignatures] = useState<Set<string>>(
     new Set(),
@@ -677,7 +677,7 @@ export function GitDiffPanel({
           {...repository}
           branchName={branchName ?? ""}
           unavailable={Boolean(error) || Boolean(targets && !targets.currentPath)}
-          onFetch={onFetch}
+          onFetch={operations.onFetch}
           fetchLoading={fetchLoading}
           onPull={onPull}
           pullLoading={pullLoading}

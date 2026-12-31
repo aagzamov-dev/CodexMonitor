@@ -456,10 +456,11 @@ export function useMainAppGitState({
     await refreshBranches();
   }
 
-  async function handleOpenRemote(remote: string, branch: string, localName: string, worktree: boolean) {
-    if (!repository || !project) throw new Error("Wait for Git to verify this repository.");
+  async function handleOpenRemote(remote: string, branch: string, localName: string, worktree: boolean, rowPath?: string) {
+    const target = rowPath ? repositories.workspaceFor(rowPath) : repository;
+    if (!target || !project) throw new Error("Wait for Git to verify this repository.");
     const folder = repositories.chatName || localName.replace(/\//g, "-");
-    const repoName = currentPath.split(/[/\\]/).pop();
+    const repoName = (rowPath ?? currentPath).split(/[/\\]/).pop();
     const path = worktree && repoName
       ? absoluteRoots(project.path, [`Worktrees/${folder}/${repoName}`])[0] : undefined;
     if (worktree && !path) throw new Error("Choose a valid worktree name.");
@@ -467,7 +468,7 @@ export function useMainAppGitState({
       let created = false;
       try {
         await repositories.add([path], undefined, async () => {
-          await openGitRemoteBranch(repository.id, remote, branch, localName, path);
+          await openGitRemoteBranch(target.id, remote, branch, localName, path);
           created = true;
         });
       } catch (error) {
@@ -475,7 +476,8 @@ export function useMainAppGitState({
         throw new Error(`Worktree created at ${path}. Could not add it to this chat: ${String(error)}`);
       }
     } else {
-      await openGitRemoteBranch(repository.id, remote, branch, localName);
+      await openGitRemoteBranch(target.id, remote, branch, localName);
+      if (rowPath) return repositories.refreshSummary(rowPath);
       void refreshBranches();
       refreshGitStatus();
       refreshGitLog();

@@ -159,6 +159,24 @@
   color: var(--text-faint);
 }
 
+.git-toolbar .git-repo-fetch[aria-busy="true"] {
+  opacity: 1;
+  color: var(--text-muted);
+}
+
+.git-repo-fetch[aria-busy="true"] svg {
+  animation: git-fetch-rotate 1s linear infinite;
+}
+
+@keyframes git-fetch-rotate {
+  to { transform: rotate(360deg); }
+}
+
+.git-repo-details .git-repo-ref {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(32%, 6ch);
+}
+
 .git-toolbar .git-repo-row .git-toolbar-branch {
   min-width: 0;
   max-width: 100%;
@@ -185,7 +203,10 @@
 
 .git-repo-count {
   flex-shrink: 0;
-  min-width: 2.2em;
+  flex-basis: 2.6em;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .git-repo-empty {
@@ -196,7 +217,9 @@
 }
 
 .git-toolbar-counts {
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text-muted);
