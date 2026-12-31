@@ -101,7 +101,8 @@
 }
 
 .app.layout-tablet .messages-full {
-  padding: 12px 20px calc(16px + var(--composer-overlay-height, 0px));
+  --messages-top-space: 12px;
+  padding: 0 20px calc(16px + var(--composer-overlay-height, 0px));
 }
 
 .app.layout-tablet .composer {

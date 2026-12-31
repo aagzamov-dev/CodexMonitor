@@ -9,18 +9,21 @@
 .messages-full {
   background: transparent;
   border-radius: 0;
-  padding: 14px var(--main-panel-padding) calc(18px + var(--composer-overlay-height, 0px));
+  --messages-top-space: 14px;
+  padding: 0 var(--main-panel-padding) calc(18px + var(--composer-overlay-height, 0px));
   border: none;
 }
 
 .main .messages-full {
+  --messages-top-space: calc(14px + var(--main-topbar-height));
+  --codeblock-header-top: var(--main-topbar-height);
   margin-top: calc(-1 * var(--main-topbar-height));
-  padding-top: calc(14px + var(--main-topbar-height));
 }
 
 .messages-inner {
   width: min(100%, var(--conversation-column-width, 900px));
-  margin: 0 auto;
+  /* WebKit adds scroll container padding to sticky header offsets. */
+  margin: var(--messages-top-space, 0px) auto 0;
   padding: clamp(8px, 1.6vw, 18px) 0 12px;
   display: flex;
   flex-direction: column;
@@ -1176,7 +1179,7 @@
   border: 1px solid var(--border-stronger);
   border-radius: 10px;
   background: var(--surface-command);
-  overflow: hidden;
+  overflow: clip;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   margin: 8px 0;
   width: 100%;
@@ -1184,12 +1187,15 @@
 }
 
 .message .markdown-codeblock-header {
+  position: sticky;
+  top: var(--codeblock-header-top, 0px);
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 4px 8px;
-  background: var(--surface-control);
+  background: linear-gradient(var(--surface-control), var(--surface-control)), var(--surface-sidebar-opaque);
   border-bottom: 1px solid var(--border-strong);
   font-size: 10px;
   letter-spacing: 0.08em;

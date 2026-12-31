@@ -47,14 +47,40 @@ jobs:
           node-version: 22
           cache: npm
       - name: Set up Rust and verify release metadata
+        id: rust
         shell: bash
         run: |
           set -euo pipefail
           rustup update stable --no-self-update
           rustup default stable
           rustc -vV
+          echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
           node -e 'const app = require("./src-tauri/tauri.conf.json"); const overlay = require("./src-tauri/tauri.release.conf.json"); if (app.version !== require("./package.json").version || overlay.identifier !== process.env.MONITOR_RELEASE_IDENTIFIER) throw Error("Inconsistent release metadata")'
           mkdir -p installers
+      - name: Cache Cargo downloads and compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cache host build scripts and ARM target dependencies, never installers or helper sources.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target/release/deps
+            src-tauri/target/release/build
+            src-tauri/target/release/.fingerprint
+            src-tauri/target/aarch64-apple-darwin/release/deps
+            src-tauri/target/aarch64-apple-darwin/release/build
+            src-tauri/target/aarch64-apple-darwin/release/.fingerprint
+            src-tauri/target/paired/broker/target/release/deps
+            src-tauri/target/paired/broker/target/release/build
+            src-tauri/target/paired/broker/target/release/.fingerprint
+            src-tauri/target/paired/broker/target/aarch64-apple-darwin/release/deps
+            src-tauri/target/paired/broker/target/aarch64-apple-darwin/release/build
+            src-tauri/target/paired/broker/target/aarch64-apple-darwin/release/.fingerprint
+            !src-tauri/target/**/release/.fingerprint/codex-monitor-*
+          key: desktop-v1-${{ matrix.target }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('src-tauri/Cargo.lock', 'scripts/build-paired-mac.sh') }}
+          restore-keys: |
+            desktop-v1-${{ matrix.target }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |

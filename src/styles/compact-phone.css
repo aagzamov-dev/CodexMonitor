@@ -37,7 +37,8 @@
 }
 
 .app.layout-phone .messages-full {
-  padding: 12px 16px calc(12px + var(--composer-overlay-height, 0px));
+  --messages-top-space: 12px;
+  padding: 0 16px calc(12px + var(--composer-overlay-height, 0px));
 }
 
 .app.layout-phone .composer {
