@@ -141,6 +141,16 @@ describe("useThreadActions", () => {
     expect(loadedThreadsRef.current["thread-1"]).toBe(true);
   });
 
+  it("never resumes the locked source if fork returns the original id", async () => {
+    vi.mocked(forkThread).mockResolvedValue({ result: { thread: { id: "source" } } });
+    const { result, dispatch } = renderActions();
+    await act(async () => {
+      expect(await result.current.forkThreadForWorkspace("ws", "source", { activate: false })).toBeNull();
+    });
+    expect(resumeThread).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("forks a thread and activates the fork", async () => {
     vi.mocked(forkThread).mockResolvedValue({
       result: { thread: { id: "thread-fork-1" } },
@@ -177,6 +187,14 @@ describe("useThreadActions", () => {
       result: { thread: { id: "thread-fork-2" } },
     });
 
+    const history: ConversationItem[] = [{
+      id: "first", kind: "message", role: "user", text: "Earlier question",
+    }];
+    vi.mocked(resumeThread).mockResolvedValueOnce({
+      result: { thread: { id: "thread-fork-2", turns: [{ id: "first-turn" }] } },
+    });
+    vi.mocked(buildItemsFromThread).mockReturnValueOnce(history);
+    vi.mocked(mergeThreadItems).mockReturnValueOnce(history);
     const { result, dispatch } = renderActions();
 
     await act(async () => {
@@ -185,6 +203,11 @@ describe("useThreadActions", () => {
       });
     });
 
+    expect(resumeThread).toHaveBeenCalledTimes(1);
+    expect(resumeThread).toHaveBeenCalledWith("ws-1", "thread-fork-2");
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "setThreadItems", threadId: "thread-fork-2", items: history,
+    });
     expect(dispatch).toHaveBeenCalledWith({
       type: "ensureThread",
       workspaceId: "ws-1",

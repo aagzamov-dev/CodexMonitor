@@ -156,6 +156,7 @@ type SidebarProps = {
   isThreadPinned: (workspaceId: string, threadId: string) => boolean;
   getPinTimestamp: (workspaceId: string, threadId: string) => number | null;
   getThreadArgsBadge?: (workspaceId: string, threadId: string) => string | null;
+  onForkThread?: (workspaceId: string, threadId: string) => void;
   onRenameThread: (workspaceId: string, threadId: string) => void;
   onDeleteWorkspace: (workspaceId: string) => void;
   onDeleteWorktree: (workspaceId: string) => void;
@@ -219,6 +220,7 @@ export const Sidebar = memo(function Sidebar({
   isThreadPinned,
   getPinTimestamp,
   getThreadArgsBadge,
+  onForkThread,
   onRenameThread,
   onDeleteWorkspace,
   onDeleteWorktree,
@@ -264,6 +266,7 @@ export const Sidebar = memo(function Sidebar({
       onPinThread: pinThread,
       onUnpinThread: unpinThread,
       isThreadPinned,
+      onForkThread,
       onRenameThread,
       onReloadWorkspaceThreads,
       onDeleteWorkspace,

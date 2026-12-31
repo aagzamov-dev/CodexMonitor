@@ -836,11 +836,19 @@
 
 .thread-writer-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+.thread-writer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .thread-writer-notice button {

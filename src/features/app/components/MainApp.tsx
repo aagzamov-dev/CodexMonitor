@@ -9,6 +9,8 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import successSoundUrl from "@/assets/success-notification.mp3";
 import errorSoundUrl from "@/assets/error-notification.mp3";
 import { MainAppShell } from "@app/components/MainAppShell";
+import { ForkChatPrompt } from "./ForkChatPrompt";
+import { ThreadWriterNotice } from "./ThreadWriterNotice";
 import { ChatTabStrip } from "@app/components/ChatTabStrip";
 import { useThreads } from "@threads/hooks/useThreads";
 import { usePullRequestComposer } from "@/features/git/hooks/usePullRequestComposer";
@@ -455,6 +457,7 @@ export default function MainApp({
 
   const {
     setActiveThreadId: selectThread,
+    forkThreadForWorkspace,
     releaseThreadForWorkspace,
     invalidateThreadConnections,
     restoreThreadAfterReconnect,
@@ -1687,6 +1690,13 @@ export default function MainApp({
       sidebarMenuOrchestration.onSelectWorkspace(activeWorkspaceId ?? tab.workspaceId);
     }
   };
+  const [forkSource, setForkSource] = useState<{
+    workspaceId: string; threadId: string; name: string;
+  } | null>(null);
+  const openForkPrompt = useCallback((workspaceId: string, threadId: string) => {
+    const thread = threadsByWorkspace[workspaceId]?.find(item => item.id === threadId);
+    setForkSource({ workspaceId, threadId, name: thread?.name?.trim() || "New chat" });
+  }, [threadsByWorkspace]);
   const lastProjectKey = useMachinePrefix() + "codexmonitor.lastChatProject";
   const [lastProject, setLastProject] = useState(() => {
     try { return localStorage.getItem(lastProjectKey); } catch { return null; }
@@ -1724,6 +1734,7 @@ export default function MainApp({
             }} />
         )}
         <ChatTabStrip
+          onForkThread={openForkPrompt}
           onChooseProject={button => setPicker({ anchor: button.getBoundingClientRect(), draftId: null })}
           tabs={desktopChatTabs.tabs.map((tab) => {
             if (!tab.draftId) {
@@ -1850,7 +1861,9 @@ export default function MainApp({
       : null,
   });
   const { workspaceHomeNode } = displayNodes;
-  const handleForkChat = useCallback(() => void startFork("/fork"), [startFork]);
+  const handleForkChat = useCallback(() => {
+    if (activeWorkspaceId && activeThreadId) openForkPrompt(activeWorkspaceId, activeThreadId);
+  }, [activeWorkspaceId, activeThreadId, openForkPrompt]);
   const layoutSurfaces = useMainAppLayoutSurfaces({
     projectSelector: movableDraft && activeWorkspace ? (
       <button type="button" className="draft-project-trigger" data-tauri-drag-region="false"
@@ -1859,7 +1872,8 @@ export default function MainApp({
         <span className="workspace-title">{activeWorkspace.name}</span><ChevronDown size={14} />
       </button>
     ) : undefined,
-    onForkChat: activeWorkspace && activeThreadId && !activeDraftId && activeThreadWritable &&
+    onForkThread: openForkPrompt,
+    onForkChat: activeWorkspace && activeThreadId && !activeDraftId && (activeThreadWritable || activeWriterElsewhere) &&
       !composerWorkspaceState.isProcessing && !reconnecting
       ? handleForkChat : undefined,
     onSelectFollowUpBehavior: (followUpMessageBehavior) => {
@@ -2154,26 +2168,14 @@ export default function MainApp({
       messagesNode: mainMessagesNode,
       composerNode: !activeThreadWritable && !(pairedHost && reconnecting) &&
         activeThreadId && activeWorkspaceId && !activeDraftId ? (
-        <div className="composer">
-          <div className="thread-writer-notice" role="status">
-            <span>
-              {activeThreadOpening
-                ? "Connecting to Codex…"
-                : activeWriterElsewhere
-                  ? "Open in another app. Close it there to continue here."
-                  : "Couldn’t connect to this chat."}
-            </span>
-            {!activeThreadOpening && (
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => setActiveThreadId(activeThreadId, activeWorkspaceId)}
-              >
-                Try again
-              </button>
-            )}
-          </div>
-        </div>
+        <ThreadWriterNotice
+          key={JSON.stringify([activeWorkspaceId, activeThreadId])}
+          threadId={activeThreadId}
+          opening={activeThreadOpening || reconnecting}
+          locked={activeWriterElsewhere}
+          fork={() => openForkPrompt(activeWorkspaceId, activeThreadId)}
+          select={id => setActiveThreadId(id, activeWorkspaceId)}
+        />
       ) : composerNode,
       approvalToastsNode,
       updateToastNode,
@@ -2207,5 +2209,24 @@ export default function MainApp({
     },
   });
 
-  return <MainAppShell {...mainAppShellProps} />;
+  return (
+    <MainAppShell {...mainAppShellProps}>
+      {forkSource && (
+        <ForkChatPrompt
+          key={forkSource.threadId}
+          sourceName={forkSource.name}
+          fork={async () => {
+            const { workspaceId, threadId } = forkSource;
+            const workspace = workspacesById.get(workspaceId);
+            if (!workspace) return null;
+            if (!workspace.connected) await connectWorkspace(workspace);
+            return forkThreadForWorkspace(workspaceId, threadId, { activate: false });
+          }}
+          rename={(id, name) => renameThread(forkSource.workspaceId, id, name)}
+          select={id => sidebarMenuOrchestration.onSelectThread(forkSource.workspaceId, id)}
+          close={() => setForkSource(null)}
+        />
+      )}
+    </MainAppShell>
+  );
 }

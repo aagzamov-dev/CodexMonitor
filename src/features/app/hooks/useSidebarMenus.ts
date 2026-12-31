@@ -13,6 +13,7 @@ type SidebarMenuHandlers = {
   onPinThread: (workspaceId: string, threadId: string) => void;
   onUnpinThread: (workspaceId: string, threadId: string) => void;
   isThreadPinned: (workspaceId: string, threadId: string) => boolean;
+  onForkThread?: (workspaceId: string, threadId: string) => void;
   onRenameThread: (workspaceId: string, threadId: string) => void;
   onReloadWorkspaceThreads: (workspaceId: string) => void;
   onDeleteWorkspace: (workspaceId: string) => void;
@@ -25,6 +26,7 @@ export function useSidebarMenus({
   onPinThread,
   onUnpinThread,
   isThreadPinned,
+  onForkThread,
   onRenameThread,
   onReloadWorkspaceThreads,
   onDeleteWorkspace,
@@ -77,7 +79,14 @@ export function useSidebarMenus({
           }),
         );
       }
-      items.push(copyItem, archiveItem);
+      items.push(copyItem);
+      if (onForkThread) {
+        items.push(await MenuItem.new({
+          text: "Fork",
+          action: () => onForkThread(workspaceId, threadId),
+        }));
+      }
+      items.push(archiveItem);
       const menu = await Menu.new({ items });
       const window = getCurrentWindow();
       const position = new LogicalPosition(event.clientX, event.clientY);
@@ -87,6 +96,7 @@ export function useSidebarMenus({
       isThreadPinned,
       onDeleteThread,
       onPinThread,
+      onForkThread,
       onRenameThread,
       onSyncThread,
       onUnpinThread,

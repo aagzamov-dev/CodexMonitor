@@ -100,3 +100,19 @@ describe("useSidebarMenus", () => {
     expect(revealItemInDir).toHaveBeenCalledWith("/tmp/worktree-1");
   });
 });
+
+it("forks the right-clicked chat in its own workspace", async () => {
+  const onForkThread = vi.fn();
+  const { result } = renderHook(() => useSidebarMenus({
+    onForkThread, onRenameThread: vi.fn(), onSyncThread: vi.fn(), onPinThread: vi.fn(),
+    onUnpinThread: vi.fn(), isThreadPinned: () => false, onDeleteThread: vi.fn(),
+    onReloadWorkspaceThreads: vi.fn(), onDeleteWorkspace: vi.fn(), onDeleteWorktree: vi.fn(),
+  }));
+  await result.current.showThreadMenu({
+    preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 1, clientY: 2,
+  } as unknown as ReactMouseEvent, "other", "source", false);
+  const item = menuItemNew.mock.calls.find(([entry]) => entry.text === "Fork");
+  expect(item).toBeDefined();
+  item?.[0].action();
+  expect(onForkThread).toHaveBeenCalledWith("other", "source");
+});

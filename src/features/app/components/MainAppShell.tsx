@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties, type ComponentProps, type RefObject } from "react";
+import { lazy, Suspense, type CSSProperties, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { AppLayout } from "@app/components/AppLayout";
 import { AppModals } from "@app/components/AppModals";
 import type { AppModalsProps } from "@app/components/AppModals";
@@ -15,6 +15,7 @@ const GitHubPanelData = lazy(() =>
 );
 
 type MainAppShellProps = {
+  children?: ReactNode;
   appClassName: string;
   isResizing: boolean;
   appStyle: CSSProperties;
@@ -39,6 +40,7 @@ type MainAppShellProps = {
 };
 
 export function MainAppShell({
+  children,
   appClassName,
   isResizing,
   appStyle,
@@ -63,6 +65,7 @@ export function MainAppShell({
       ) : null}
       <AppLayout {...appLayoutProps} />
       <AppModals {...appModalsProps} />
+      {children}
       {showMobileSetupWizard ? <MobileServerSetupWizard {...mobileSetupWizardProps} /> : null}
     </div>
   );

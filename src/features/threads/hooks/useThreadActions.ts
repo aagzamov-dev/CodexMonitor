@@ -431,7 +431,7 @@ export function useThreadActions({
           payload: response,
         });
         const forkedThreadId = extractThreadId(response);
-        if (!forkedThreadId) {
+        if (!forkedThreadId || forkedThreadId === threadId) {
           return null;
         }
         dispatch({ type: "ensureThread", workspaceId, threadId: forkedThreadId });

@@ -80,3 +80,19 @@ it("chooses a project before creating a draft from the plus menu", () => {
   fireEvent.click(button);
   expect(onNewChat).toHaveBeenCalledTimes(1);
 });
+
+it("offers Fork on a saved tab without selecting it or forking a draft", () => {
+  const onForkThread = vi.fn();
+  const onSelect = vi.fn();
+  const draft: DesktopChatTab = {
+    ...firstTab, kind: "draft", id: "draft:1", draftId: "1", threadId: null, title: "Unsent",
+  };
+  render(<ChatTabStrip tabs={[draft, secondTab]} activeTabId={draft.id}
+    onSelect={onSelect} onClose={vi.fn()} onNewChat={null} onForkThread={onForkThread} />);
+  fireEvent.contextMenu(screen.getByRole("button", { name: secondTab.title }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Fork" }));
+  expect(onForkThread).toHaveBeenCalledWith(secondTab.workspaceId, secondTab.threadId);
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.contextMenu(screen.getByRole("button", { name: draft.title }));
+  expect(screen.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+});

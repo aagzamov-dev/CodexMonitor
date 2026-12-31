@@ -14,6 +14,7 @@ type ChatTabStripProps = {
   activeTabId: string | null;
   onSelect: (tab: DesktopChatTab) => void;
   onClose: (tab: DesktopChatTab, mode?: TabCloseMode) => void;
+  onForkThread?: (workspaceId: string, threadId: string) => void;
   onChooseProject?: (button: HTMLButtonElement) => void;
   onNewChat: (() => void) | null;
 };
@@ -23,6 +24,7 @@ export function ChatTabStrip({
   activeTabId,
   onSelect,
   onClose,
+  onForkThread,
   onChooseProject,
   onNewChat,
 }: ChatTabStripProps) {
@@ -137,6 +139,12 @@ export function ChatTabStrip({
         {target && menu && (
           <div role="menu" aria-label="Tab actions" className="chat-tab-popup"
             style={{ left: Math.max(6, Math.min(menu.x, window.innerWidth - 184)), top: menu.y }}>
+            {target.threadId && onForkThread && (
+              <button type="button" role="menuitem" onClick={() => {
+                setMenu(null);
+                if (target.threadId) onForkThread(target.workspaceId, target.threadId);
+              }}>Fork</button>
+            )}
             {(["current", "others", "all"] as const).map((mode, index) => (
               <button key={mode} type="button" role="menuitem"
                 disabled={mode === "current" ? target.kind === "workspace" :

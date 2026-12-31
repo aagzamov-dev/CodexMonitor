@@ -33,6 +33,7 @@ type UseMainAppLayoutSurfacesArgs = {
     | "gitDiffIgnoreWhitespaceChanges"
   >;
   projectSelector?: MainHeaderProps["projectSelector"];
+  onForkThread?: SidebarProps["onForkThread"];
   onForkChat?: () => void;
   onSelectFollowUpBehavior?: (mode: AppSettings["followUpMessageBehavior"]) => void;
   machineSelector: SidebarProps["machineSelector"];
@@ -318,6 +319,7 @@ function buildPrimarySurface({
   handleAddCloneAgent,
   handleOpenThreadLink,
   projectSelector,
+  onForkThread,
   onForkChat,
   onSelectFollowUpBehavior,
   handleSelectOpenAppId,
@@ -447,6 +449,7 @@ function buildPrimarySurface({
       isThreadPinned: threadPinning.isThreadPinned,
       getPinTimestamp: threadPinning.getPinTimestamp,
       getThreadArgsBadge: threadPinning.getThreadArgsBadge,
+      onForkThread,
       onRenameThread: sidebarHandlers.onRenameThread,
       onDeleteWorkspace: sidebarHandlers.onDeleteWorkspace,
       onDeleteWorktree: sidebarHandlers.onDeleteWorktree,
@@ -1088,6 +1091,7 @@ export function useMainAppLayoutSurfaces({
   handleAddCloneAgent,
   handleOpenThreadLink,
   projectSelector,
+  onForkThread,
   onForkChat,
   onSelectFollowUpBehavior,
   handleSelectOpenAppId,
@@ -1265,6 +1269,7 @@ export function useMainAppLayoutSurfaces({
     handleAddCloneAgent,
     handleOpenThreadLink,
     projectSelector,
+    onForkThread,
     onForkChat,
     onSelectFollowUpBehavior,
     handleSelectOpenAppId,
