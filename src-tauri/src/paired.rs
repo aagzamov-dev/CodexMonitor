@@ -40,6 +40,7 @@ pub(crate) struct PairedSessions {
     authorization: Mutex<()>,
     resolve: Mutex<()>,
     creating_window: Mutex<()>,
+    transfers: files::Transfers,
     profiles: Mutex<HashMap<String, RemoteProfile>>,
 }
 
@@ -185,6 +186,7 @@ pub(crate) async fn paired_window(
                 tauri::async_runtime::spawn(async move {
                     let sessions = handle.state::<PairedSessions>();
                     sessions.profiles.lock().await.remove(&id);
+                    sessions.transfers.remove(&id).await;
                     close_host(&sessions, &id).await;
                 });
             }
@@ -327,6 +329,7 @@ async fn window_client(state: &PairedSessions, label: &str, environment_id: &str
 }
 
 mod git;
+pub(crate) mod files;
 #[tauri::command]
 pub(crate) async fn paired_git(
     window: tauri::WebviewWindow,

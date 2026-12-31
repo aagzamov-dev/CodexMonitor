@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
 import Copy from "lucide-react/dist/esm/icons/copy";
 import CircleAlert from "lucide-react/dist/esm/icons/circle-alert";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Element } from "hast";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   describeFileTarget,
@@ -16,6 +17,8 @@ import {
   toFileLink,
 } from "../utils/messageFileLinks";
 import type { ParsedFileLocation } from "../../../utils/fileLinks";
+import { remoteFileTarget } from "@services/pairedFiles";
+import { RemoteFileLink, RemoteImage, SaveFile } from "./RemoteMessageFile";
 
 type MarkdownProps = {
   value: string;
@@ -475,6 +478,25 @@ function PreBlock({ node, children, copyUseModifier }: PreProps) {
   );
 }
 
+// Keep image identity stable as the assistant streams more Markdown.
+const MarkdownWorkspace = createContext<string | null>(null);
+const InsideLink = createContext(false);
+
+function hasRemoteImage(node: Element, workspace: string | null): boolean {
+  if (node.tagName === "img") {
+    return Boolean(remoteFileTarget(String(node.properties.src ?? ""), workspace));
+  }
+  return node.children.some(child => child.type === "element" && hasRemoteImage(child, workspace));
+}
+
+function MarkdownImage({ src, alt, title }: React.ComponentProps<"img">) {
+  const workspacePath = useContext(MarkdownWorkspace);
+  const file = typeof src === "string" ? remoteFileTarget(src, workspacePath) : null;
+  if (!file) return <img src={src} alt={alt} title={title} />;
+  if (!file.image) return <SaveFile file={file}>{alt || file.name}</SaveFile>;
+  return <RemoteImage key={file.path} file={file} alt={alt || file.name} />;
+}
+
 export function Markdown({
   value,
   className,
@@ -523,9 +545,30 @@ export function Markdown({
     resolvedHrefFilePathCache.set(url, resolvedPath);
     return resolvedPath;
   };
+  const renderFileReference = (path: ParsedFileLocation, href: string) => {
+    const reference = (
+      <FileReferenceLink
+        href={href}
+        rawPath={path}
+        showFilePath={showFilePath}
+        workspacePath={workspacePath}
+        onClick={handleFileLinkClick}
+        onContextMenu={handleFileLinkContextMenu}
+      />
+    );
+    const file = path.line === null
+      ? remoteFileTarget(encodeURIComponent(path.path), workspacePath)
+      : null;
+    return file ? <RemoteFileLink file={file} label={file.name}>{reference}</RemoteFileLink> : reference;
+  };
   const components: Components = {
+    img: MarkdownImage,
     table: MarkdownTable,
-    a: ({ href, children }) => {
+    a: ({ href, children: label, node }) => {
+      // An image already has its own controls. Inline code inside a label
+      // belongs to the surrounding link and must not create another button.
+      const children = <InsideLink.Provider value>{label}</InsideLink.Provider>;
+      if (node && hasRemoteImage(node, workspacePath)) return children;
       const url = (href ?? "").trim();
       const threadId = url.startsWith("thread://")
         ? url.slice("thread://".length).trim()
@@ -561,18 +604,10 @@ export function Markdown({
             </a>
           );
         }
-        return (
-          <FileReferenceLink
-            href={href ?? toFileLink(path)}
-            rawPath={path}
-            showFilePath={showFilePath}
-            workspacePath={workspacePath}
-            onClick={handleFileLinkClick}
-            onContextMenu={handleFileLinkContextMenu}
-          />
-        );
+        return renderFileReference(path, href ?? toFileLink(path));
       }
       const hrefFilePath = resolveHrefFilePath(url);
+      const file = hrefFilePath?.line == null ? remoteFileTarget(url, workspacePath) : null;
       if (hrefFilePath) {
         const formattedHrefFilePath = formatParsedFileLocation(hrefFilePath);
         const clickHandler = (event: React.MouseEvent) =>
@@ -580,7 +615,7 @@ export function Markdown({
         const contextMenuHandler = onOpenFileLinkMenu
           ? (event: React.MouseEvent) => handleFileLinkContextMenu(event, hrefFilePath)
           : undefined;
-        return (
+        const reference = (
           <a
             href={href ?? toFileLink(hrefFilePath)}
             title={formattedHrefFilePath}
@@ -590,6 +625,10 @@ export function Markdown({
             {children}
           </a>
         );
+        return file ? <RemoteFileLink file={file} label={children}>{reference}</RemoteFileLink> : reference;
+      }
+      if (file) {
+        return <SaveFile file={file}>{children}</SaveFile>;
       }
       const isExternal =
         url.startsWith("http://") ||
@@ -620,8 +659,8 @@ export function Markdown({
         </a>
       );
     },
-    code: ({ className: codeClassName, children }) => {
-      if (codeClassName) {
+    code: function InlineCode({ className: codeClassName, children }) {
+      if (useContext(InsideLink) || codeClassName) {
         return <code className={codeClassName}>{children}</code>;
       }
       const text = String(children ?? "").trim();
@@ -629,17 +668,7 @@ export function Markdown({
       if (!fileTarget) {
         return <code>{children}</code>;
       }
-      const href = toFileLink(fileTarget);
-      return (
-        <FileReferenceLink
-          href={href}
-          rawPath={fileTarget}
-          showFilePath={showFilePath}
-          workspacePath={workspacePath}
-          onClick={handleFileLinkClick}
-          onContextMenu={handleFileLinkContextMenu}
-        />
-      );
+      return renderFileReference(fileTarget, toFileLink(fileTarget));
     },
   };
 
@@ -653,36 +682,38 @@ export function Markdown({
 
   return (
     <div className={className}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkFileLinks]}
-        urlTransform={(url) => {
-          const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url);
-          // Keep file-like hrefs intact before scheme sanitization runs, otherwise
-          // Windows absolute paths such as C:/repo/file.ts look like unknown schemes.
-          if (resolveHrefFilePath(url)) {
-            return url;
-          }
-          if (
-            isFileLinkUrl(url) ||
-            url.startsWith("http://") ||
-            url.startsWith("https://") ||
-            url.startsWith("mailto:") ||
-            url.startsWith("#") ||
-            url.startsWith("/") ||
-            url.startsWith("./") ||
-            url.startsWith("../")
-          ) {
-            return url;
-          }
-          if (!hasScheme) {
-            return url;
-          }
-          return "";
-        }}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
+      <MarkdownWorkspace.Provider value={workspacePath}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkFileLinks]}
+          urlTransform={(url) => {
+            const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url);
+            // Keep file-like hrefs intact before scheme sanitization runs, otherwise
+            // Windows absolute paths such as C:/repo/file.ts look like unknown schemes.
+            if (resolveHrefFilePath(url)) {
+              return url;
+            }
+            if (
+              isFileLinkUrl(url) ||
+              url.startsWith("http://") ||
+              url.startsWith("https://") ||
+              url.startsWith("mailto:") ||
+              url.startsWith("#") ||
+              url.startsWith("/") ||
+              url.startsWith("./") ||
+              url.startsWith("../")
+            ) {
+              return url;
+            }
+            if (!hasScheme) {
+              return url;
+            }
+            return "";
+          }}
+          components={components}
+        >
+          {content}
+        </ReactMarkdown>
+      </MarkdownWorkspace.Provider>
     </div>
   );
 }

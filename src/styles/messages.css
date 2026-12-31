@@ -1415,3 +1415,96 @@
   color: var(--message-link-color);
   font-size: 0.97em;
 }
+
+.remote-image {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  vertical-align: top;
+  gap: 4px;
+}
+
+.remote-image-open {
+  display: block;
+  padding: 0;
+  max-width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: zoom-in;
+  transform: none;
+  box-shadow: none;
+}
+
+.remote-image-open img {
+  display: block;
+  max-width: min(100%, 640px);
+  max-height: min(52vh, 480px);
+  border-radius: inherit;
+  object-fit: contain;
+}
+
+.remote-image-placeholder,
+.remote-file-link,
+.remote-file-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.remote-file-actions,
+.remote-image-placeholder {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-file-actions button.ghost,
+.remote-image-placeholder button.ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+  transform: none;
+}
+
+.remote-file-link > .remote-file-actions,
+.markdown > p > .remote-file-actions {
+  color: var(--message-link-color);
+  font-size: inherit;
+}
+
+.remote-file-actions button.ghost:hover,
+.remote-image-placeholder button.ghost:hover {
+  background: var(--surface-control);
+  color: var(--text-stronger);
+}
+
+.remote-file-actions [role="alert"] {
+  color: var(--status-error);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.message-image-lightbox-content > .remote-file-actions {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--surface-card-strong);
+  color: var(--text-strong);
+}

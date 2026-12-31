@@ -202,6 +202,8 @@ pub fn run_since(started: std::time::SystemTime) {
             paired::paired_hosts,
             paired::paired_pair,
             paired::paired_git,
+            paired::files::paired_file,
+            paired::files::cancel_paired_file,
             paired::paired_window,
             paired::paired_return,
             paired::paired_open,

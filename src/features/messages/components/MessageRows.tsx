@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { ImageLightbox } from "./ImageLightbox";
 import Brain from "lucide-react/dist/esm/icons/brain";
 import Check from "lucide-react/dist/esm/icons/check";
 import Copy from "lucide-react/dist/esm/icons/copy";
@@ -16,7 +16,6 @@ import Search from "lucide-react/dist/esm/icons/search";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
 import Users from "lucide-react/dist/esm/icons/users";
 import Wrench from "lucide-react/dist/esm/icons/wrench";
-import X from "lucide-react/dist/esm/icons/x";
 import { exportMarkdownFile } from "@services/tauri";
 import { pushErrorToast } from "@services/toasts";
 import { useMenuController } from "@app/hooks/useMenuController";
@@ -134,67 +133,6 @@ const MessageImageGrid = memo(function MessageImageGrid({
         </button>
       ))}
     </div>
-  );
-});
-
-const ImageLightbox = memo(function ImageLightbox({
-  images,
-  activeIndex,
-  onClose,
-}: {
-  images: MessageImage[];
-  activeIndex: number;
-  onClose: () => void;
-}) {
-  const activeImage = images[activeIndex];
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, []);
-
-  if (!activeImage) {
-    return null;
-  }
-
-  return createPortal(
-    <div
-      className="message-image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div
-        className="message-image-lightbox-content"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="message-image-lightbox-close"
-          onClick={onClose}
-          aria-label="Close image preview"
-        >
-          <X size={16} aria-hidden />
-        </button>
-        <img src={activeImage.src} alt={activeImage.label} />
-      </div>
-    </div>,
-    document.body,
   );
 });
 
@@ -599,10 +537,9 @@ export const MessageRow = memo(function MessageRow({
             onOpenThreadLink={onOpenThreadLink}
           />
         )}
-        {lightboxIndex !== null && imageItems.length > 0 && (
+        {lightboxIndex !== null && imageItems[lightboxIndex] && (
           <ImageLightbox
-            images={imageItems}
-            activeIndex={lightboxIndex}
+            image={imageItems[lightboxIndex]}
             onClose={() => setLightboxIndex(null)}
           />
         )}
