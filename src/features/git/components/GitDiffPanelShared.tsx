@@ -1,3 +1,5 @@
+import Folder from "lucide-react/dist/esm/icons/folder";
+import { getFileTypeIconUrl } from "@/utils/fileTypeIcons";
 import { fileRows, type TreeRow } from "./gitFileTree";
 import ListTree from "lucide-react/dist/esm/icons/list-tree";
 import List from "lucide-react/dist/esm/icons/list";
@@ -51,7 +53,7 @@ export function CommitButton({
 }: CommitButtonProps) {
   const hasMessage = commitMessage.trim().length > 0;
   const hasChanges = hasStagedFiles || hasUnstagedFiles;
-  const canCommit = hasMessage && hasChanges && !commitLoading;
+  const canCommit = Boolean(onCommit) && hasMessage && hasChanges && !commitLoading;
 
   const handleCommit = () => {
     if (canCommit) {
@@ -64,6 +66,7 @@ export function CommitButton({
       <button
         type="button"
         className="commit-button"
+        aria-label={commitLoading ? "Committing..." : "Commit"}
         onClick={handleCommit}
         disabled={!canCommit}
         title={
@@ -93,7 +96,6 @@ export function CommitButton({
             <path d="M20 6 9 17l-5-5" />
           </svg>
         )}
-        <span>{commitLoading ? "Committing..." : "Commit"}</span>
       </button>
     </div>
   );
@@ -180,6 +182,7 @@ function DiffFileRow({
     <div
       className={`diff-row ${isActive ? "active" : ""} ${isSelected ? "selected" : ""}`}
       role="button"
+      title={file.isBinary ? file.path + " · Binary" : `${file.path} · +${file.additions} / −${file.deletions}`}
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(event) => {
@@ -190,9 +193,7 @@ function DiffFileRow({
       }}
       onContextMenu={onContextMenu}
     >
-      <span className={`diff-icon ${statusClass}`} aria-hidden>
-        {statusSymbol}
-      </span>
+      <img className="git-file-type" src={getFileTypeIconUrl(file.path)} alt="" />
       <div className="diff-file">
         <div className="diff-path">
           <span className="diff-name">
@@ -203,6 +204,7 @@ function DiffFileRow({
         {dir && <div className="diff-dir">{dir}</div>}
       </div>
       <div className="diff-row-meta">
+        <span className={`diff-icon ${statusClass}`} title={file.status}>{statusSymbol}</span>
         {file.isBinary ? <span className="diff-counts-inline">Binary</span> : <span className="diff-counts-inline" aria-label={`+${file.additions} -${file.deletions}`}>
           <span className="diff-add">+{file.additions}</span>
           <span className="diff-sep">/</span>
@@ -261,6 +263,8 @@ function DiffFileRow({
 }
 
 type DiffSectionProps = {
+  tree: boolean;
+  onToggleLayout: () => void;
   title: string;
   files: DiffFile[];
   section: "staged" | "unstaged";
@@ -291,11 +295,12 @@ type DiffSectionProps = {
   ) => void;
 };
 
-const ROW_HEIGHT = 48;
+
 const OVERSCAN = 10;
 
 // Both sections share the panel scroller. A section can move when its sibling collapses.
-function WindowedFiles<T extends {path:string}>({ files, children }: {
+function WindowedFiles<T extends {path:string}>({ files, children, rowHeight }: {
+  rowHeight: number;
   files: T[];
   children: (file: T) => ReactNode;
 }) {
@@ -308,8 +313,8 @@ function WindowedFiles<T extends {path:string}>({ files, children }: {
     const update = () => {
       const viewport = panel.getBoundingClientRect();
       const top = rows.getBoundingClientRect().top;
-      const start = Math.max(0, Math.floor((viewport.top - top) / ROW_HEIGHT) - OVERSCAN);
-      const end = Math.max(0, Math.ceil((viewport.bottom - top) / ROW_HEIGHT) + OVERSCAN);
+      const start = Math.max(0, Math.floor((viewport.top - top) / rowHeight) - OVERSCAN);
+      const end = Math.max(0, Math.ceil((viewport.bottom - top) / rowHeight) + OVERSCAN);
       setRange(prev => prev.start === start && prev.end === end ? prev : { start, end });
     };
     update();
@@ -321,13 +326,13 @@ function WindowedFiles<T extends {path:string}>({ files, children }: {
       panel.removeEventListener("scroll", update);
       observer?.disconnect();
     };
-  }, [files]);
+  }, [files, rowHeight]);
 
   return (
-    <div ref={ref} className="diff-section-list diff-section-window" style={{ height: files.length * ROW_HEIGHT }}>
-      <div style={{ transform: `translateY(${Math.min(range.start, files.length) * ROW_HEIGHT}px)` }}>
+    <div ref={ref} className="diff-section-list diff-section-window" style={{ height: files.length * rowHeight }}>
+      <div style={{ transform: `translateY(${Math.min(range.start, files.length) * rowHeight}px)` }}>
         {files.slice(range.start, range.end).map(file => (
-          <div key={file.path} style={{ height: ROW_HEIGHT }}>{children(file)}</div>
+          <div key={file.path} style={{ height: rowHeight }}>{children(file)}</div>
         ))}
       </div>
     </div>
@@ -335,6 +340,8 @@ function WindowedFiles<T extends {path:string}>({ files, children }: {
 }
 
 export function DiffSection({
+  tree,
+  onToggleLayout,
   title,
   files,
   section,
@@ -357,7 +364,15 @@ export function DiffSection({
   onShowFileMenu,
 }: DiffSectionProps) {
   const [expanded, setExpanded] = useState(true);
-  const [tree, setTree] = useState(false);
+  const totals = useMemo(() => {
+    let additions = 0;
+    let deletions = 0;
+    for (const file of files) {
+      additions += file.additions;
+      deletions += file.deletions;
+    }
+    return { additions, deletions };
+  }, [files]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const rows = useMemo(() => tree && expanded ? fileRows(files,folded) : null, [tree,expanded,files,folded]);
 
@@ -406,7 +421,7 @@ export function DiffSection({
             else next.add(path);
             return next;
           })}>
-          <ChevronRight size={13} aria-hidden /> <span>{path.slice(0,-1).split("/").pop()}</span>
+          <ChevronRight size={13} aria-hidden /><Folder size={14} aria-hidden /> <span>{path.slice(0,-1).split("/").pop()}</span>
         </button>
       )}
     </div>
@@ -426,8 +441,12 @@ export function DiffSection({
           <span className="diff-section-label">{title}</span>
           <span className="diff-section-count">{files.length}</span>
         </button>
+        <span className="git-change-totals" aria-label={`${totals.additions} additions, ${totals.deletions} deletions`}>
+          <span className="diff-add">+{totals.additions}</span>
+          <span className="diff-del">−{totals.deletions}</span>
+        </span>
         <button type="button" className="diff-row-action" aria-label={tree ? "Show as list" : "Show as tree"}
-          title={tree ? "Show as list" : "Show as tree"} onClick={()=>setTree(!tree)}>
+          title={tree ? "Show as list" : "Show as tree"} onClick={onToggleLayout}>
           {tree ? <List size={14} /> : <ListTree size={14} />}
         </button>
         {showSectionActions && (
@@ -514,10 +533,10 @@ export function DiffSection({
           </div>
         )}
       </div>
-      {rows && (rows.length > 150 ? <WindowedFiles files={rows}>{renderTree}</WindowedFiles>
+      {rows && (rows.length > 150 ? <WindowedFiles files={rows} rowHeight={26}>{renderTree}</WindowedFiles>
         : <div className="diff-section-list">{rows.map(renderTree)}</div>)}
       {expanded && !tree && (files.length > 150 ? (
-        <WindowedFiles files={files}>{renderFile}</WindowedFiles>
+        <WindowedFiles files={files} rowHeight={44}>{renderFile}</WindowedFiles>
       ) : (
         <div className="diff-section-list">{files.map(renderFile)}</div>
       ))}

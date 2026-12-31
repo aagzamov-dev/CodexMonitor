@@ -1,4 +1,3 @@
-import { ChatRepositories } from "./ChatRepositories";
 import type { GitHubIssue, GitHubPullRequest, GitLogEntry } from "../../../types";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Menu, MenuItem } from "@tauri-apps/api/menu";
@@ -19,14 +18,12 @@ import {
   isAbsolutePath as isAbsolutePathForPlatform,
 } from "../../../utils/platformPaths";
 import {
-  GitBranchRow,
   GitDiffModeContent,
   GitIssuesModeContent,
   GitLogModeContent,
   GitPerFileModeContent,
   GitPanelModeStatus,
   GitPullRequestsModeContent,
-  GitRootCurrentPath,
 } from "./GitDiffPanelModeContent";
 import {
   SidebarError,
@@ -540,7 +537,9 @@ export function GitDiffPanel({
     : logEntries.length
       ? `${logEntries.length} commit${logEntries.length === 1 ? "" : "s"}`
       : "No commits";
-  const logSyncLabel = logUpstream ? `↑${logAhead} ↓${logBehind}` : "No upstream configured";
+  const logSyncLabel = logUpstream
+    ? [logAhead > 0 && `↑${logAhead}`, logBehind > 0 && `↓${logBehind}`].filter(Boolean).join(" ") || "Up to date"
+    : "No upstream configured";
   const logUpstreamLabel = logUpstream ? `Upstream ${logUpstream}` : "";
   const showAheadSection = Boolean(logUpstream && logAhead > 0);
   const showBehindSection = Boolean(logUpstream && logBehind > 0);
@@ -571,7 +570,8 @@ export function GitDiffPanel({
   const showApplyWorktree = mode === "diff" && Boolean(onApplyWorktreeChanges) && hasAnyChanges;
   const canGenerateCommitMessage = hasAnyChanges;
   const showGenerateCommitMessage = mode === "diff" && Boolean(onCommit || onGenerateCommitMessage) && hasAnyChanges;
-  const commitsBehind = logBehind;
+  const publishBranch = allowPublish && !logError && !logUpstream && logEntries.length > 0 &&
+    Boolean(branchName && branchName !== "unknown" && !branchName.startsWith("HEAD "));
 
   const sidebarErrorCandidates = useMemo(() => {
     const options: Array<{
@@ -650,6 +650,7 @@ export function GitDiffPanel({
 
   return (
     <PanelShell
+      className="git-changes-panel"
       filePanelMode={filePanelMode}
       onFilePanelModeChange={onFilePanelModeChange}
       headerClassName="git-panel-header"
@@ -675,8 +676,26 @@ export function GitDiffPanel({
         </div>
       }
     >
-      {repository?.targets && <ChatRepositories key={repository.targets.chatKey} targets={repository.targets} branch={branchName} />}
-      {!missingRepo && (
+      {repository && (
+        <GitRepositorySections
+          key={repository.targets?.chatKey ?? workspaceId}
+          {...repository}
+          branchName={branchName ?? ""}
+          unavailable={Boolean(error)}
+          onFetch={onFetch}
+          fetchLoading={fetchLoading}
+          onPull={onPull}
+          pullLoading={pullLoading}
+          onPush={onPush}
+          pushLoading={pushLoading}
+          onSync={_onSync}
+          syncLoading={_syncLoading}
+          publishBranch={publishBranch}
+          ahead={commitsAhead}
+          behind={logBehind}
+        />
+      )}
+      {!missingRepo && (!repository || mode !== "diff") && (
         <div className="git-panel-overview">
           <div className="git-panel-overview-status">
             <GitPanelModeStatus
@@ -692,29 +711,11 @@ export function GitDiffPanel({
               pullRequestsTotal={pullRequestsTotal}
             />
           </div>
-
-          <GitBranchRow
-            mode={mode}
-            branchName={branchName}
-            onFetch={onFetch}
-            fetchLoading={fetchLoading}
-          />
-
-          <GitRootCurrentPath
-            mode={mode}
-            hasGitRoot={hasGitRoot}
-            gitRoot={gitRoot}
-            onScanGitRoots={onScanGitRoots}
-            gitRootScanLoading={gitRootScanLoading}
-          />
         </div>
       )}
 
       {viewMode === "diff" ? (
         <GitDiffModeContent
-          references={repository && !error && branchName ? (
-            <GitRepositorySections key={workspaceId} {...repository} branchName={branchName} />
-          ) : null}
           error={error}
           showGitRootPanel={showGitRootPanel}
           onScanGitRoots={onScanGitRoots}
@@ -746,16 +747,6 @@ export function GitDiffPanel({
           unstagedFiles={unstagedFiles}
           commitLoading={commitLoading}
           onCommit={onCommit}
-          publishBranch={allowPublish && !logError && !logUpstream && logEntries.length > 0 &&
-            Boolean(branchName && branchName !== "unknown" && !branchName.startsWith("HEAD "))}
-          commitsAhead={commitsAhead}
-          commitsBehind={commitsBehind}
-          onPull={onPull}
-          pullLoading={pullLoading}
-          onPush={onPush}
-          pushLoading={pushLoading}
-          onSync={_onSync}
-          syncLoading={_syncLoading}
           onStageAllChanges={onStageAllChanges}
           onStageFile={onStageFile}
           onUnstageAllChanges={onUnstageAllChanges}

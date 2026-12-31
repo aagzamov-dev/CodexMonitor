@@ -753,6 +753,11 @@ function buildGitSurface({
         branches: gitState.branches,
         worktrees: gitState.gitWorktrees,
         onRefresh: gitState.refreshBranches,
+        onRefreshStatus: () => {
+          gitState.refreshGitStatus();
+          gitState.refreshGitLog();
+        },
+        onCreateBranch: activeWorkspace.kind !== "worktree" ? gitState.handleCreateBranch : undefined,
         onCheckout: activeWorkspace.kind !== "worktree" ? gitState.handleCheckoutBranch : undefined,
         onAddWorktree: activeWorkspace.kind !== "worktree" && !gitState.activeGitRoot
           ? () => handleAddWorktreeAgent(activeWorkspace)

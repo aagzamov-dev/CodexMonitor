@@ -1,0 +1,150 @@
+.git-toolbar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex-shrink: 0;
+  container-type: inline-size;
+}
+
+.git-toolbar > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 26px;
+  min-width: 24px;
+  padding: 0 5px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.git-toolbar > button:is(:hover, :focus-visible, [aria-expanded="true"]):enabled {
+  background: var(--surface-control-hover);
+  color: var(--text-strong);
+  transform: none;
+}
+
+.git-toolbar > .git-toolbar-project,
+.git-toolbar > .git-toolbar-branch {
+  min-width: 0;
+  flex: 1 1 0;
+  justify-content: flex-start;
+  color: var(--text-strong);
+}
+
+.git-toolbar > .git-toolbar-project {
+  flex-grow: 1.35;
+  padding-left: 2px;
+  font-weight: 600;
+}
+
+.git-toolbar > button svg {
+  flex-shrink: 0;
+}
+
+.git-toolbar > button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-toolbar-counts {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.git-toolbar-menu {
+  position: absolute;
+  top: calc(100% + 3px);
+  right: 0;
+  width: min(100%, 236px);
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+}
+
+.git-toolbar-menu.is-repositories {
+  left: 0;
+  width: 100%;
+}
+
+.git-toolbar-menu .ds-popover-item {
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+
+.git-toolbar-menu .ds-popover-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-toolbar-menu .is-active:disabled {
+  opacity: 1;
+}
+
+.git-toolbar-menu hr {
+  border: 0;
+  border-top: 1px solid var(--border-muted);
+  margin: 4px;
+}
+
+.git-toolbar-menu form {
+  display: flex;
+  align-items: center;
+}
+
+.git-toolbar-menu input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-muted);
+  background: var(--surface-control);
+  color: var(--text-strong);
+  border-radius: 5px;
+  margin-bottom: 4px;
+}
+
+.git-toolbar-menu small {
+  color: var(--text-faint);
+  padding-inline: 6px;
+  font-size: 11px;
+}
+
+.git-toolbar-menu [role="alert"] {
+  color: var(--status-error);
+  font-size: 12px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+.git-toolbar-refs {
+  flex-shrink: 0;
+  max-height: min(25vh, 192px);
+  overflow-y: auto;
+}
+
+@container (max-width: 255px) {
+  .git-toolbar > .git-toolbar-project svg:first-child,
+  .git-toolbar > .git-toolbar-branch svg:first-child {
+    display: none;
+  }
+}

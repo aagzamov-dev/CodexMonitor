@@ -171,7 +171,8 @@ describe("GitDiffPanel", () => {
     expect(panel.getByRole("button", { name: "Checked out in linked" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(panel.getByRole("button", { name: "Check out feature" }));
     await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature"));
-    fireEvent.click(panel.getByRole("button", { name: "Worktrees" }));
+    fireEvent.click(panel.getByRole("button", { name: "Repository actions" }));
+    fireEvent.click(panel.getByRole("button", { name: "Switch worktree…" }));
     fireEvent.click(panel.getByRole("button", { name: "Open worktree linked" }));
     expect(open).toHaveBeenCalledWith("/code/linked");
   });
@@ -182,7 +183,7 @@ describe("GitDiffPanel", () => {
         branches: [], worktrees: [], onRefresh: vi.fn(), onOpenWorktree: vi.fn(),
       }} />,
     );
-    expect(within(container).getByRole("button", { name: "Worktrees" })).toBeTruthy();
+    expect(within(container).getByRole("button", { name: "Repository actions" })).toBeTruthy();
   });
 
   it("keeps unexpected Git errors visible", () => {
@@ -441,16 +442,22 @@ describe("GitDiffPanel", () => {
 
 });
 
-it("offers first push without inventing outgoing commits and hides it when tracking", () => {
+it("offers first push without inventing outgoing commits and hides it when tracking", async () => {
   const onPush = vi.fn();
-  const props = { ...baseProps, onPush, allowPublish: true, logEntries: [
+  const props = { ...baseProps, onPush, repository: {
+    branches: [], worktrees: [], onRefresh: vi.fn(), onOpenWorktree: vi.fn(),
+  }, allowPublish: true, logEntries: [
     { sha: "abc", author: "test", timestamp: 1, summary: "base" },
   ] };
   const view = render(<GitDiffPanel {...props} />);
+  fireEvent.click(within(view.container).getByRole("button", { name: "Branches" }));
   fireEvent.click(within(view.container).getByRole("button", { name: "Publish branch" }));
+  await waitFor(() => expect(within(view.container).queryByRole("dialog")).toBeNull());
   expect(onPush).toHaveBeenCalledTimes(1);
   view.rerender(<GitDiffPanel {...props} logUpstream="origin/main" />);
+  fireEvent.click(within(view.container).getByRole("button", { name: "Branches" }));
   expect(within(view.container).queryByText("Publish branch")).toBeNull();
+  expect(within(view.container).getByRole("button", { name: "Push" })).toBeTruthy();
 });
 
 it("collapses folder rows and keeps file actions scoped to the full path in tree mode", () => {
@@ -458,10 +465,28 @@ it("collapses folder rows and keeps file actions scoped to the full path in tree
   const {container} = render(<GitDiffPanel {...baseProps} onStageFile={onStageFile}
     unstagedFiles={[{path:"src/lib/file.ts",status:"M",additions:1,deletions:0}]} />);
   const panel = within(container);
-  fireEvent.click(panel.getByRole("button",{name:"Show as tree"}));
+
   fireEvent.click(panel.getByRole("button",{name:"src"}));
   expect(panel.queryByRole("button",{name:"lib"})).toBeNull();
   fireEvent.click(panel.getByRole("button",{name:"src"}));
   fireEvent.click(panel.getByRole("button",{name:/^Stage file/}));
   expect(onStageFile).toHaveBeenCalledWith("src/lib/file.ts");
+});
+
+it("keeps a compact commit field and remembers the file layout across repository changes", () => {
+  const props = {
+    ...baseProps, onCommit: vi.fn(), totalAdditions: 17, totalDeletions: 3,
+    unstagedFiles: [{path:"src/example.ts",status:"M",additions:17,deletions:3}],
+    repository: { branches: [], worktrees: [], onRefresh: vi.fn(), onOpenWorktree: vi.fn() },
+  };
+  const first = render(<GitDiffPanel {...props} />);
+  const panel = within(first.container);
+  expect(panel.getByRole("textbox", {name:"Commit message"}).getAttribute("rows")).toBe("1");
+  expect(panel.getByLabelText("17 additions, 3 deletions")).toBeTruthy();
+  expect(panel.queryByText("↑0 ↓0")).toBeNull();
+  fireEvent.click(panel.getByRole("button", {name:"Show as list"}));
+  first.unmount();
+  const next = render(<GitDiffPanel {...props} workspaceId="second" />);
+  expect(within(next.container).getByRole("button", {name:"Show as tree"})).toBeTruthy();
+  fireEvent.click(within(next.container).getByRole("button", {name:"Show as tree"}));
 });

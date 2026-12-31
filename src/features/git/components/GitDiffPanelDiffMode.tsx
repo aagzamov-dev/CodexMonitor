@@ -1,11 +1,8 @@
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   MagicSparkleIcon,
   MagicSparkleLoaderIcon,
 } from "@/features/shared/components/MagicSparkleIcon";
-import Download from "lucide-react/dist/esm/icons/download";
-import RotateCcw from "lucide-react/dist/esm/icons/rotate-ccw";
-import Upload from "lucide-react/dist/esm/icons/upload";
 import { CommitButton, DiffSection, type DiffFile } from "./GitDiffPanelShared";
 import {
   DEPTH_OPTIONS,
@@ -15,7 +12,6 @@ import {
 } from "./GitDiffPanel.utils";
 
 type GitDiffModeContentProps = {
-  references?: ReactNode;
   error: string | null | undefined;
   showGitRootPanel: boolean;
   onScanGitRoots?: () => void;
@@ -47,15 +43,6 @@ type GitDiffModeContentProps = {
   unstagedFiles: DiffFile[];
   commitLoading: boolean;
   onCommit?: () => void | Promise<void>;
-  publishBranch: boolean;
-  commitsAhead: number;
-  commitsBehind: number;
-  onPull?: () => void | Promise<void>;
-  pullLoading: boolean;
-  onPush?: () => void | Promise<void>;
-  pushLoading: boolean;
-  onSync?: () => void | Promise<void>;
-  syncLoading: boolean;
   onStageAllChanges?: () => void | Promise<void>;
   onStageFile?: (path: string) => Promise<void> | void;
   onUnstageAllChanges?: () => Promise<void> | void;
@@ -80,7 +67,6 @@ type GitDiffModeContentProps = {
 };
 
 export function GitDiffModeContent({
-  references,
   error,
   showGitRootPanel,
   onScanGitRoots,
@@ -112,15 +98,6 @@ export function GitDiffModeContent({
   unstagedFiles,
   commitLoading,
   onCommit,
-  publishBranch,
-  commitsAhead,
-  commitsBehind,
-  onPull,
-  pullLoading,
-  onPush,
-  pushLoading,
-  onSync,
-  syncLoading,
   onStageAllChanges,
   onStageFile,
   onUnstageAllChanges,
@@ -135,6 +112,36 @@ export function GitDiffModeContent({
   onShowFileMenu,
   onDiffListClick,
 }: GitDiffModeContentProps) {
+  const [tree, setTree] = useState(() => {
+    try { return localStorage.getItem("git.changes.layout") !== "list"; }
+    catch { return true; }
+  });
+  function toggleLayout() {
+    setTree(!tree);
+    try { localStorage.setItem("git.changes.layout", tree ? "list" : "tree"); }
+    catch { /* The view still works without persistent storage. */ }
+  }
+
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const fit = () => {
+      input.style.height = "auto";
+      input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      fit();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [commitMessage, showGenerateCommitMessage, error]);
+
   const normalizedGitRoot = normalizeRootPath(gitRoot);
   const missingRepo = isMissingRepo(error);
   const gitRootNotFound = isGitRootNotFound(error);
@@ -252,7 +259,6 @@ export function GitDiffModeContent({
           )}
         </div>
       )}
-      {references}
       {!missingRepo && showGenerateCommitMessage && (
         <div className="commit-message-section">
           <div className="commit-message-input-wrapper">
@@ -262,7 +268,9 @@ export function GitDiffModeContent({
               value={commitMessage}
               onChange={(event) => onCommitMessageChange?.(event.target.value)}
               disabled={commitMessageLoading}
-              rows={2}
+              ref={inputRef}
+              aria-label="Commit message"
+              rows={1}
             />
             {onGenerateCommitMessage && <button
               type="button"
@@ -296,75 +304,15 @@ export function GitDiffModeContent({
           />
         </div>
       )}
-      {!missingRepo && (publishBranch || commitsAhead > 0 || commitsBehind > 0) && !stagedFiles.length && (
-        <div className="push-section">
-          <div className="push-sync-buttons">
-            {commitsBehind > 0 && (
-              <button
-                type="button"
-                className="push-button-secondary"
-                onClick={() => void onPull?.()}
-                disabled={!onPull || pullLoading || syncLoading}
-                title={`Pull ${commitsBehind} commit${commitsBehind > 1 ? "s" : ""}`}
-              >
-                {pullLoading ? (
-                  <span className="commit-button-spinner" aria-hidden />
-                ) : (
-                  <Download size={14} aria-hidden />
-                )}
-                <span>{pullLoading ? "Pulling..." : "Pull"}</span>
-                <span className="push-count">{commitsBehind}</span>
-              </button>
-            )}
-            {(publishBranch || commitsAhead > 0) && (
-              <button
-                type="button"
-                className="push-button"
-                onClick={() => void onPush?.()}
-                disabled={!onPush || pushLoading || commitsBehind > 0 || pullLoading}
-                title={
-                  publishBranch ? "Push and set upstream" : commitsBehind > 0
-                    ? "Remote is ahead. Pull first."
-                    : `Push ${commitsAhead} commit${commitsAhead > 1 ? "s" : ""}`
-                }
-              >
-                {pushLoading ? (
-                  <span className="commit-button-spinner" aria-hidden />
-                ) : (
-                  <Upload size={14} aria-hidden />
-                )}
-                <span>{publishBranch ? "Publish branch" : "Push"}</span>
-                {!publishBranch && <span className="push-count">{commitsAhead}</span>}
-              </button>
-            )}
-          </div>
-          {onSync && commitsAhead > 0 && commitsBehind > 0 && (
-            <button
-              type="button"
-              className="push-button-secondary"
-              onClick={() => void onSync?.()}
-              disabled={!onSync || syncLoading || pullLoading}
-              title="Pull latest changes and push your local commits"
-            >
-              {syncLoading ? (
-                <span className="commit-button-spinner" aria-hidden />
-              ) : (
-                <RotateCcw size={14} aria-hidden />
-              )}
-              <span>{syncLoading ? "Syncing..." : "Sync (pull then push)"}</span>
-            </button>
-          )}
-        </div>
+      {!error && !stagedFiles.length && !unstagedFiles.length && (
+        <div className="diff-empty">No changes detected.</div>
       )}
-      {!error &&
-        !stagedFiles.length &&
-        !unstagedFiles.length &&
-        !publishBranch && commitsAhead === 0 &&
-        commitsBehind === 0 && <div className="diff-empty">No changes detected.</div>}
       {!missingRepo && (stagedFiles.length > 0 || unstagedFiles.length > 0) && (
         <>
           {stagedFiles.length > 0 && (
             <DiffSection
+              tree={tree}
+              onToggleLayout={toggleLayout}
               title="Staged Changes"
               files={stagedFiles}
               section="staged"
@@ -386,6 +334,8 @@ export function GitDiffModeContent({
           )}
           {unstagedFiles.length > 0 && (
             <DiffSection
+              tree={tree}
+              onToggleLayout={toggleLayout}
               title="Changes"
               files={unstagedFiles}
               section="unstaged"

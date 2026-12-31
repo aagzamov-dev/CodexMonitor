@@ -84,11 +84,11 @@ export function getFileName(value: string) {
 export function getStatusSymbol(status: string) {
   switch (status) {
     case "A":
-      return "+";
+      return "A";
     case "M":
       return "M";
     case "D":
-      return "-";
+      return "D";
     case "R":
       return "R";
     case "T":

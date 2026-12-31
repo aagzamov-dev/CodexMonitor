@@ -317,3 +317,16 @@ it.each([false, true])("loads the compact chat branch once with tablet=%s", (isT
   expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, false);
   unmount();
 });
+
+it("loads a selected chat repository once when panel interaction precedes window focus", () => {
+  const selected = { ...workspace, id: 'monitor-git:["project","/repo"]' };
+  const props = makeProps({ activeWorkspace: selected, isWindowFocused: false });
+  const { rerender, unmount } = renderHook(
+    options => useGitPanelController(options), { initialProps: props },
+  );
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(selected, "once");
+  expect(useGitLogMock).toHaveBeenLastCalledWith(selected, false);
+  rerender({ ...props, rightPanelCollapsed: true });
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(selected, false);
+  unmount();
+});

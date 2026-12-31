@@ -6,6 +6,7 @@ import type {
   WorkspaceInfo,
 } from "../../../types";
 import { pairedHost } from "@services/pairedHost";
+import { parseGitTarget } from "../../git/chatRepositories";
 import { useGitStatus } from "../../git/hooks/useGitStatus";
 import { useGitDiffs } from "../../git/hooks/useGitDiffs";
 import { useGitLog } from "../../git/hooks/useGitLog";
@@ -79,9 +80,12 @@ export function useGitPanelController({
   const diffUiVisible = isWindowFocused && (changesVisible || viewerVisible);
   const pollStatus = isWindowFocused &&
     (changesVisible || filesVisible || (viewerVisible && diffSource === "local"));
+  // The folder picker or paired webview can receive a selection before native focus returns.
+  const loadOnce = (isWindowFocused && (!isCompact || compactTab === "codex")) ||
+    (changesVisible && Boolean(parseGitTarget(activeWorkspace?.id ?? "")));
   const { status: gitStatus, refresh: refreshGitStatus } = useGitStatus(
     activeWorkspace,
-    pollStatus || (isWindowFocused && (!isCompact || compactTab === "codex") ? "once" : false),
+    pollStatus || (loadOnce ? "once" : false),
   );
   const gitStatusRefreshTimeoutRef = useRef<number | null>(null);
   const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
