@@ -137,7 +137,18 @@ export async function pairedGit(
     case "checkout_git_branch":
       return run(command === "create_git_branch" ? "create" : "checkout",
         typeof args.name === "string" ? args.name : undefined);
-    case "list_workspace_files": return (await run("files")).split("\0").filter(Boolean);
+    case "list_workspace_files": {
+      const entries = (await run("files", path)).split("\0").filter(Boolean);
+      if (!path) return entries;
+      const prefix = path + "/";
+      for (const entry of entries) {
+        const child = entry.slice(prefix.length).replace(/\/$/, "");
+        if (!entry.startsWith(prefix) || !child || child === "." || child === ".." || child.includes("/")) {
+          throw new Error("Invalid remote folder listing.");
+        }
+      }
+      return [...new Set(entries)];
+    }
     case "list_git_branches": {
       const [names, worktrees] = await Promise.all([run("branches"), run("worktrees")]);
       return pairedBranches(names, worktrees, cwd);

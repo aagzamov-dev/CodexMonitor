@@ -723,6 +723,8 @@ function buildGitSurface({
             ]),
           ],
           isLoading: composerWorkspaceState.isFilesLoading,
+          listingError: composerWorkspaceState.listingError,
+          onRetry: composerWorkspaceState.retryListing,
           filePanelMode: gitState.filePanelMode,
           onFilePanelModeChange: gitState.setFilePanelMode,
           onInsertText: composerWorkspaceState.handleInsertComposerText,

@@ -230,7 +230,7 @@ export function ComposerInput({
           ref={textareaRef}
           placeholder={
             disabled
-              ? "Review in progress. Chat will re-enable when it completes."
+              ? "Chat paused. Your draft is preserved."
               : isProcessing ? "Send a follow-up…" : "Ask Codex to do something…"
           }
           value={text}

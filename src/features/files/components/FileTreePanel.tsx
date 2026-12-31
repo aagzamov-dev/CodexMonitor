@@ -19,7 +19,9 @@ import {
   PanelMeta,
   PanelSearchField,
 } from "../../design-system/components/panel/PanelPrimitives";
-import { readWorkspaceFile } from "../../../services/tauri";
+import { pairedHost } from "../../../services/pairedHost";
+import { loadPreview, remoteFileTarget } from "../../../services/pairedFiles";
+import { getWorkspaceFiles, readWorkspaceFile } from "../../../services/tauri";
 import type { OpenAppTarget } from "../../../types";
 import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
 import { languageFromPath } from "../../../utils/syntax";
@@ -40,6 +42,8 @@ type FileTreePanelProps = {
   files: string[];
   modifiedFiles: string[];
   isLoading: boolean;
+  listingError?: string | null;
+  onRetry?: () => void;
   filePanelMode: PanelTabId;
   onFilePanelModeChange: (mode: PanelTabId) => void;
   onInsertText?: (text: string) => void;
@@ -97,14 +101,14 @@ function buildTree(entries: FileEntry[]): { nodes: FileTreeNode[]; folderPaths: 
     return node;
   };
 
-  entries.forEach(({ segments }) => {
+  entries.forEach(({ path, segments }) => {
     if (!segments.length) {
       return;
     }
     let currentMap = root;
     let currentPath = "";
     segments.forEach((segment, index) => {
-      const isFile = index === segments.length - 1;
+      const isFile = index === segments.length - 1 && !path.endsWith("/");
       const nextPath = currentPath ? `${currentPath}/${segment}` : segment;
       const node = addNode(currentMap, segment, nextPath, isFile ? "file" : "folder");
       if (!isFile) {
@@ -160,12 +164,19 @@ function isImagePath(path: string) {
   return imageExtensions.has(ext);
 }
 
-export function FileTreePanel({
+export function FileTreePanel(props: FileTreePanelProps) {
+  const key = JSON.stringify([props.workspaceId, props.workspacePath]);
+  return <WorkspaceFileTree key={key} {...props} />;
+}
+
+function WorkspaceFileTree({
   workspaceId,
   workspacePath,
   files,
   modifiedFiles,
   isLoading,
+  listingError,
+  onRetry,
   filePanelMode,
   onFilePanelModeChange,
   onInsertText,
@@ -202,14 +213,28 @@ export function FileTreePanel({
   const debouncedQuery = useDebouncedValue(query, 150);
   const normalizedQuery = debouncedQuery.trim().toLowerCase();
   const modifiedPathSet = useMemo(() => new Set(modifiedFiles), [modifiedFiles]);
+  // Ordinary paired folders carry a trailing slash and load one level on demand.
+  const [folders, setFolders] = useState<Map<string, string[]>>(new Map());
+  const [folderStatus, setFolderStatus] = useState<Map<string, string>>(new Map());
+  const lazy = useMemo(() => Boolean(pairedHost && files.some(file => file.endsWith("/"))), [files]);
+  const paths = useMemo(() => {
+    if (!lazy) return files;
+    const result = [...files];
+    for (const path of result) {
+      if (!path.endsWith("/")) continue;
+      const children = folders.get(path.slice(0, -1));
+      if (children) result.push(...children);
+    }
+    return result;
+  }, [files, folders, lazy]);
   const fileEntries = useMemo(
     () =>
-      files.map((path) => ({
+      paths.map((path) => ({
         path,
         lower: path.toLowerCase(),
         segments: path.split("/").filter(Boolean),
       })),
-    [files],
+    [paths],
   );
   const sourceEntries = useMemo(
     () =>
@@ -243,7 +268,7 @@ export function FileTreePanel({
   useEffect(() => {
     setExpandedFolders((prev) => {
       if (normalizedQuery || filterMode === "modified") {
-        return new Set(folderPaths);
+        return lazy ? new Set([...folderPaths].filter(path => folders.has(path))) : new Set(folderPaths);
       }
       const next = new Set<string>();
       prev.forEach((path) => {
@@ -251,7 +276,7 @@ export function FileTreePanel({
           next.add(path);
         }
       });
-      if (next.size === 0 && !hasManualToggle.current) {
+      if (!lazy && next.size === 0 && !hasManualToggle.current) {
         nodes.forEach((node) => {
           if (node.type === "folder") {
             next.add(node.path);
@@ -260,7 +285,7 @@ export function FileTreePanel({
       }
       return next;
     });
-  }, [filterMode, folderPaths, nodes, normalizedQuery]);
+  }, [filterMode, folderPaths, folders, lazy, nodes, normalizedQuery]);
 
   useEffect(() => {
     setPreviewPath(null);
@@ -318,7 +343,48 @@ export function FileTreePanel({
     hasManualToggle.current = true;
   };
 
+  const folderRequests = useRef(new Map<string, symbol>());
+  const loadFolder = useCallback(async (path: string) => {
+    const request = Symbol();
+    folderRequests.current.set(path, request);
+    setFolderStatus(prev => new Map(prev).set(path, "Loading…"));
+    try {
+      const children = await getWorkspaceFiles(workspaceId, path);
+      if (folderRequests.current.get(path) !== request) return;
+      setFolders(prev => new Map(prev).set(path, children));
+      setFolderStatus(prev => new Map(prev).set(path, children.length ? "" : "Empty"));
+    } catch {
+      if (folderRequests.current.get(path) !== request) return;
+      setFolderStatus(prev => new Map(prev).set(path, "Failed · reopen to retry"));
+    } finally {
+      if (folderRequests.current.get(path) === request) folderRequests.current.delete(path);
+    }
+  }, [workspaceId]);
+
+  const pendingRefresh = useRef<string[]>([]);
+  useEffect(() => {
+    if (listingError && lazy) pendingRefresh.current = [...expandedFolders];
+  }, [listingError, lazy, expandedFolders]);
+
+  useEffect(() => {
+    if (listingError || !lazy) return;
+    const pending = pendingRefresh.current;
+    pendingRefresh.current = [];
+    let cancelled = false;
+    // Revalidate one folder at a time so recovery leaves room for chat requests.
+    void (async () => {
+      for (const path of pending) {
+        if (cancelled) return;
+        await loadFolder(path);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [listingError, lazy, loadFolder]);
+
   const toggleFolder = (path: string) => {
+    if (lazy && !listingError && !expandedFolders.has(path) && !folderRequests.current.has(path)) {
+      void loadFolder(path);
+    }
     setExpandedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(path)) {
@@ -337,16 +403,18 @@ export function FileTreePanel({
     [workspacePath],
   );
 
+  const [remoteImage, setRemoteImage] = useState<string | null>(null);
   const previewImageSrc = useMemo(() => {
     if (!previewPath || previewKind !== "image") {
       return null;
     }
+    if (pairedHost) return remoteImage;
     try {
       return convertFileSrc(resolvePath(previewPath));
     } catch {
       return null;
     }
-  }, [previewPath, previewKind, resolvePath]);
+  }, [previewPath, previewKind, resolvePath, remoteImage]);
 
   const openPreview = useCallback((path: string, target: HTMLElement) => {
     const rect = target.getBoundingClientRect();
@@ -383,9 +451,34 @@ export function FileTreePanel({
       setPreviewContent("");
       setPreviewTruncated(false);
       setPreviewError(null);
+      setRemoteImage(null);
       setPreviewLoading(false);
+      if (!pairedHost) return;
+      const file = remoteFileTarget(encodeURIComponent(previewPath), workspacePath);
+      if (!file?.image) {
+        setPreviewError("Image preview unavailable.");
+        return;
+      }
+      const controller = new AbortController();
+      let url: string | undefined;
+      setPreviewLoading(true);
+      loadPreview(file, controller.signal)
+        .then(blob => {
+          if (controller.signal.aborted) return;
+          url = URL.createObjectURL(blob);
+          setRemoteImage(url);
+        })
+        .catch(reason => {
+          if (!controller.signal.aborted) {
+            setPreviewError(reason instanceof Error ? reason.message : String(reason));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setPreviewLoading(false);
+        });
       return () => {
-        cancelled = true;
+        controller.abort();
+        if (url) URL.revokeObjectURL(url);
       };
     }
     setPreviewLoading(true);
@@ -412,7 +505,7 @@ export function FileTreePanel({
     return () => {
       cancelled = true;
     };
-  }, [previewKind, previewPath, workspaceId]);
+  }, [previewKind, previewPath, workspaceId, workspacePath]);
 
   const flatNodes = useMemo(() => {
     const rows: FileTreeRowEntry[] = [];
@@ -565,12 +658,12 @@ export function FileTreePanel({
               onInsertText?.(relativePath);
             },
           }),
-          await MenuItem.new({
+          ...(pairedHost ? [] : [await MenuItem.new({
             text: revealInFileManagerLabel(),
             action: async () => {
               await revealItemInDir(resolvePath(relativePath));
             },
-          }),
+          })]),
         ],
       });
       const window = getCurrentWindow();
@@ -623,6 +716,9 @@ export function FileTreePanel({
             )}
           </span>
           <span className="file-tree-name">{node.name}</span>
+          {isFolder && isExpanded && folderStatus.get(node.path) && (
+            <small role="status">{folderStatus.get(node.path)}</small>
+          )}
         </button>
         {!isFolder && (
           <button
@@ -655,19 +751,19 @@ export function FileTreePanel({
       headerRight={
         <PanelMeta className="file-tree-meta">
           <div className="file-tree-count">
-            {visibleEntries.length
+            {listingError ? (files.length ? "Cached files" : "Files unavailable") : visibleEntries.length
               ? normalizedQuery
                 ? `${visibleEntries.length} match${visibleEntries.length === 1 ? "" : "es"}`
                 : filterMode === "modified"
                   ? `${visibleEntries.length} modified`
-                  : `${visibleEntries.length} file${visibleEntries.length === 1 ? "" : "s"}`
+                  : `${visibleEntries.length} ${lazy ? "item" : "file"}${visibleEntries.length === 1 ? "" : "s"}`
               : showLoading
                 ? "Loading files"
                 : filterMode === "modified"
                   ? "No modified"
                   : "No files"}
           </div>
-          {hasFolders ? (
+          {hasFolders && !lazy ? (
             <button
               type="button"
               className="ghost icon-button file-tree-toggle"
@@ -684,7 +780,7 @@ export function FileTreePanel({
         <PanelSearchField
           className="file-tree-search"
           inputClassName="file-tree-search-input"
-          placeholder="Filter files and folders"
+          placeholder={lazy ? "Filter loaded items" : "Filter files and folders"}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           aria-label="Filter files and folders"
@@ -708,6 +804,12 @@ export function FileTreePanel({
         />
       }
     >
+      {listingError && (
+        <div role="status" className="file-tree-notice">
+          <span>{listingError}</span>
+          {onRetry && <button className="ghost" type="button" onClick={onRetry}>Retry</button>}
+        </div>
+      )}
       <div
         className="file-tree-list"
         ref={listRef}
@@ -723,7 +825,7 @@ export function FileTreePanel({
               />
             ))}
           </div>
-        ) : nodes.length === 0 ? (
+        ) : listingError && !files.length ? null : nodes.length === 0 ? (
           <div className="file-tree-empty">
             {normalizedQuery
               ? filterMode === "modified"

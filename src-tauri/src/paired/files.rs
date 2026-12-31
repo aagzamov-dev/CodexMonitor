@@ -435,6 +435,7 @@ mod tests {
                 });
                 Ok(Client {
                     tx,
+                    retire: tokio::sync::mpsc::channel(1).0,
                     branch_operation: Default::default(),
                 })
             };

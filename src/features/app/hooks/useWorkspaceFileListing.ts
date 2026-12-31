@@ -16,12 +16,15 @@ type UseWorkspaceFileListingArgs = {
   tabletTab: TabletTabKey;
   rightPanelCollapsed: boolean;
   hasComposerSurface: boolean;
+  reconnecting?: boolean;
   onDebug?: (entry: DebugEntry) => void;
 };
 
 type UseWorkspaceFileListingResult = {
   files: string[];
   isLoading: boolean;
+  listingError: string | null;
+  retryListing?: () => void;
   setFileAutocompleteActive: (active: boolean) => void;
 };
 
@@ -35,6 +38,7 @@ export function useWorkspaceFileListing({
   tabletTab,
   rightPanelCollapsed,
   hasComposerSurface,
+  reconnecting,
   onDebug,
 }: UseWorkspaceFileListingArgs): UseWorkspaceFileListingResult {
   const [fileAutocompleteActive, setFileAutocompleteActive] = useState(false);
@@ -44,7 +48,7 @@ export function useWorkspaceFileListing({
     filePanelMode === "files" &&
     (isCompact ? compactTab === "git" : !rightPanelCollapsed);
   const shouldFetchFiles =
-    Boolean(activeWorkspace) && (filePanelMode === "files" || fileAutocompleteActive);
+    Boolean(activeWorkspace) && (filePanelVisible || fileAutocompleteActive);
 
   useEffect(() => {
     if (!activeWorkspaceId) {
@@ -58,12 +62,17 @@ export function useWorkspaceFileListing({
     }
   }, [hasComposerSurface]);
 
-  const { files, isLoading } = useWorkspaceFiles({
+  const { files, isLoading, error, canRetry, refreshFiles } = useWorkspaceFiles({
+    reconnecting,
     activeWorkspace,
     onDebug,
     enabled: shouldFetchFiles,
     pollingEnabled: filePanelVisible,
   });
 
-  return { files, isLoading, setFileAutocompleteActive };
+  return {
+    files, isLoading, setFileAutocompleteActive,
+    listingError: error,
+    retryListing: canRetry ? refreshFiles : undefined,
+  };
 }

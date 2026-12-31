@@ -118,3 +118,12 @@ it("revalidates each project's own snapshot after switching", async () => {
   })).toBe(first);
   expect(first).toMatchObject({ diffVersion: id });
 });
+
+it("accepts only immediate children of the requested remote folder", async () => {
+  const files = (output: string) => pairedGit("list_workspace_files", "/project",
+    async (_op, path) => { expect(path).toBe("Web"); return output; }, { path: "Web" });
+  expect(await files("Web/src/\0Web/README.md\0")).toEqual(["Web/src/", "Web/README.md"]);
+  for (const invalid of ["Web/", "Web/../", "Web/src/main.ts", "Other/file"]) {
+    await expect(files(invalid + "\0")).rejects.toThrow();
+  }
+});

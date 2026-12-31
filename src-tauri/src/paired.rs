@@ -580,8 +580,13 @@ impl Broker {
         }
 
         let (tx, rx) = mpsc::channel(32);
-        let client = Client { tx, branch_operation: Arc::default() };
-        tauri::async_runtime::spawn(self.serve(rx, emit));
+        let (retire, retired) = mpsc::channel(1);
+        let client = Client {
+            tx,
+            retire,
+            branch_operation: Arc::default(),
+        };
+        tauri::async_runtime::spawn(self.serve(rx, retired, emit));
         let initialized = client
             .request(
                 "initialize",
@@ -640,17 +645,21 @@ impl Broker {
     async fn serve(
         mut self,
         mut requests: mpsc::Receiver<Operation>,
+        mut retired: mpsc::Receiver<()>,
         emit: impl Fn(String, Value),
     ) {
         let mut next_id = 1;
         let mut pending: HashMap<u64, Reply> = HashMap::new();
         let close_reply = loop {
             let next = {
+                // A stalled session must stop accepting work before recovery opens its replacement.
+                let stop = std::pin::pin!(retired.recv());
                 let frame = std::pin::pin!(self.read(CHAT_FRAME_LIMIT));
                 let operation = std::pin::pin!(requests.recv());
-                match select(frame, operation).await {
-                    Either::Left((frame, _)) => Either::Left(frame),
-                    Either::Right((operation, _)) => Either::Right(operation),
+                match select(stop, select(frame, operation)).await {
+                    Either::Left(_) => break None,
+                    Either::Right((Either::Left((frame, _)), _)) => Either::Left(frame),
+                    Either::Right((Either::Right((operation, _)), _)) => Either::Right(operation),
                 }
             };
             match next {
@@ -745,19 +754,35 @@ enum Operation {
 #[derive(Clone)]
 struct Client {
     tx: mpsc::Sender<Operation>,
+    retire: mpsc::Sender<()>,
     branch_operation: Arc<Mutex<()>>,
+}
+
+fn request_timeout(method: &str, params: &Value) -> Duration {
+    match method {
+        "initialize" | "project/list" | "thread/list" | "thread/resume"
+        | "thread/read" | "thread/turns/list" => CONNECTION_TIMEOUT,
+        // Git status and other short reads have a 12s host budget. Allow extra relay time.
+        "command/exec" if params["timeoutMs"].as_u64().is_some_and(|ms| ms <= 12_000) => {
+            CONNECTION_TIMEOUT
+        }
+        _ => REQUEST_TIMEOUT,
+    }
 }
 
 impl Client {
     async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         let (reply, receiver) = oneshot::channel();
+        let deadline = request_timeout(method, &params);
         self.exchange(
+            method,
             Operation::Request {
                 method: method.into(),
                 params,
                 reply,
             },
             receiver,
+            deadline,
         )
         .await
     }
@@ -765,11 +790,13 @@ impl Client {
     async fn notify(&self, method: &str) -> Result<(), String> {
         let (reply, receiver) = oneshot::channel();
         self.exchange(
+            method,
             Operation::Notification {
                 method: method.into(),
                 reply,
             },
             receiver,
+            CONNECTION_TIMEOUT,
         )
         .await?;
         Ok(())
@@ -777,15 +804,23 @@ impl Client {
 
     async fn exchange(
         &self,
+        method: &str,
         operation: Operation,
         receiver: oneshot::Receiver<Result<Value, String>>,
+        deadline: Duration,
     ) -> Result<Value, String> {
-        timeout(REQUEST_TIMEOUT, async {
+        timeout(deadline, async {
             self.tx.send(operation).await.map_err(|_| DISCONNECTED)?;
             receiver.await.map_err(|_| DISCONNECTED)?
         })
         .await
-        .map_err(|_| "The remote Codex request timed out. Check the chat before retrying.")?
+        .map_err(|_| {
+            // Long-running commands can outlive their caller on a healthy chat connection.
+            if deadline < REQUEST_TIMEOUT {
+                let _ = self.retire.try_send(());
+            }
+            format!("Codex Remote {method} timed out. Check the remote state before retrying.")
+        })?
     }
 
     async fn close(self) {
@@ -914,6 +949,61 @@ mod tests {
             assert_eq!(method, "thread/started");
             assert_eq!(params["thread"]["id"], "abc");
             client.close().await;
+        });
+    }
+
+    #[test]
+    fn recovery_reads_use_the_connection_deadline_and_writes_keep_their_budget() {
+        for method in ["initialize", "project/list", "thread/list", "thread/resume", "thread/read", "thread/turns/list"] {
+            assert_eq!(request_timeout(method, &json!({})), CONNECTION_TIMEOUT);
+        }
+        assert_eq!(
+            request_timeout("command/exec", &json!({"timeoutMs": 12000})),
+            CONNECTION_TIMEOUT
+        );
+        assert_eq!(
+            request_timeout("command/exec", &json!({"timeoutMs": 60000})),
+            REQUEST_TIMEOUT
+        );
+        for method in ["turn/start", "command/exec", "thread/start"] {
+            assert_eq!(request_timeout(method, &json!({})), REQUEST_TIMEOUT);
+        }
+    }
+
+    #[test]
+    fn stalled_request_retires_the_broker_and_releases_other_callers() {
+        tauri::async_runtime::block_on(async {
+            let broker = Broker::start(fake_broker()).await.unwrap();
+            let (events, mut received) = mpsc::unbounded_channel();
+            let client = broker.open("office", move |method, _| {
+                let _ = events.send(method);
+            }).await.unwrap();
+            client.request("thread/list", json!({})).await.unwrap();
+            assert_eq!(received.recv().await.unwrap(), "thread/started");
+            assert_eq!(received.recv().await.unwrap(), "approval/declined");
+            let other = client.clone();
+            let pending = tauri::async_runtime::spawn(async move {
+                other.request("thread/read", json!({})).await
+            });
+            let (reply, receiver) = oneshot::channel();
+            let error = client
+                .exchange(
+                    "thread/list",
+                    Operation::Request {
+                        method: "thread/list".into(),
+                        params: json!({}),
+                        reply,
+                    },
+                    receiver,
+                    Duration::from_millis(50),
+                )
+                .await
+                .unwrap_err();
+            assert!(error.contains("thread/list"), "{error}");
+            let closed = timeout(Duration::from_secs(1), received.recv()).await.unwrap();
+            assert_eq!(closed.as_deref(), Some("connection/closed"));
+            assert!(client.tx.is_closed());
+            assert!(pending.await.unwrap().is_err());
         });
     }
 

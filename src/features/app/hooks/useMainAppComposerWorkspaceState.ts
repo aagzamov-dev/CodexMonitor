@@ -162,8 +162,9 @@ export function useMainAppComposerWorkspaceState({
       ? centerMode === "chat" || centerMode === "diff"
       : (isTablet ? tabletTab : activeTab) === "codex") && !showWorkspaceHome;
 
-  const { files, isLoading: isFilesLoading, setFileAutocompleteActive } =
+  const { files, isLoading: isFilesLoading, setFileAutocompleteActive, listingError, retryListing } =
     useWorkspaceFileListing({
+      reconnecting: thread.reconnecting,
       activeWorkspace,
       activeWorkspaceId,
       filePanelMode,
@@ -323,6 +324,8 @@ export function useMainAppComposerWorkspaceState({
     reconnecting: thread.reconnecting,
     files,
     isFilesLoading,
+    listingError,
+    retryListing,
     setFileAutocompleteActive,
     canInterrupt,
     isProcessing,

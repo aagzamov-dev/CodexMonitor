@@ -12,6 +12,26 @@ vi.mock("@services/events", () => ({
 }));
 
 describe("useWorkspaceRefreshOnFocus", () => {
+  it("starts paired recovery while hidden without enabling background polling", async () => {
+    visibilityState = "hidden";
+    const reopenBackend = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const refreshWorkspaces = vi.fn().mockResolvedValue([]);
+    const { result, unmount } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [],
+      refreshWorkspaces,
+      listThreadsForWorkspaces: async () => {},
+      reopenBackend,
+    }));
+    await act(async () => remote.disconnect());
+    expect(reopenBackend).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(reopenBackend).toHaveBeenCalledTimes(2);
+    expect(refreshWorkspaces).toHaveBeenCalledTimes(1);
+    expect(result.current.reconnecting).toBe(false);
+    unmount();
+  });
+
   it("reopens a dropped paired connection in place, then refreshes preserved state", async () => {
     const project = {
       id: "project", name: "Project", path: "/project", connected: true,
@@ -80,9 +100,31 @@ describe("useWorkspaceRefreshOnFocus", () => {
     expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
   });
 
+  it("bounds attempts for the same chat even if every resume closes the connection", async () => {
+    const reopenBackend = vi.fn().mockResolvedValue(undefined);
+    const restoreActiveThread = vi.fn(async () => {
+      remote.disconnect();
+      return false;
+    });
+    const { result } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [],
+      activeThreadId: "slow",
+      refreshWorkspaces: async () => [],
+      listThreadsForWorkspaces: async () => {},
+      reopenBackend,
+      restoreActiveThread,
+    }));
+
+    act(() => remote.disconnect());
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(restoreActiveThread).toHaveBeenCalledTimes(3);
+    expect(reopenBackend).toHaveBeenCalledTimes(4);
+    expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
+  });
+
   it("stops retrying an unavailable chat once the paired transport is healthy", async () => {
     const reopenBackend = vi.fn().mockResolvedValue(undefined);
-    const restoreActiveThread = vi.fn().mockResolvedValue(false);
+    const restoreActiveThread = vi.fn().mockRejectedValueOnce(new Error("chat unavailable")).mockResolvedValue(false);
     const { result } = renderHook(() => useWorkspaceRefreshOnFocus({
       workspaces: [],
       refreshWorkspaces: async () => [],
@@ -100,6 +142,7 @@ describe("useWorkspaceRefreshOnFocus", () => {
     expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
     await act(() => vi.advanceTimersByTimeAsync(30000));
     expect(restoreActiveThread).toHaveBeenCalledTimes(3);
+    expect(reopenBackend).toHaveBeenCalledTimes(1);
   });
 
   it("backs off after a dropped daemon and restores the active workspace just once", async () => {

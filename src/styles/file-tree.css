@@ -461,3 +461,18 @@
 .file-preview-line-text .token.class-name {
   color: #d2a8ff;
 }
+
+.file-tree-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.file-tree-notice span {
+  max-height: 5em;
+  overflow: auto;
+}

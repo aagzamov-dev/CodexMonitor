@@ -958,7 +958,8 @@ export async function runCodexUpdate(
   return invoke<CodexUpdateResult>("codex_update", { codexBin, codexArgs });
 }
 
-export async function getWorkspaceFiles(workspaceId: string) {
+export async function getWorkspaceFiles(workspaceId: string, path?: string) {
+  if (pairedHost && path) return invoke<string[]>("list_workspace_files", { workspaceId, path });
   return invoke<string[]>("list_workspace_files", { workspaceId });
 }
 

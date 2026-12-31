@@ -77,6 +77,7 @@ export function useMainAppWorkspaceLifecycle({
   const connection = useWorkspaceRefreshOnFocus({
     initialLoadFailed,
     activeWorkspaceId: activeWorkspace?.id,
+    activeThreadId,
     connectWorkspace,
     workspaces,
     refreshWorkspaces,

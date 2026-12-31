@@ -14,6 +14,7 @@ type WorkspaceRefreshOptions = {
   ) => Promise<void>;
   backendMode?: string;
   activeWorkspaceId?: string | null;
+  activeThreadId?: string | null;
   connectWorkspace?: (workspace: WorkspaceInfo) => Promise<void>;
   reopenBackend?: () => Promise<void>;
   onBackendDisconnected?: () => void;
@@ -42,14 +43,17 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
     let generation = 0;
     let recovering = false;
     let backendReopened = false;
-    let failedChatRestores = 0;
+    let restoreAttempts = 0;
+    let restoringThreadId: string | null | undefined;
     let timer: number | undefined;
     const previousConnections = new Set<string>();
     setReconnecting(false);
 
+    const canRefresh = () => document.visibilityState === "visible" || (canReopenBackend && recovering);
+
     function schedule(delay: number) {
       window.clearTimeout(timer);
-      if (!disposed && document.visibilityState === "visible") {
+      if (!disposed && canRefresh()) {
         timer = window.setTimeout(runRefreshCycle, delay);
       }
     }
@@ -58,6 +62,7 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       if (disposed || !canRecover) return;
       generation++;
       if (!recovering) {
+        restoreAttempts = 0;
         for (const workspace of optionsRef.current.workspaces) {
           if (workspace.connected) previousConnections.add(workspace.id);
         }
@@ -66,18 +71,22 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
         optionsRef.current.onBackendDisconnected?.();
       }
       backendReopened = false;
-      failedChatRestores = 0;
       recovering = true;
       setReconnecting(true);
-      schedule(retryDelay);
+      // WebKit may suspend timers when the user switches to the local window.
+      if (canReopenBackend && !busy && document.visibilityState === "hidden") {
+        void runRefreshCycle();
+      } else {
+        schedule(retryDelay);
+      }
     }
 
     async function runRefreshCycle() {
-      if (disposed || busy || document.visibilityState !== "visible") return;
+      if (disposed || busy || !canRefresh()) return;
       const attempt = generation;
       busy = true;
       try {
-        if (recovering && optionsRef.current.reopenBackend) {
+        if (recovering && !backendReopened && optionsRef.current.reopenBackend) {
           await optionsRef.current.reopenBackend();
           if (disposed || attempt !== generation) return;
           backendReopened = true;
@@ -107,10 +116,18 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
         }
         if (disposed || attempt !== generation) return;
         if (recovering) {
-          if (optionsRef.current.restoreActiveThread) {
-            const restored = await optionsRef.current.restoreActiveThread();
+          const { activeThreadId, restoreActiveThread } = optionsRef.current;
+          if (activeThreadId !== restoringThreadId) {
+            restoringThreadId = activeThreadId;
+            restoreAttempts = 0;
+          }
+          if (restoreActiveThread && restoreAttempts < MAX_CHAT_RESTORE_ATTEMPTS) {
+            // A timeout may close the transport before the restore promise settles.
+            restoreAttempts++;
+            const restored = await restoreActiveThread().catch(() => false);
             if (disposed || attempt !== generation) return;
-            if (!restored && ++failedChatRestores < MAX_CHAT_RESTORE_ATTEMPTS) {
+            if (optionsRef.current.activeThreadId !== activeThreadId) return;
+            if (!restored && restoreAttempts < MAX_CHAT_RESTORE_ATTEMPTS) {
               retryDelay = Math.min(retryDelay * 2, 15000);
               return;
             }
@@ -146,7 +163,7 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
     const online = () => schedule(0);
     const visibility = () => {
       if (document.visibilityState === "visible") focus();
-      else window.clearTimeout(timer);
+      else if (!canRefresh()) window.clearTimeout(timer);
     };
     const unsubscribe = canRecover ? subscribeRemoteBackendDisconnected(disconnected) : undefined;
     retryRef.current = disconnected;

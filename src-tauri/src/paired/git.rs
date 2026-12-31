@@ -48,8 +48,36 @@ done' _"#;
 // Match Git's numstat output for additions without starting Git for each path.
 const COUNT_NEW_FILES: &str = include_str!("count_untracked.py");
 
+// A chat can point at a parent folder containing several independent repositories.
+const LIST_FILES: &str = r#"folder=$1
+shift
+if [ -z "$folder" ] && git -c core.fsmonitor=false rev-parse --is-inside-work-tree 2>/dev/null | grep -qx true; then
+  exec "$@"
+fi
+# List only one level outside Git. Never follow directory symlinks.
+dir=.
+rest=$folder
+while [ -n "$rest" ]; do
+  part=${rest%%/*}
+  dir="$dir/$part"
+  if [ -L "$dir" ] || [ ! -d "$dir" ]; then echo "Folder no longer available." >&2; exit 1; fi
+  [ "$rest" = "$part" ] && break
+  rest=${rest#*/}
+done
+if [ ! -r "$dir" ] || [ ! -x "$dir" ]; then echo "Cannot read this folder." >&2; exit 1; fi
+for item in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+  [ -L "$item" ] && continue
+  case "${item##*/}" in .git|node_modules|dist|target|release-artifacts) continue ;; esac
+  if [ -d "$item" ]; then printf '%s/\0' "${item#./}"
+  elif [ -f "$item" ]; then printf '%s\0' "${item#./}"
+  fi
+done"#;
+
 fn path_output(op: &str) -> bool {
-    matches!(op, "status" | "stats" | "stagedStats" | "newStats")
+    matches!(
+        op,
+        "files" | "status" | "stats" | "stagedStats" | "newStats"
+    )
 }
 
 fn output_cap(op: &str) -> usize {
@@ -80,7 +108,10 @@ async fn execute(client: &super::Client, mut request: Value, op: &str) -> Result
 }
 
 fn checked_root<'a>(cwd: &str, output: &'a str, exact: bool) -> Result<&'a str, String> {
-    let root = output.strip_suffix('\n').filter(|s| !s.is_empty()).ok_or("Missing Git root")?;
+    let root = output
+        .strip_suffix('\n')
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing Git root")?;
     if exact && root != cwd {
         return Err("The selected Git repository is no longer at this path.".into());
     }
@@ -517,6 +548,23 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
         _ => return Err("Unsupported remote Git operation".into()),
     };
     let mut req = git_request(cwd, args, write, network);
+    if op == "files" {
+        let folder = if value.is_empty() { "" } else { path()? };
+        if folder.split('/').any(|part| part == ".git") {
+            return Err("Git metadata is not a project folder".into());
+        }
+        let argv = req["command"].as_array_mut().unwrap();
+        argv.splice(
+            ..0,
+            [
+                json!("sh"),
+                json!("-c"),
+                json!(LIST_FILES),
+                json!("_"),
+                json!(folder),
+            ],
+        );
+    }
     if op == "unstageAll" {
         // Keep the conflict check and reset in one relay request.
         let guard = r#"unmerged=$(git -c core.fsmonitor=false ls-files -u) || exit 1
@@ -557,7 +605,11 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
     let output = result["stdout"]
         .as_str()
         .ok_or("Missing remote Git output")?;
-    let limit_error = "Remote Git output exceeds the preview limit";
+    let limit_error = if op == "files" {
+        "File list incomplete. Open a smaller folder or retry."
+    } else {
+        "Remote Git output exceeds the preview limit"
+    };
     if output.len() >= output_cap(op) {
         return Err(limit_error.into());
     }
@@ -591,6 +643,54 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn files_lists_non_git_parent_without_following_links() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("nested/.git")).unwrap();
+        fs::write(root.join("nested/.git/config"), "").unwrap();
+        fs::write(root.join("nested/a b"), "").unwrap();
+        fs::write(root.join("notes.txt"), "").unwrap();
+        symlink(root.join("nested"), root.join("link")).unwrap();
+        let req = request(root.to_str().unwrap(), "files", None).unwrap();
+        assert_eq!(req["sandboxPolicy"]["type"], "readOnly");
+        let args: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+        let out = Command::new(&args[0])
+            .args(&args[1..])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let paths = String::from_utf8(out.stdout).unwrap();
+        let mut rows: Vec<_> = paths
+            .split_terminator('\0')
+            .map(|s| s.trim_start_matches("./"))
+            .collect();
+        rows.sort();
+        assert_eq!(rows, ["nested/", "notes.txt"]);
+        let list = |folder: &str| {
+            let req = request(root.to_str().unwrap(), "files", Some(folder)).unwrap();
+            let args: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+            Command::new(&args[0])
+                .args(&args[1..])
+                .current_dir(root)
+                .output()
+                .unwrap()
+        };
+        let children = list("nested");
+        assert!(children.status.success());
+        assert_eq!(children.stdout, b"nested/a b\0");
+        assert!(!list("link").status.success());
+        assert!(request("/repo", "files", Some("../outside")).is_err());
+        assert!(output("files", json!({"exitCode":0,"stdout":"cut"})).is_err());
+    }
 
     #[test]
     fn scoped_target_does_not_fall_back_to_parent() {
