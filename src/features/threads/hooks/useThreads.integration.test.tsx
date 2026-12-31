@@ -90,6 +90,59 @@ describe("useThreads UX integration", () => {
     return { result: { thread } };
   }
 
+  it.each(["connect", "resume", "closing"])("recovers a temporary %s failure when opening a saved chat", async stage => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const connectOnSelect = vi.fn().mockResolvedValue(undefined);
+    if (stage === "connect") {
+      connectOnSelect.mockRejectedValueOnce(new Error("Codex session has closed"));
+    } else if (stage === "closing") {
+      vi.mocked(resumeThread).mockResolvedValueOnce({
+        error: { message: "thread saved is closing; retry thread/resume" },
+      });
+    } else {
+      vi.mocked(resumeThread).mockRejectedValueOnce("workspace not connected");
+    }
+    vi.mocked(resumeThread).mockResolvedValueOnce(savedThread("Recovered"));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn(), connectOnSelect }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeThreadOpening).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    if (stage === "closing") expect(connectOnSelect).toHaveBeenCalledTimes(1);
+    else expect(connectOnSelect).toHaveBeenLastCalledWith("ws-1", true);
+    expect(result.current.activeThreadWritable).toBe(true);
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["reply"]);
+  });
+
+  it("leaves a permanent workspace refusal available for manual retry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const connectOnSelect = vi.fn().mockRejectedValue(new Error("Permission denied"));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn(), connectOnSelect }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(connectOnSelect).toHaveBeenCalledTimes(1);
+    expect(resumeThread).not.toHaveBeenCalled();
+    expect(result.current.activeThreadOpening).toBe(false);
+  });
+
+  it.each(["switch", "release", "stay"])("bounds recovery when the user chooses to %s", async action => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.mocked(resumeThread).mockRejectedValue("workspace not connected");
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    if (action === "switch") act(() => result.current.setActiveThreadId(null));
+    if (action === "release") act(() => result.current.releaseThreadForWorkspace("ws-1", "saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(resumeThread).toHaveBeenCalledTimes(action === "stay" ? 2 : 1);
+    expect(result.current.activeThreadOpening).toBe(false);
+    vi.mocked(resumeThread).mockReset();
+  });
+
   it("cancels the delayed preview when leaving a slow chat", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let finish: (value: unknown) => void = () => {};

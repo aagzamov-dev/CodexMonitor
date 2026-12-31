@@ -48,7 +48,7 @@ import { getSubagentDescendantThreadIds } from "@threads/utils/subagentTree";
 
 type UseThreadsOptions = {
   activeWorkspace: WorkspaceInfo | null;
-  connectOnSelect?: (workspaceId: string) => Promise<void> | undefined;
+  connectOnSelect?: (workspaceId: string, forceReconnect?: boolean) => Promise<void> | undefined;
   onWorkspaceConnected: (id: string) => void;
   onDebug?: (entry: DebugEntry) => void;
   ensureWorkspaceRuntimeCodexArgs?: (
@@ -584,6 +584,8 @@ export function useThreads({
     Record<string, ConversationItem[]>
   >({});
   const olderCursors = useRef(new Map<string, string>());
+  const visibleWorkspace = useRef(activeWorkspaceId);
+  visibleWorkspace.current = activeWorkspaceId;
   const visibleThread = useRef(activeThreadId);
   visibleThread.current = activeThreadId;
   const pendingPage = useRef<symbol | null>(null);
@@ -1117,14 +1119,37 @@ export function useThreads({
             const releasing = releases.current.get(threadId);
             if (releasing) await releasing;
             if (opening.current.get(threadId) !== request) return;
-            const connection = connectOnSelect?.(targetId);
-            if (connection) {
+            let retried = false;
+            const stillSelected = () =>
+              opening.current.get(threadId) === request && machineActive() &&
+              visibleWorkspace.current === targetId && visibleThread.current === threadId;
+            const retryConnection = async (error: unknown) => {
+              const message = error instanceof Error ? error.message : String(error);
+              const closing = message.includes("is closing; retry thread/resume");
+              const disconnected = /workspace not connected|Codex session has closed|^request canceled$|^broken pipe/i.test(message);
+              if (retried || pairedHost || (!closing && !disconnected)) return false;
+              retried = true;
+              await new Promise(resolve => setTimeout(resolve, 300));
+              if (!stillSelected()) return false;
+              onDebug?.({
+                id: `${Date.now()}-thread-open-retry`,
+                timestamp: Date.now(),
+                source: "client",
+                label: "thread/open retry",
+                payload: { workspaceId: targetId, threadId, reason: message },
+              });
               try {
-                await connection;
+                if (disconnected) await connectOnSelect?.(targetId, true);
+                return stillSelected();
               } catch {
-                // The disconnected workspace keeps its retry action.
-                return;
+                return false;
               }
+            };
+            try {
+              const connection = connectOnSelect?.(targetId);
+              if (connection) await connection;
+            } catch (error) {
+              if (!(await retryConnection(error))) return;
             }
             if (opening.current.get(threadId) !== request) return;
             if (loadedThreadsRef.current[threadId] && !readOnlyThreads.has(threadId)) {
@@ -1142,7 +1167,7 @@ export function useThreads({
             if (opening.current.get(threadId) !== request) return;
             // Another writer may have appended messages since this tab was last visible.
             const { hasSnapshot } = await resumeThreadWithSnapshot(
-              targetId, threadId, false, readOnlyThreads.has(threadId),
+              targetId, threadId, false, readOnlyThreads.has(threadId), retryConnection,
             );
             if (!hasSnapshot && opening.current.get(threadId) === request) {
               loadSavedThreadHistory(targetId, threadId);
@@ -1166,6 +1191,8 @@ export function useThreads({
     [
       activeWorkspaceId,
       connectOnSelect,
+      machineActive,
+      onDebug,
       ensureWorkspaceRuntimeCodexArgsBestEffort,
       handleThreadResumeSnapshot,
       isThreadResumePending,

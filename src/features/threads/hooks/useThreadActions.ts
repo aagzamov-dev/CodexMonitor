@@ -23,7 +23,7 @@ import {
   buildThreadSummaryFromThread,
   extractThreadFromResponse,
 } from "@threads/utils/threadSummary";
-import { asString } from "@threads/utils/threadNormalize";
+import { asString, extractRpcErrorMessage } from "@threads/utils/threadNormalize";
 import {
   getParentThreadIdFromThread,
   shouldHideSubagentThreadFromSidebar,
@@ -216,6 +216,7 @@ export function useThreadActions({
     async (
       workspaceId: string,
       threadId: string,
+      retryConnection?: (error: unknown) => Promise<boolean>,
     ): Promise<ThreadResumeResult> => {
       onDebug?.({
         id: `${Date.now()}-client-thread-resume`,
@@ -225,10 +226,16 @@ export function useThreadActions({
         payload: { workspaceId, threadId },
       });
       try {
-        const response =
-          (await resumeThreadService(workspaceId, threadId)) as
-            | Record<string, unknown>
-            | null;
+        const resume = async () => {
+          const result = await resumeThreadService(workspaceId, threadId) as Record<string, unknown> | null;
+          const error = extractRpcErrorMessage(result);
+          if (error && !result?.activeWriterElsewhere) throw new Error(error);
+          return result;
+        };
+        const response = await resume().catch(async (error: unknown) => {
+          if (!retryConnection || !(await retryConnection(error))) throw error;
+          return resume();
+        });
         onDebug?.({
           id: `${Date.now()}-server-thread-resume`,
           timestamp: Date.now(),
@@ -370,6 +377,7 @@ export function useThreadActions({
       threadId: string,
       force = false,
       replaceLocal = false,
+      retryConnection?: (error: unknown) => Promise<boolean>,
     ): Promise<ThreadResumeResult> => {
       if (!threadId) return { writableThreadId: null, hasSnapshot: false };
       const pending = resumeRequestsRef.current.get(threadId);
@@ -380,7 +388,7 @@ export function useThreadActions({
       }
 
       dispatch({ type: "setThreadResumeLoading", threadId, isLoading: true });
-      const request = runThreadResume(workspaceId, threadId).finally(() => {
+      const request = runThreadResume(workspaceId, threadId, retryConnection).finally(() => {
         resumeRequestsRef.current.delete(threadId);
         dispatch({ type: "setThreadResumeLoading", threadId, isLoading: false });
       });

@@ -440,9 +440,11 @@ export default function MainApp({
     resolvedModel,
   });
 
-  const connectOnSelect = useCallback((id: string) => {
+  const connectOnSelect = useCallback((id: string, forceReconnect = false) => {
     const workspace = workspacesById.get(id);
-    if (workspace && !workspace.connected) return connectWorkspace(workspace);
+    if (workspace && (forceReconnect || !workspace.connected)) {
+      return connectWorkspace(workspace);
+    }
   }, [connectWorkspace, workspacesById]);
 
   const {
