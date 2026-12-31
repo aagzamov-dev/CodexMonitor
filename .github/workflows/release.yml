@@ -84,7 +84,7 @@ jobs:
           app="$release/bundle/macos/Codex Monitor.app"
           for bin in codex-monitor codex_monitor_daemon codex_monitor_daemonctl rcodex; do
             test -x "$app/Contents/MacOS/$bin"
-            lipo -verify_arch arm64 "$app/Contents/MacOS/$bin"
+            lipo "$app/Contents/MacOS/$bin" -verify_arch arm64
             codesign --force --sign - "$app/Contents/MacOS/$bin"
           done
           codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$app"
