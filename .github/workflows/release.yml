@@ -3,6 +3,10 @@ name: Desktop release
 on:
   workflow_dispatch:
     inputs:
+      intel_runner:
+        description: Cross-compile for Apple Silicon on an Intel Mac if ARM runners are busy
+        type: boolean
+        default: false
       draft:
         description: Create a draft release after all three installers pass validation
         type: boolean
@@ -20,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: ${{ inputs.intel_runner && 'macos-15-intel' || 'macos-latest' }}
             target: macos-arm64
             file: macos-arm64.dmg
           - os: ubuntu-24.04
@@ -69,10 +73,15 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
           command -v cmake || brew install cmake
+          release=src-tauri/target/release
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            rustup target add aarch64-apple-darwin
+            export MONITOR_MAC_ARM64=1
+            release=src-tauri/target/aarch64-apple-darwin/release
+          fi
           bash scripts/build-paired-mac.sh --no-sign --config src-tauri/tauri.release.conf.json
-          app="src-tauri/target/release/bundle/macos/Codex Monitor.app"
+          app="$release/bundle/macos/Codex Monitor.app"
           for bin in codex-monitor codex_monitor_daemon codex_monitor_daemonctl rcodex; do
             test -x "$app/Contents/MacOS/$bin"
             lipo -verify_arch arm64 "$app/Contents/MacOS/$bin"

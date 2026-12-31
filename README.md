@@ -120,6 +120,8 @@ Standard builds can use a broker-compatible rcodex in `~/.cargo/bin`.
 Run [Desktop release](https://github.com/aagzamov-dev/CodexMonitor/actions/workflows/release.yml)
 on `main`. Leave **Create a draft release** unchecked for a build-only run. Download
 `desktop-installers` from the run summary within 14 days. It includes SHA256SUMS and three installers.
+If GitHub cannot allocate an Apple Silicon runner, select **Cross-compile for Apple Silicon**
+when starting another run. This changes only the build host. The DMG still targets Apple Silicon.
 
 | Platform | Installer | Notes |
 | --- | --- | --- |

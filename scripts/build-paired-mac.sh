@@ -19,7 +19,21 @@ sed -i '' '/Command::Broker => {/,/run_broker(/ { /let _session = Installation::
 patch -s -d "$work/broker" -p1 < scripts/rcodex-personal-enrollment.patch
 patch -s -d "$work/broker" -p1 < scripts/rcodex-monitor.patch
 cp scripts/rcodex-monitor.rs "$work/broker/src/monitor.rs"
+release=target/release
+if [[ "${MONITOR_MAC_ARM64:-}" == 1 ]]; then
+  export CARGO_BUILD_TARGET=aarch64-apple-darwin
+  release="target/$CARGO_BUILD_TARGET/release"
+  set -- --target "$CARGO_BUILD_TARGET" "$@"
+fi
 cargo build --locked --release --manifest-path "$work/broker/Cargo.toml"
-cp "$work/broker/target/release/rcodex" "$work/rcodex"
+cp "$work/broker/$release/rcodex" "$work/rcodex"
 cp "$work/broker/LICENSE" "$work/rcodex-LICENSE"
-npm run tauri -- build --bundles app --config '{"bundle":{"macOS":{"files":{"MacOS/codex_monitor_daemon":"target/release/codex_monitor_daemon","MacOS/rcodex":"target/paired/rcodex","Resources/rcodex-LICENSE":"target/paired/rcodex-LICENSE"}}}}' "$@"
+config=$(cat <<JSON
+{"bundle":{"macOS":{"files":{
+  "MacOS/codex_monitor_daemon":"$release/codex_monitor_daemon",
+  "MacOS/rcodex":"target/paired/rcodex",
+  "Resources/rcodex-LICENSE":"target/paired/rcodex-LICENSE"
+}}}}
+JSON
+)
+npm run tauri -- build --bundles app --config "$config" "$@"
