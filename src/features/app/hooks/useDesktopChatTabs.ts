@@ -111,7 +111,9 @@ export function useDesktopChatTabs({
       const next: OpenTab[] = [];
       for (const tab of previous) {
         if ("draftId" in tab) {
-          next.push(tab);
+          const moved = enabled && !activeThreadId && activeWorkspaceId &&
+            tab.draftId === activeDraftId && tab.workspaceId !== activeWorkspaceId;
+          next.push(moved ? { ...tab, workspaceId: activeWorkspaceId } : tab);
           continue;
         }
         if (isThreadHidden(tab.workspaceId, tab.threadId)) {

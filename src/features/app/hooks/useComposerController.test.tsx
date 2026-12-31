@@ -155,3 +155,14 @@ it("restores a selected app only for the draft that references it", () => {
   act(() => restored.result.current.clearTabDraft("a"));
   expect(restored.result.current.tabMentions?.bindings).toEqual([]);
 });
+
+it("keeps unflushed text and attachments when moving a draft between projects", () => {
+  const hook = setup("moving");
+  act(() => {
+    hook.result.current.handleDraftChange("keep me");
+    hook.result.current.attachImages(["/tmp/keep.png"]);
+  });
+  hook.rerender({ activeDraftId: "moving", activeWorkspaceId: "other" });
+  expect(hook.result.current.activeDraft).toBe("keep me");
+  expect(hook.result.current.activeImages).toEqual(["/tmp/keep.png"]);
+});

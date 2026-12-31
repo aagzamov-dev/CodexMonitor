@@ -32,6 +32,7 @@ type UseMainAppLayoutSurfacesArgs = {
     | "splitChatDiffView"
     | "gitDiffIgnoreWhitespaceChanges"
   >;
+  projectSelector?: MainHeaderProps["projectSelector"];
   onForkChat?: () => void;
   onSelectFollowUpBehavior?: (mode: AppSettings["followUpMessageBehavior"]) => void;
   machineSelector: SidebarProps["machineSelector"];
@@ -316,6 +317,7 @@ function buildPrimarySurface({
   handleAddWorktreeAgent,
   handleAddCloneAgent,
   handleOpenThreadLink,
+  projectSelector,
   onForkChat,
   onSelectFollowUpBehavior,
   handleSelectOpenAppId,
@@ -642,6 +644,7 @@ function buildPrimarySurface({
     mainHeaderProps: activeWorkspace
       ? {
           workspace: activeWorkspace,
+          projectSelector,
           parentName: worktreeState.activeParentWorkspace?.name ?? null,
           worktreeLabel: worktreeState.worktreeLabel,
           worktreeRename: worktreeState.worktreeRename ?? undefined,
@@ -1084,6 +1087,7 @@ export function useMainAppLayoutSurfaces({
   handleAddWorktreeAgent,
   handleAddCloneAgent,
   handleOpenThreadLink,
+  projectSelector,
   onForkChat,
   onSelectFollowUpBehavior,
   handleSelectOpenAppId,
@@ -1260,6 +1264,7 @@ export function useMainAppLayoutSurfaces({
     handleAddWorktreeAgent,
     handleAddCloneAgent,
     handleOpenThreadLink,
+    projectSelector,
     onForkChat,
     onSelectFollowUpBehavior,
     handleSelectOpenAppId,

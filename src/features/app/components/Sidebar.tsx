@@ -1,3 +1,4 @@
+import { isChatFolder } from "../hooks/isChatFolder";
 import { PreviewTitles, useSidebarPreview } from "./SidebarPreview";
 import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import type {
@@ -48,11 +49,6 @@ import { formatRelativeTimeShort } from "../../../utils/time";
 import type { ThreadStatusById } from "../../../utils/threadStatus";
 
 const NON_PROJECT_GROUP = "codexmonitor.non-project-chats";
-
-function isChatFolder(workspace: WorkspaceInfo) {
-  return !workspace.codexProject && !workspace.parentId &&
-    /\/Documents\/Codex\/\d{4}-\d{2}-\d{2}\/[^/]+\/?$/i.test(workspace.path.replace(/\\/g, "/"));
-}
 
 const COLLAPSED_GROUPS_STORAGE_KEY = "codexmonitor.collapsedGroups";
 const UNGROUPED_COLLAPSE_ID = "__ungrouped__";

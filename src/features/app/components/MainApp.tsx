@@ -1,3 +1,6 @@
+import { ChatProjectPicker } from "./ChatProjectPicker";
+import { useMachinePrefix } from "../hooks/machineSession";
+import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import { chatFolder } from "@/features/git/chatRepositories";
 import { transferDraftTargets } from "@/features/git/hooks/useChatRepositories";
 import { isMacPlatform } from "@utils/platformPaths";
@@ -1684,11 +1687,44 @@ export default function MainApp({
       sidebarMenuOrchestration.onSelectWorkspace(activeWorkspaceId ?? tab.workspaceId);
     }
   };
-  const projects = workspaces.filter((workspace) => workspace.kind !== "worktree");
-  const newChatWorkspace = activeWorkspace ?? (projects.length === 1 ? projects[0] : null);
-  const desktopChatTabsNode = !isCompact && (newChatWorkspace || desktopChatTabs.tabs.length > 0)
+  const lastProjectKey = useMachinePrefix() + "codexmonitor.lastChatProject";
+  const [lastProject, setLastProject] = useState(() => {
+    try { return localStorage.getItem(lastProjectKey); } catch { return null; }
+  });
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    setLastProject(activeWorkspaceId);
+    try { localStorage.setItem(lastProjectKey, activeWorkspaceId); } catch { /* Session only. */ }
+  }, [activeWorkspaceId, lastProjectKey]);
+  const [picker, setPicker] = useState<{ anchor: DOMRect; draftId: string | null } | null>(null);
+  const movableDraft = !isCompact && activeDraftId && !pendingDrafts.has(activeDraftId) ? activeDraftId : null;
+  const projects = orderedGroups.flatMap(group => group.workspaces)
+    .filter(workspace => workspace.kind !== "worktree" && !deletingWorktreeIds.has(workspace.id));
+  const newChatWorkspace = activeWorkspace ?? projects.find(project => project.id === lastProject) ??
+    (projects.length === 1 ? projects[0] : null);
+  const desktopChatTabsNode = !isCompact
     ? (
+      <>
+        {picker && (!picker.draftId || picker.draftId === movableDraft) && (
+          <ChatProjectPicker anchor={picker.anchor} projects={projects}
+            selected={activeWorkspaceId ?? undefined}
+            remote={Boolean(pairedHost) || appSettings.backendMode === "remote"}
+            addFolder={addWorkspaceFromPath} close={() => setPicker(null)}
+            choose={workspace => {
+              setPicker(null);
+              if (!picker.draftId) {
+                void handleAddAgent(workspace);
+              } else if (isDraftSelected(picker.draftId)) {
+                exitDiffView();
+                selectWorkspace(workspace.id);
+                setActiveThreadId(null, workspace.id);
+                startNewAgentDraft(workspace.id, picker.draftId);
+                requestAnimationFrame(() => composerInputRef.current?.focus());
+              }
+            }} />
+        )}
         <ChatTabStrip
+          onChooseProject={button => setPicker({ anchor: button.getBoundingClientRect(), draftId: null })}
           tabs={desktopChatTabs.tabs.map((tab) => {
             if (!tab.draftId) {
               return tab;
@@ -1707,6 +1743,7 @@ export default function MainApp({
               : null
           }
         />
+      </>
       )
     : null;
   useArchiveShortcut({
@@ -1815,6 +1852,13 @@ export default function MainApp({
   const { workspaceHomeNode } = displayNodes;
   const handleForkChat = useCallback(() => void startFork("/fork"), [startFork]);
   const layoutSurfaces = useMainAppLayoutSurfaces({
+    projectSelector: movableDraft && activeWorkspace ? (
+      <button type="button" className="draft-project-trigger" data-tauri-drag-region="false"
+        title={activeWorkspace.path} aria-label={`Change project for new chat: ${activeWorkspace.name}`}
+        onClick={event => setPicker({ anchor: event.currentTarget.getBoundingClientRect(), draftId: movableDraft })}>
+        <span className="workspace-title">{activeWorkspace.name}</span><ChevronDown size={14} />
+      </button>
+    ) : undefined,
     onForkChat: activeWorkspace && activeThreadId && !activeDraftId && activeThreadWritable &&
       !composerWorkspaceState.isProcessing && !reconnecting
       ? handleForkChat : undefined,

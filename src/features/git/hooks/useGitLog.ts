@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GitLogEntry, WorkspaceInfo } from "../../../types";
 import { getGitLog } from "../../../services/tauri";
 
@@ -34,10 +34,15 @@ export function useGitLog(
 ) {
   const [state, setState] = useState<GitLogState>(emptyState);
   const requestIdRef = useRef(0);
-  const workspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
-
   const workspaceId = activeWorkspace?.id;
+  const key = JSON.stringify([workspaceId, activeWorkspace?.settings.gitRoot]);
+  const activeKey = useRef(key);
+  const recent = useRef(new Map<string, GitLogState>());
+
   const refresh = useCallback(async () => {
+    if (activeKey.current !== key) {
+      return;
+    }
     if (!workspaceId) {
       setState(emptyState);
       return;
@@ -49,51 +54,38 @@ export function useGitLog(
       const response = await getGitLog(workspaceId);
       if (
         requestIdRef.current !== requestId ||
-        workspaceIdRef.current !== workspaceId
+        activeKey.current !== key
       ) {
         return;
       }
-      setState({
-        entries: response.entries,
-        total: response.total,
-        ahead: response.ahead,
-        behind: response.behind,
-        aheadEntries: response.aheadEntries,
-        behindEntries: response.behindEntries,
-        upstream: response.upstream,
-        isLoading: false,
-        error: null,
-      });
+      const loaded = { ...response, isLoading: false, error: null };
+      recent.current.delete(key);
+      recent.current.set(key, loaded);
+      if (recent.current.size > 24) {
+        const oldest = recent.current.keys().next().value;
+        if (oldest !== undefined) recent.current.delete(oldest);
+      }
+      setState(loaded);
     } catch (error) {
       console.error("Failed to load git log", error);
       if (
         requestIdRef.current !== requestId ||
-        workspaceIdRef.current !== workspaceId
+        activeKey.current !== key
       ) {
         return;
       }
       setState({
-        entries: [],
-        total: 0,
-        ahead: 0,
-        behind: 0,
-        aheadEntries: [],
-        behindEntries: [],
-        upstream: null,
-        isLoading: false,
+        ...(recent.current.get(key) ?? emptyState),
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [workspaceId]);
+  }, [key, workspaceId]);
 
-  useEffect(() => {
-    const workspaceId = activeWorkspace?.id ?? null;
-    if (workspaceIdRef.current !== workspaceId) {
-      workspaceIdRef.current = workspaceId;
-      requestIdRef.current += 1;
-      setState(emptyState);
-    }
-  }, [activeWorkspace?.id]);
+  useLayoutEffect(() => {
+    activeKey.current = key;
+    requestIdRef.current += 1;
+    setState(recent.current.get(key) ?? emptyState);
+  }, [key]);
 
   useEffect(() => {
     if (!enabled || !workspaceId) {

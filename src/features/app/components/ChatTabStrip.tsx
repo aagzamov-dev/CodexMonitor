@@ -1,3 +1,4 @@
+import { useMachineActive } from "../hooks/machineSession";
 import { useEffect, useRef, useState } from "react";
 import CircleDot from "lucide-react/dist/esm/icons/circle-dot";
 import Folder from "lucide-react/dist/esm/icons/folder";
@@ -13,6 +14,7 @@ type ChatTabStripProps = {
   activeTabId: string | null;
   onSelect: (tab: DesktopChatTab) => void;
   onClose: (tab: DesktopChatTab, mode?: TabCloseMode) => void;
+  onChooseProject?: (button: HTMLButtonElement) => void;
   onNewChat: (() => void) | null;
 };
 
@@ -21,6 +23,7 @@ export function ChatTabStrip({
   activeTabId,
   onSelect,
   onClose,
+  onChooseProject,
   onNewChat,
 }: ChatTabStripProps) {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -31,6 +34,20 @@ export function ChatTabStrip({
   const activeTabRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const isActiveMachine = useMachineActive();
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      const button = addButtonRef.current;
+      if (!button || !isActiveMachine() || event.defaultPrevented || event.repeat ||
+          !(event.metaKey || event.ctrlKey) || event.shiftKey || event.code !== "KeyT" ||
+          document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      if (event.altKey || !onNewChat) onChooseProject?.(button);
+      else onNewChat();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [isActiveMachine, onChooseProject, onNewChat]);
   const visibleActiveTabId = tabs.find((tab) => tab.id === activeTabId)?.id;
 
   useEffect(() => {
@@ -93,9 +110,17 @@ export function ChatTabStrip({
         type="button"
         className="chat-tabs-add"
         aria-label="New chat tab"
-        title={onNewChat ? "New chat" : "Select a project to start a chat"}
-        disabled={!onNewChat}
-        onClick={onNewChat ?? undefined}
+        title={onNewChat ? "New chat · Right-click to choose project" : "Select a project to start a chat"}
+        disabled={!onNewChat && !onChooseProject}
+        onClick={event => {
+          if (onNewChat && !event.shiftKey) onNewChat();
+          else onChooseProject?.(event.currentTarget);
+        }}
+        onContextMenu={event => {
+          if (!onChooseProject) return;
+          event.preventDefault();
+          onChooseProject(event.currentTarget);
+        }}
       >
         <Plus size={16} aria-hidden />
       </button>

@@ -66,3 +66,17 @@ it("targets the clicked tab from the context menu and the current one from the t
   fireEvent.click(screen.getByRole("menuitem", {name: "Close All Tabs"}));
   expect(close).toHaveBeenCalledWith(firstTab, "all");
 });
+
+it("chooses a project before creating a draft from the plus menu", () => {
+  const onNewChat = vi.fn();
+  const onChooseProject = vi.fn();
+  render(<ChatTabStrip tabs={[]} activeTabId={null} onSelect={vi.fn()} onClose={vi.fn()}
+    onNewChat={onNewChat} onChooseProject={onChooseProject} />);
+  const button = screen.getByRole("button", { name: "New chat tab" });
+  fireEvent.contextMenu(button);
+  fireEvent.keyDown(window, { metaKey: true, altKey: true, code: "KeyT" });
+  expect(onChooseProject).toHaveBeenCalledTimes(2);
+  expect(onNewChat).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(onNewChat).toHaveBeenCalledTimes(1);
+});

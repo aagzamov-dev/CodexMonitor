@@ -259,3 +259,15 @@ it("keeps the targeted tab when closing others and clears all in one step", () =
   act(() => {expect(result.current.closeTab(target, "all")).toBeNull();});
   expect(result.current.tabs).toEqual([]);
 });
+
+it("moves the same draft in place and restores its new project", () => {
+  localStorage.clear();
+  const props = { ...options(), activeThreadId: null, activeDraftId: "draft" };
+  const hook = renderHook(useDesktopChatTabs, { initialProps: props });
+  const id = hook.result.current.activeTabId;
+  hook.rerender({ ...props, activeWorkspaceId: "worktree" });
+  expect(hook.result.current.tabs).toMatchObject([{ id, workspaceId: "worktree", draftId: "draft" }]);
+  hook.unmount();
+  const restored = renderHook(() => useDesktopChatTabs({ ...props, activeWorkspaceId: null }));
+  expect(restored.result.current.tabs).toMatchObject([{ id, workspaceId: "worktree" }]);
+});

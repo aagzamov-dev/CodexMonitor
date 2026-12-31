@@ -70,7 +70,7 @@ export function LaunchScriptButton({
         <button
           type="button"
           className="ghost main-header-action launch-script-run ds-tooltip-trigger"
-          onClick={onRun}
+          onClick={hasLaunchScript ? onRun : onOpenEditor}
           onContextMenu={(event) => {
             event.preventDefault();
             onOpenEditor();

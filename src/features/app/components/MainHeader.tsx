@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Check from "lucide-react/dist/esm/icons/check";
-import Ellipsis from "lucide-react/dist/esm/icons/ellipsis";
+import Play from "lucide-react/dist/esm/icons/play";
 import Copy from "lucide-react/dist/esm/icons/copy";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -20,6 +20,7 @@ import { useMenuController } from "../hooks/useMenuController";
 
 type MainHeaderProps = {
   workspace: WorkspaceInfo;
+  projectSelector?: ReactNode;
   parentName?: string | null;
   worktreeLabel?: string | null;
   disableBranchMenu?: boolean;
@@ -77,6 +78,7 @@ type MainHeaderProps = {
 
 export function MainHeader({
   workspace,
+  projectSelector,
   parentName = null,
   worktreeLabel = null,
   disableBranchMenu = false,
@@ -174,13 +176,51 @@ export function MainHeader({
     }
   };
 
+  const launchButton = showWorkspaceTools &&
+    onRunLaunchScript &&
+    onOpenLaunchScriptEditor &&
+    onCloseLaunchScriptEditor &&
+    onLaunchScriptDraftChange &&
+    onSaveLaunchScript && (
+      <LaunchScriptButton
+        launchScript={launchScript}
+        editorOpen={launchScriptEditorOpen}
+        draftScript={launchScriptDraft}
+        isSaving={launchScriptSaving}
+        error={launchScriptError}
+        onRun={() => {
+          scriptsMenu.close();
+          onRunLaunchScript();
+        }}
+        onOpenEditor={() => {
+          scriptsMenu.close();
+          onOpenLaunchScriptEditor();
+        }}
+        onCloseEditor={onCloseLaunchScriptEditor}
+        onDraftChange={onLaunchScriptDraftChange}
+        onSave={onSaveLaunchScript}
+        showNew={Boolean(launchScriptsState)}
+        newEditorOpen={launchScriptsState?.newEditorOpen}
+        newDraftScript={launchScriptsState?.newDraftScript}
+        newDraftIcon={launchScriptsState?.newDraftIcon}
+        newDraftLabel={launchScriptsState?.newDraftLabel}
+        newError={launchScriptsState?.newError ?? null}
+        onOpenNew={launchScriptsState?.onOpenNew}
+        onCloseNew={launchScriptsState?.onCloseNew}
+        onNewDraftChange={launchScriptsState?.onNewDraftScriptChange}
+        onNewDraftIconChange={launchScriptsState?.onNewDraftIconChange}
+        onNewDraftLabelChange={launchScriptsState?.onNewDraftLabelChange}
+        onCreateNew={launchScriptsState?.onCreateNew}
+      />
+    );
+
   return (
     <header className="main-header" data-tauri-drag-region>
       <div className="workspace-header">
         <div className="workspace-title-line">
-          <span className="workspace-title" title={parentName || workspace.name}>
+          {projectSelector ?? <span className="workspace-title" title={parentName || workspace.name}>
             {parentName ? parentName : workspace.name}
-          </span>
+          </span>}
           {(branchName || disableBranchMenu) && (
             <span className="workspace-separator" aria-hidden>
               ›
@@ -364,74 +404,54 @@ export function MainHeader({
         </div>
       </div>
       <div className="main-header-actions">
-        {showWorkspaceTools &&
-          onRunLaunchScript &&
-          onOpenLaunchScriptEditor &&
-          onCloseLaunchScriptEditor &&
-          onLaunchScriptDraftChange &&
-          onSaveLaunchScript && (
-            <div className="launch-script-overflow" ref={scriptsMenu.containerRef}>
-              <MenuTrigger
-                className="ghost main-header-action"
-                aria-label="Launch scripts"
-                title="Launch scripts"
-                isOpen={scriptsMenu.isOpen}
-                popupRole="dialog"
-                onClick={scriptsMenu.toggle}
-                data-tauri-drag-region="false"
-              >
-                <Ellipsis size={15} aria-hidden />
-              </MenuTrigger>
-              {scriptsMenu.isOpen && (
-                <PopoverSurface className="launch-script-cluster" role="dialog" aria-label="Launch scripts">
-                  <LaunchScriptButton
-                    launchScript={launchScript}
-                    editorOpen={launchScriptEditorOpen}
-                    draftScript={launchScriptDraft}
-                    isSaving={launchScriptSaving}
-                    error={launchScriptError}
-                    onRun={onRunLaunchScript}
-                    onOpenEditor={onOpenLaunchScriptEditor}
-                    onCloseEditor={onCloseLaunchScriptEditor}
-                    onDraftChange={onLaunchScriptDraftChange}
-                    onSave={onSaveLaunchScript}
-                    showNew={Boolean(launchScriptsState)}
-                    newEditorOpen={launchScriptsState?.newEditorOpen}
-                    newDraftScript={launchScriptsState?.newDraftScript}
-                    newDraftIcon={launchScriptsState?.newDraftIcon}
-                    newDraftLabel={launchScriptsState?.newDraftLabel}
-                    newError={launchScriptsState?.newError ?? null}
-                    onOpenNew={launchScriptsState?.onOpenNew}
-                    onCloseNew={launchScriptsState?.onCloseNew}
-                    onNewDraftChange={launchScriptsState?.onNewDraftScriptChange}
-                    onNewDraftIconChange={launchScriptsState?.onNewDraftIconChange}
-                    onNewDraftLabelChange={launchScriptsState?.onNewDraftLabelChange}
-                    onCreateNew={launchScriptsState?.onCreateNew}
+        {launchButton && launchScriptsState && launchScriptsState.launchScripts.length > 0 && !launchScriptEditorOpen ? (
+          <div className="launch-script-overflow" ref={scriptsMenu.containerRef}>
+            <MenuTrigger
+              className="ghost main-header-action"
+              aria-label="Launch scripts"
+              title="Launch scripts"
+              isOpen={scriptsMenu.isOpen}
+              popupRole="dialog"
+              onClick={scriptsMenu.toggle}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                scriptsMenu.close();
+                onOpenLaunchScriptEditor?.();
+              }}
+              data-tauri-drag-region="false"
+            >
+              <Play size={14} aria-hidden />
+            </MenuTrigger>
+            {scriptsMenu.isOpen && (
+              <PopoverSurface className="launch-script-cluster" role="dialog" aria-label="Launch scripts">
+                {launchButton}
+                {launchScriptsState.launchScripts.map((entry) => (
+                  <LaunchScriptEntryButton
+                    key={entry.id}
+                    entry={entry}
+                    editorOpen={launchScriptsState.editorOpenId === entry.id}
+                    draftScript={launchScriptsState.draftScript}
+                    draftIcon={launchScriptsState.draftIcon}
+                    draftLabel={launchScriptsState.draftLabel}
+                    isSaving={launchScriptsState.isSaving}
+                    error={launchScriptsState.errorById[entry.id] ?? null}
+                    onRun={() => {
+                      scriptsMenu.close();
+                      launchScriptsState.onRunScript(entry.id);
+                    }}
+                    onOpenEditor={() => launchScriptsState.onOpenEditor(entry.id)}
+                    onCloseEditor={launchScriptsState.onCloseEditor}
+                    onDraftChange={launchScriptsState.onDraftScriptChange}
+                    onDraftIconChange={launchScriptsState.onDraftIconChange}
+                    onDraftLabelChange={launchScriptsState.onDraftLabelChange}
+                    onSave={launchScriptsState.onSaveScript}
+                    onDelete={launchScriptsState.onDeleteScript}
                   />
-                  {launchScriptsState?.launchScripts.map((entry) => (
-                    <LaunchScriptEntryButton
-                      key={entry.id}
-                      entry={entry}
-                      editorOpen={launchScriptsState.editorOpenId === entry.id}
-                      draftScript={launchScriptsState.draftScript}
-                      draftIcon={launchScriptsState.draftIcon}
-                      draftLabel={launchScriptsState.draftLabel}
-                      isSaving={launchScriptsState.isSaving}
-                      error={launchScriptsState.errorById[entry.id] ?? null}
-                      onRun={() => launchScriptsState.onRunScript(entry.id)}
-                      onOpenEditor={() => launchScriptsState.onOpenEditor(entry.id)}
-                      onCloseEditor={launchScriptsState.onCloseEditor}
-                      onDraftChange={launchScriptsState.onDraftScriptChange}
-                      onDraftIconChange={launchScriptsState.onDraftIconChange}
-                      onDraftLabelChange={launchScriptsState.onDraftLabelChange}
-                      onSave={launchScriptsState.onSaveScript}
-                      onDelete={launchScriptsState.onDeleteScript}
-                    />
-                  ))}
-                </PopoverSurface>
-              )}
-            </div>
-          )}
+                ))}
+              </PopoverSurface>
+            )}
+          </div>
+        ) : launchButton}
         {showWorkspaceTools ? (
           <OpenAppMenu
             path={resolvedWorktreePath}
