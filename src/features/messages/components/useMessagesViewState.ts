@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +8,6 @@ import {
 import type { ConversationItem } from "../../../types";
 import { isPlanReadyTaggedMessage } from "../../../utils/internalPlanReadyMessages";
 import {
-  SCROLL_THRESHOLD_PX,
   buildToolGroups,
   computePlanFollowupState,
   parseReasoning,
@@ -65,50 +63,12 @@ export function useMessagesViewState({
 
   const scrollKey = `${scrollKeyForItems(items)}-${activeUserInputRequestId ?? "no-input"}`;
 
-  const isNearBottom = useCallback(
-    (node: HTMLDivElement) =>
-      node.scrollHeight - node.scrollTop - node.clientHeight <= SCROLL_THRESHOLD_PX,
-    [],
-  );
-
-  const updateAutoScroll = useCallback(() => {
-    if (!containerRef.current) {
-      return;
-    }
-    autoScrollRef.current = isNearBottom(containerRef.current);
-  }, [isNearBottom]);
-
   const requestAutoScroll = useCallback(() => {
     const container = containerRef.current;
-    const shouldScroll =
-      autoScrollRef.current || (container ? isNearBottom(container) : true);
-    if (!shouldScroll) {
-      return;
-    }
-    if (container) {
+    if (autoScrollRef.current && container) {
       container.scrollTop = container.scrollHeight;
-      return;
     }
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [isNearBottom]);
-
-  useLayoutEffect(() => {
-    autoScrollRef.current = true;
-  }, [threadId]);
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    const shouldScroll =
-      autoScrollRef.current || (container ? isNearBottom(container) : true);
-    if (!shouldScroll) {
-      return;
-    }
-    if (container) {
-      container.scrollTop = container.scrollHeight;
-      return;
-    }
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [scrollKey, isThinking, isNearBottom, threadId, items.length]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -286,7 +246,7 @@ export function useMessagesViewState({
     autoScrollRef,
     bottomRef,
     containerRef,
-    updateAutoScroll,
+    scrollKey,
     requestAutoScroll,
     expandedItems,
     toggleExpanded,

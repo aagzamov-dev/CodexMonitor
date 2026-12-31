@@ -57,6 +57,8 @@ type UseMainAppLayoutSurfacesArgs = {
   activeWorkspace: WorkspaceInfo | null;
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
+  hasOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   activeItems: LayoutNodesOptions["primary"]["messagesProps"]["items"];
   userInputRequests: SidebarProps["userInputRequests"];
   approvals: LayoutNodesOptions["primary"]["approvalToastsProps"]["approvals"];
@@ -266,6 +268,8 @@ function buildPrimarySurface({
   activeWorkspaceId,
   activeThreadId,
   activeItems,
+  hasOlderMessages,
+  onLoadOlderMessages,
   userInputRequests,
   approvals,
   sidebarRateLimits,
@@ -453,6 +457,8 @@ function buildPrimarySurface({
     },
     messagesProps: {
       items: activeItems,
+      hasOlderMessages,
+      onLoadOlderMessages,
       chatTitle,
       threadId: activeThreadId ?? null,
       workspaceId: activeWorkspace?.id ?? null,
@@ -1008,6 +1014,8 @@ export function useMainAppLayoutSurfaces({
   activeWorkspaceId,
   activeThreadId,
   activeItems,
+  hasOlderMessages,
+  onLoadOlderMessages,
   userInputRequests,
   approvals,
   activeRateLimits,
@@ -1181,6 +1189,8 @@ export function useMainAppLayoutSurfaces({
     activeWorkspaceId,
     activeThreadId,
     activeItems,
+    hasOlderMessages,
+    onLoadOlderMessages,
     userInputRequests,
     approvals,
     activeRateLimits,

@@ -54,6 +54,38 @@ describe("Messages", () => {
     exportMarkdownFileMock.mockReset();
   });
 
+  it("loads once near the top, restores each chat and resumes following on jump", () => {
+    const onLoadOlderMessages = vi.fn();
+    const props = {
+      items: [{ id: "a", kind: "message", role: "user", text: "Hello" } satisfies ConversationItem],
+      isThinking: true, openTargets: [], selectedOpenAppId: "", hasOlderMessages: true,
+      onLoadOlderMessages,
+    };
+    const chat = (threadId: string) => <Messages {...props} threadId={threadId} />;
+    const { container, rerender } = render(chat("first"));
+    const panel = container.querySelector(".messages") as HTMLElement;
+    Object.defineProperties(panel, {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 400 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    expect(onLoadOlderMessages).toHaveBeenCalledTimes(1);
+    onLoadOlderMessages.mockClear();
+    panel.scrollTop = 40;
+    fireEvent.scroll(panel);
+    fireEvent.scroll(panel);
+    expect(onLoadOlderMessages).toHaveBeenCalledTimes(1);
+    rerender(chat("second"));
+    expect(panel.scrollTop).toBe(1000);
+    rerender(chat("first"));
+    expect(panel.scrollTop).toBe(40);
+    const jump = screen.getByRole("button", { name: "Scroll to bottom" });
+    expect(jump.querySelector(".messages-jump-dots")).toBeTruthy();
+    fireEvent.click(jump);
+    expect(panel.scrollTop).toBe(1000);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+  });
+
   it("keeps long histories windowed and reaches the oldest row on scroll", () => {
     vi.useFakeTimers();
     const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
@@ -77,6 +109,58 @@ describe("Messages", () => {
     } finally {
       height.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("excludes streaming growth below the reader from short chat prepend compensation", () => {
+    const chat = (ids: string[]) => <Messages threadId="chat" isThinking openTargets={[]}
+      selectedOpenAppId="" items={ids.map(id => ({ kind: "message", role: "assistant", id, text: id }))} />;
+    const { container, rerender } = render(chat(["current", "stream"]));
+    const panel = container.querySelector(".messages") as HTMLElement;
+    Object.defineProperties(panel, { scrollHeight: { value: 950, configurable: true }, clientHeight: { value: 400 } });
+    const offset = vi.spyOn(HTMLElement.prototype, "offsetTop", "get")
+      .mockImplementation(function (this: HTMLElement) { return this.textContent === "current" && container.textContent?.includes("prior") ? 100 : 0; });
+    try {
+      panel.scrollTop = 60;
+      fireEvent.scroll(panel);
+      Object.defineProperty(panel, "scrollHeight", { value: 1350 });
+      rerender(chat(["prior", "current", "stream"]));
+      expect(panel.scrollTop).toBe(160);
+    } finally { offset.mockRestore(); }
+  });
+
+  it("anchors the same virtual row after loading older messages and switching chats", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("messages") ? 500 : 120;
+      });
+    try {
+      const items = Array.from({ length: 80 }, (_, i): ConversationItem => ({
+        id: String(i), kind: "message", role: "user", text: "Message " + i,
+      }));
+      const chat = (threadId: string, start: number) => (
+        <Messages threadId={threadId} items={items.slice(start)} isThinking={false}
+          openTargets={[]} selectedOpenAppId="" />
+      );
+      const { container, rerender } = render(chat("reading", 20));
+      const panel = container.querySelector(".messages") as HTMLElement;
+      Object.defineProperties(panel, {
+        scrollHeight: { value: 11000 },
+        clientHeight: { value: 500 },
+      });
+      panel.scrollTop = 1400;
+      fireEvent.scroll(panel);
+      rerender(chat("reading", 0));
+      expect(panel.scrollTop).toBe(1400 + 20 * 134);
+      fireEvent.scroll(panel);
+      rerender(chat("other", 0));
+      fireEvent.scroll(panel);
+      rerender(chat("reading", 0));
+      expect(panel.scrollTop).toBe(1400 + 20 * 134);
+      fireEvent.scroll(panel);
+      expect(screen.getByText("Message 30")).toBeTruthy();
+    } finally {
+      height.mockRestore();
     }
   });
 

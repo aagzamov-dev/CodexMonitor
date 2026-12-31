@@ -90,7 +90,7 @@ describe("paired app command adapter", () => {
     expect(await adapter.invoke("resume_thread", { threadId: "t1", workspaceId: workspace.id }))
       .toEqual({
         result: { thread: { ...thread, turns: [{ id: "turn" }] } },
-        hasEarlierTurns: true,
+        hasEarlierTurns: true, olderCursor: "earlier",
       });
     expect(requests).toHaveBeenLastCalledWith("my-pc", "thread/resume", expect.objectContaining({ threadId: "t1", initialTurnsPage: expect.objectContaining({itemsView:"summary"}) }));
     expect(adapter.event("item/agentMessage/delta", { threadId: "t1", delta: "hello" })).toEqual({
@@ -115,9 +115,15 @@ describe("paired app command adapter", () => {
     const args = { workspaceId: workspace.id, threadId: "t1" };
     await expect(adapter.invoke("resume_thread", args)).resolves.toEqual({
       result: { thread: { ...thread, turns: [{ id: "new" }] } },
-      hasEarlierTurns: true,
+      hasEarlierTurns: true, olderCursor: "earlier",
       activeWriterElsewhere: true,
     });
+    requests.mockClear();
+    await expect(adapter.invoke("read_thread", { ...args, includeTurns: true, olderCursor: "earlier" })).resolves.toEqual({
+      result: { thread: { id: "t1", turns: [{ id: "old" }] } },
+      hasEarlierTurns: false,
+    });
+    expect(requests).toHaveBeenCalledTimes(1);
     await expect(adapter.invoke("read_thread", { ...args, includeTurns: true })).resolves.toEqual({
       result: { thread: { ...thread, turns: [{ id: "old" }, { id: "new" }] } },
       hasEarlierTurns: false,

@@ -150,21 +150,26 @@ pub(crate) async fn read_thread(
     workspace_id: String,
     thread_id: String,
     include_turns: Option<bool>,
+    older_cursor: Option<String>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let include_turns = include_turns.unwrap_or(false);
     if remote_backend::is_remote_mode(&*state).await {
+        let mut params = json!({ "workspaceId": workspace_id, "threadId": thread_id, "includeTurns": include_turns });
+        if let Some(cursor) = older_cursor {
+            params["olderCursor"] = json!(cursor);
+        }
         return remote_backend::call_remote(
             &*state,
             app,
             "read_thread",
-            json!({ "workspaceId": workspace_id, "threadId": thread_id, "includeTurns": include_turns }),
+            params,
         )
         .await;
     }
 
-    codex_core::read_thread_core(&state.sessions, workspace_id, thread_id, include_turns).await
+    codex_core::read_thread_core(&state.sessions, workspace_id, thread_id, include_turns, older_cursor).await
 }
 
 #[tauri::command]

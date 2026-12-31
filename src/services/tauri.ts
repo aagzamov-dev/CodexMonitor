@@ -1126,8 +1126,11 @@ export async function resumeThread(workspaceId: string, threadId: string) {
   return invoke<unknown>("resume_thread", { workspaceId, threadId, recentTurns: true });
 }
 
-export function readThreadHistory(workspaceId: string, threadId: string): Promise<unknown> {
-  return invoke<unknown>("read_thread", { workspaceId, threadId, includeTurns: true });
+export function readThreadHistory(workspaceId: string, threadId: string, olderCursor?: string): Promise<unknown> {
+  return invoke<unknown>("read_thread", {
+    workspaceId, threadId, includeTurns: true,
+    ...(olderCursor !== undefined && { olderCursor }),
+  });
 }
 
 export async function readThread(workspaceId: string, threadId: string) {

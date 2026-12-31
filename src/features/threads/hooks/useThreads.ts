@@ -1,5 +1,6 @@
 import { useMachineActive, useMachinePrefix } from "@app/hooks/machineSession";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { pairedHost } from "@services/pairedHost";
 import * as Sentry from "@sentry/react";
 import type {
   CollabAgentRef,
@@ -83,6 +84,7 @@ const SAVED_HISTORY_FALLBACK_DELAY_MS = 250;
 
 type ThreadOpening = { historyTimer?: ReturnType<typeof setTimeout> };
 type ThreadHistoryHydration = symbol | "complete" | "needs-read";
+type SavedThreadPage = { items: ConversationItem[]; olderCursor?: string };
 
 export function useThreads({
   activeWorkspace,
@@ -574,13 +576,59 @@ export function useThreads({
   const opening = useRef(new Map<string, ThreadOpening>());
   const pendingClose = useRef(new Map<string, string>());
   const releases = useRef(new Map<string, Promise<void>>());
-  const fallbackReads = useRef(new Map<string, Promise<ConversationItem[] | null>>());
+  const fallbackReads = useRef(new Map<string, Promise<SavedThreadPage | null>>());
   const historyHydrations = useRef(new Map<string, ThreadHistoryHydration>());
   const closedHistoryThreads = useRef(new Set<string>());
   const historyMounted = useRef(true);
   const [savedHistoryByThread, setSavedHistoryByThread] = useState<
     Record<string, ConversationItem[]>
   >({});
+  const olderCursors = useRef(new Map<string, string>());
+  const visibleThread = useRef(activeThreadId);
+  visibleThread.current = activeThreadId;
+  const pendingPage = useRef<symbol | null>(null);
+  useEffect(() => {
+    return () => { pendingPage.current = null; };
+  }, [activeWorkspaceId, activeThreadId]);
+
+  const onLoadOlderMessages = useCallback(async () => {
+    if (!activeThreadId || !activeWorkspaceId || pendingPage.current) return;
+    const cursor = olderCursors.current.get(activeThreadId);
+    if (!cursor) return;
+    const request = Symbol();
+    pendingPage.current = request;
+    try {
+      const response = await readThreadHistory(activeWorkspaceId, activeThreadId, cursor);
+      if (pendingPage.current !== request || !machineActive() ||
+          olderCursors.current.get(activeThreadId) !== cursor) return;
+      if (!response || typeof response !== "object") return;
+      const thread = extractThreadFromResponse(response as Record<string, unknown>);
+      if (thread?.id !== activeThreadId || !Array.isArray(thread.turns)) return;
+      const next = "olderCursor" in response ? response.olderCursor : undefined;
+      if (typeof next === "string" && next && next !== cursor) {
+        olderCursors.current.set(activeThreadId, next);
+      } else {
+        olderCursors.current.delete(activeThreadId);
+        historyHydrations.current.set(activeThreadId, "complete");
+      }
+      const items = buildItemsFromThread(thread);
+      if (savedHistoryByThread[activeThreadId] && !itemsByThreadRef.current[activeThreadId]?.length) {
+        setSavedHistoryByThread(previous => {
+          const saved = previous[activeThreadId];
+          if (!saved) return previous;
+          const existing = new Set(saved.map(item => item.id));
+          return { ...previous, [activeThreadId]: [...items.filter(item => !existing.has(item.id)), ...saved] };
+        });
+      } else {
+        dispatch({ type: "prependThreadHistory", threadId: activeThreadId, items });
+      }
+    } catch (error) {
+      onDebug?.({ id: `${Date.now()}-older-turns`, timestamp: Date.now(), source: "error",
+        label: "Loading older messages failed", payload: String(error) });
+    } finally {
+      if (pendingPage.current === request) pendingPage.current = null;
+    }
+  }, [activeThreadId, activeWorkspaceId, machineActive, onDebug, savedHistoryByThread]);
   const clearSavedHistory = useCallback((threadIds: string[]) => {
     setSavedHistoryByThread(previous => {
       if (!threadIds.some(threadId => threadId in previous)) return previous;
@@ -611,13 +659,18 @@ export function useThreads({
     };
   }, []);
 
-  const readSavedThreadHistory = useCallback(async (workspaceId: string, threadId: string) => {
+  const readSavedThreadHistory = useCallback(async (workspaceId: string, threadId: string, preview = false) => {
     try {
-      const response = await readThreadHistory(workspaceId, threadId);
+      const response = preview
+        ? await readThreadHistory(workspaceId, threadId, "")
+        : await readThreadHistory(workspaceId, threadId);
       const thread = response && typeof response === "object"
         ? extractThreadFromResponse(response as Record<string, unknown>)
         : null;
-      return thread?.id === threadId ? buildItemsFromThread(thread) : null;
+      if (thread?.id !== threadId) return null;
+      const olderCursor = response && typeof response === "object" && "olderCursor" in response &&
+        typeof response.olderCursor === "string" ? response.olderCursor : undefined;
+      return { items: buildItemsFromThread(thread), olderCursor };
     } catch (error) {
       onDebug?.({
         id: `${Date.now()}-thread-history-read-error`,
@@ -631,26 +684,45 @@ export function useThreads({
   }, [onDebug]);
 
   const loadSavedThreadHistory = useCallback((workspaceId: string, threadId: string) => {
-    if (closedHistoryThreads.current.has(threadId) || fallbackReads.current.has(threadId) ||
+    if (visibleThread.current !== threadId || !machineActive() ||
+      closedHistoryThreads.current.has(threadId) || fallbackReads.current.has(threadId) ||
       loadedThreadsRef.current[threadId] ||
       itemsByThreadRef.current[threadId]?.length) {
       return;
     }
-    const read = readSavedThreadHistory(workspaceId, threadId);
+    const read = readSavedThreadHistory(workspaceId, threadId, true);
     fallbackReads.current.set(threadId, read);
-    void read.then(items => {
+    void read.then(page => {
       if (fallbackReads.current.get(threadId) !== read) return;
-      if (items && !loadedThreadsRef.current[threadId]) {
-        setSavedHistoryByThread(previous => ({ ...previous, [threadId]: items }));
+      if (page && !loadedThreadsRef.current[threadId]) {
+        if (page.olderCursor) olderCursors.current.set(threadId, page.olderCursor);
+        setSavedHistoryByThread(previous => ({ ...previous, [threadId]: page.items }));
       }
       // A partial resume can reuse this read even if the history arrived first.
-      if (!items || !opening.current.has(threadId)) fallbackReads.current.delete(threadId);
+      if (!page || !opening.current.has(threadId)) fallbackReads.current.delete(threadId);
     });
-  }, [readSavedThreadHistory]);
+  }, [machineActive, readSavedThreadHistory]);
 
   const handleThreadResumeSnapshot = useCallback(
-    (workspaceId: string, threadId: string, hasEarlierTurns: boolean, didHydrate: boolean) => {
+    (
+      workspaceId: string, threadId: string, hasEarlierTurns: boolean,
+      didHydrate: boolean, olderCursor?: string, resetBoundary?: boolean,
+    ) => {
       if (!historyMounted.current) return;
+      if (resetBoundary) {
+        historyHydrations.current.delete(threadId);
+        olderCursors.current.delete(threadId);
+      }
+      if (olderCursor) {
+        // Keep the oldest loaded boundary across reconnects and writer handoffs.
+        if (!itemsByThreadRef.current[threadId]?.length ||
+            (!olderCursors.current.has(threadId) && historyHydrations.current.get(threadId) !== "complete")) {
+          olderCursors.current.set(threadId, olderCursor);
+        }
+        fallbackReads.current.delete(threadId);
+        clearSavedHistory([threadId]);
+        return;
+      }
       if (closedHistoryThreads.current.has(threadId)) {
         if (didHydrate) historyHydrations.current.set(threadId, hasEarlierTurns ? "needs-read" : "complete");
         return;
@@ -661,6 +733,7 @@ export function useThreads({
       const fallback = fallbackReads.current.get(threadId);
       fallbackReads.current.delete(threadId);
       if (!hasEarlierTurns) {
+        olderCursors.current.delete(threadId);
         historyHydrations.current.set(threadId, "complete");
         clearSavedHistory([threadId]);
         return;
@@ -669,16 +742,22 @@ export function useThreads({
       const hydration = Symbol();
       historyHydrations.current.set(threadId, hydration);
       void (async () => {
-        let items = await (fallback ?? readSavedThreadHistory(workspaceId, threadId));
+        let page = await (fallback ?? readSavedThreadHistory(workspaceId, threadId));
         if (historyHydrations.current.get(threadId) !== hydration) return;
-        if (!items) items = await readSavedThreadHistory(workspaceId, threadId);
+        if (!page) page = await readSavedThreadHistory(workspaceId, threadId);
         if (historyHydrations.current.get(threadId) !== hydration) return;
-        if (!items) {
+        if (!page) {
           historyHydrations.current.set(threadId, "needs-read");
           return;
         }
-        historyHydrations.current.set(threadId, "complete");
-        dispatch({ type: "prependThreadHistory", threadId, items });
+        if (page.olderCursor) {
+          olderCursors.current.set(threadId, page.olderCursor);
+          historyHydrations.current.delete(threadId);
+        } else {
+          olderCursors.current.delete(threadId);
+          historyHydrations.current.set(threadId, "complete");
+        }
+        dispatch({ type: "prependThreadHistory", threadId, items: page.items });
         clearSavedHistory([threadId]);
       })();
     },
@@ -1056,7 +1135,7 @@ export function useThreads({
             }
             request.historyTimer = setTimeout(() => {
               loadSavedThreadHistory(targetId, threadId);
-            }, SAVED_HISTORY_FALLBACK_DELAY_MS);
+            }, pairedHost ? 1500 : SAVED_HISTORY_FALLBACK_DELAY_MS);
             if (!hasProcessingThreadInWorkspace(targetId)) {
               await ensureWorkspaceRuntimeCodexArgsBestEffort(targetId, threadId, "resume");
             }
@@ -1104,6 +1183,7 @@ export function useThreads({
       closedHistoryThreads.current.add(threadId);
       fallbackReads.current.delete(threadId);
       historyHydrations.current.delete(threadId);
+      olderCursors.current.delete(threadId);
       clearSavedHistory([threadId]);
       unpinThread(workspaceId, threadId);
       dispatch({ type: "removeThread", workspaceId, threadId });
@@ -1140,6 +1220,10 @@ export function useThreads({
     activeThreadWritable,
     activeThreadOpening: Boolean(activeThreadId && state.threadResumeLoadingById[activeThreadId]),
     hasLocalThreadSnapshot,
+    hasOlderMessages: Boolean(activeThreadId && !state.threadResumeLoadingById[activeThreadId] &&
+      olderCursors.current.has(activeThreadId) &&
+      (maxItemsPerThread === null || (activeItems.length || preparedSavedItems?.length || 0) < maxItemsPerThread)),
+    onLoadOlderMessages,
     activeItems: activeItems.length === 0 && preparedSavedItems ? preparedSavedItems : activeItems,
     approvals: state.approvals,
     userInputRequests: state.userInputRequests,

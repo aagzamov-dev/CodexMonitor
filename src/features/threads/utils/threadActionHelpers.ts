@@ -37,6 +37,7 @@ type ThreadRecord = Record<string, unknown>;
 type ThreadStatusLookup = Record<string, { isProcessing?: boolean } | undefined>;
 
 export type ResumeHydrationPlan = {
+  resetHistoryBoundary?: boolean;
   keepLocalProcessing: boolean;
   lastMessageText: string | null;
   lastMessageTimestamp: number | null;
@@ -183,11 +184,14 @@ export function buildResumeHydrationPlan({
   }
 
   const items = buildItemsFromThread(thread);
+  let resetHistoryBoundary = false;
   let mergedItems = items.length > 0 ? items : localItems;
   if (preserveEarlierItems && items.length > 0 && localItems.length > 0) {
     const recentIds = new Set(items.map(item => item.id));
     const overlap = localItems.findIndex(item => recentIds.has(item.id));
-    mergedItems = [...(overlap === -1 ? localItems : localItems.slice(0, overlap)), ...items];
+    // Disjoint snapshots may have missing turns between them. Page back from the new one.
+    resetHistoryBoundary = overlap === -1;
+    if (overlap >= 0) mergedItems = [...localItems.slice(0, overlap), ...items];
   }
   const resumedTurnState = getResumedTurnState(thread);
   const keepLocalProcessing =
@@ -213,6 +217,7 @@ export function buildResumeHydrationPlan({
   }
 
   return {
+    resetHistoryBoundary,
     keepLocalProcessing,
     lastMessageText: lastMessageText || null,
     lastMessageTimestamp: lastMessageText ? getThreadTimestamp(thread) : null,

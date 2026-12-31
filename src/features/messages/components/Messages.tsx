@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useCallback, useLayoutEffect, useMemo } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import ArrowDown from "lucide-react/dist/esm/icons/arrow-down";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
 import Terminal from "lucide-react/dist/esm/icons/terminal";
@@ -13,7 +14,7 @@ import { PlanReadyFollowupMessage } from "../../app/components/PlanReadyFollowup
 import { RequestUserInputMessage } from "../../app/components/RequestUserInputMessage";
 import { DownloadChat } from "../hooks/useRemoteDownload";
 import { useFileLinkOpener } from "../hooks/useFileLinkOpener";
-import { formatCount, parseReasoning } from "../utils/messageRenderUtils";
+import { SCROLL_THRESHOLD_PX, formatCount, parseReasoning } from "../utils/messageRenderUtils";
 import {
   DiffRow,
   ExploreRow,
@@ -30,6 +31,8 @@ const ESTIMATED_ROW_HEIGHT = 120;
 const ROW_GAP = 14;
 
 type MessagesProps = {
+  hasOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   items: ConversationItem[];
   threadId: string | null;
   chatTitle?: string | null;
@@ -60,6 +63,8 @@ type MessagesProps = {
 export const Messages = memo(function Messages({
   items,
   threadId,
+  hasOlderMessages,
+  onLoadOlderMessages,
   chatTitle = null,
   workspaceId = null,
   isThinking,
@@ -117,7 +122,7 @@ export const Messages = memo(function Messages({
     autoScrollRef,
     bottomRef,
     containerRef,
-    updateAutoScroll,
+    scrollKey,
     requestAutoScroll,
     expandedItems,
     toggleExpanded,
@@ -147,6 +152,17 @@ export const Messages = memo(function Messages({
     const entry = groupedItems[index];
     return entry.kind === "toolGroup" ? `group:${entry.group.id}` : entry.item.id;
   }, [groupedItems]);
+  const chatKey = JSON.stringify([workspaceId, threadId]);
+  const positions = useRef(new Map<string, {
+    top: number;
+    rowKey: string;
+    inset: number;
+    rowTop: number;
+  }>());
+  const previousChat = useRef<string | null>(null);
+  const previousFirst = useRef<string | undefined>(undefined);
+  const requestedOlder = useRef(false);
+  const [showJump, setShowJump] = useState(false);
   const history = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     enabled: windowed,
     count: groupedItems.length,
@@ -164,10 +180,85 @@ export const Messages = memo(function Messages({
   history.shouldAdjustScrollPositionOnItemSizeChange = (row, _delta, instance) =>
     !autoScrollRef.current && row.end <= (instance.scrollOffset ?? 0);
   const totalHeight = windowed ? history.getTotalSize() : 0;
+  const firstKey = groupedItems.length ? getRowKey(0) : undefined;
+
+  const jumpToBottom = () => {
+    autoScrollRef.current = true;
+    positions.current.delete(chatKey);
+    setShowJump(false);
+    requestAutoScroll();
+  };
+
+  const updateAutoScroll = () => {
+    const panel = containerRef.current;
+    if (!panel || !firstKey) return;
+    const top = panel.scrollTop;
+    const movedUp = top < (positions.current.get(chatKey)?.top ?? panel.scrollHeight);
+    const following = panel.scrollHeight - top - panel.clientHeight <= 4;
+    autoScrollRef.current = following;
+    setShowJump(!following);
+    if (following) {
+      positions.current.delete(chatKey);
+    } else {
+      const row = windowed ? history.getVirtualItemForOffset(top) : undefined;
+      positions.current.set(chatKey, {
+        top,
+        rowTop: windowed ? 0 : panel.querySelector<HTMLElement>("[data-history-row]")?.offsetTop ?? 0,
+        rowKey: row ? String(row.key) : firstKey,
+        inset: top - (row?.start ?? 0),
+      });
+    }
+    if (top > SCROLL_THRESHOLD_PX) {
+      requestedOlder.current = false;
+    } else if (
+      movedUp && !following && hasOlderMessages && onLoadOlderMessages && !requestedOlder.current
+    ) {
+      requestedOlder.current = true;
+      onLoadOlderMessages();
+    }
+  };
+
   useLayoutEffect(() => {
-    // A measured Markdown row can be taller than its estimate.
-    if (windowed && autoScrollRef.current) requestAutoScroll();
-  }, [autoScrollRef, requestAutoScroll, totalHeight, windowed]);
+    const panel = containerRef.current;
+    if (!panel) return;
+    const switched = previousChat.current !== chatKey;
+    const prepended = previousFirst.current !== firstKey;
+    if (switched) requestedOlder.current = false;
+    if (switched || prepended) {
+      previousChat.current = chatKey;
+      previousFirst.current = firstKey;
+      const saved = positions.current.get(chatKey);
+      autoScrollRef.current = !saved;
+      setShowJump(Boolean(saved && firstKey));
+      if (saved && firstKey) {
+        // Recompute the offset from the same row after a prepend or a virtual cache reset.
+        const index = groupedItems.findIndex((_, i) => getRowKey(i) === saved.rowKey);
+        const row = windowed ? history.measurementsCache[index] : undefined;
+        if (row) {
+          panel.scrollTop = row.start + saved.inset;
+        } else if (!switched && index > 0) {
+          const anchor = panel.querySelector<HTMLElement>(`[data-history-row="${index}"]`);
+          panel.scrollTop = saved.top + (anchor?.offsetTop ?? saved.rowTop) - saved.rowTop;
+        } else {
+          panel.scrollTop = saved.top;
+        }
+        saved.top = panel.scrollTop;
+        if (!windowed) saved.rowTop = panel.querySelector<HTMLElement>(`[data-history-row="${index}"]`)?.offsetTop ?? 0;
+      }
+    }
+    requestAutoScroll();
+  }, [
+    autoScrollRef, chatKey, containerRef, firstKey, getRowKey, groupedItems, history,
+    isThinking, requestAutoScroll, scrollKey, totalHeight, windowed,
+  ]);
+
+  useLayoutEffect(() => {
+    const content = containerRef.current?.querySelector(".messages-inner");
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(requestAutoScroll);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [containerRef, requestAutoScroll]);
 
   const planFollowupNode =
     planFollowup.shouldShow && onPlanAccept && onPlanSubmitChanges ? (
@@ -321,6 +412,7 @@ export const Messages = memo(function Messages({
   };
 
   return (
+    <>
     <div
       className="messages messages-full"
       ref={containerRef}
@@ -328,6 +420,11 @@ export const Messages = memo(function Messages({
     >
       <DownloadChat.Provider value={downloadChat}>
       <div className="messages-inner">
+        {hasOlderMessages && onLoadOlderMessages && (
+          <button className="messages-earlier" type="button" onClick={onLoadOlderMessages}>
+            Load earlier messages
+          </button>
+        )}
         {windowed ? history.getVirtualItems().map((row, index, rows) => (
           <div
             key={row.key}
@@ -340,7 +437,9 @@ export const Messages = memo(function Messages({
           >
             {renderEntry(groupedItems[row.index])}
           </div>
-        )) : groupedItems.map(renderEntry)}
+        )) : groupedItems.map((entry, index) => (
+          <div key={getRowKey(index)} data-history-row={index}>{renderEntry(entry)}</div>
+        ))}
         {planFollowupNode}
         {userInputNode}
         <WorkingIndicator
@@ -369,5 +468,15 @@ export const Messages = memo(function Messages({
       </div>
       </DownloadChat.Provider>
     </div>
+    {showJump && (
+      <button className="messages-jump" type="button" aria-label="Scroll to bottom"
+        onClick={jumpToBottom}>
+        <ArrowDown size={16} aria-hidden />
+        {isThinking && (
+          <span className="messages-jump-dots" aria-hidden><i /><i /><i /></span>
+        )}
+      </button>
+    )}
+    </>
   );
 });

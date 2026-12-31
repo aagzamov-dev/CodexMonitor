@@ -77,7 +77,8 @@ pub(super) async fn try_handle(
                 Err(err) => return Some(Err(err)),
             };
             let include_turns = parse_optional_bool(params, "includeTurns").unwrap_or(false);
-            Some(state.read_thread(workspace_id, thread_id, include_turns).await)
+            let older_cursor = parse_optional_string(params, "olderCursor");
+            Some(state.read_thread(workspace_id, thread_id, include_turns, older_cursor).await)
         }
         "thread_live_subscribe" => {
             let workspace_id = match parse_string(params, "workspaceId") {

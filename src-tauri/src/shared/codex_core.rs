@@ -298,7 +298,8 @@ fn apply_initial_turns_page(response: &mut Value) {
         if let Some(Value::Array(mut turns)) = page.remove("data") {
             turns.reverse();
             thread.insert("turns".into(), Value::Array(turns));
-            if page.get("nextCursor").and_then(Value::as_str).is_some() {
+            if let Some(cursor) = page.remove("nextCursor").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+                response["olderCursor"] = cursor;
                 response["hasEarlierTurns"] = Value::Bool(true);
             }
             return;
@@ -365,11 +366,11 @@ pub(crate) async fn resume_thread_core(
             workspace_id.clone(),
             thread_id.clone(),
             !recent_turns,
+            None,
         )
         .await?;
         if recent_turns && snapshot.pointer("/result/thread").is_some() {
-            let mut page_params = recent_turns_page();
-            page_params["threadId"] = json!(thread_id);
+            let page_params = turns_list_params(&thread_id, "");
             let mut page = session
                 .send_request_for_workspace(&workspace_id, "thread/turns/list", page_params)
                 .await?;
@@ -377,7 +378,7 @@ pub(crate) async fn resume_thread_core(
                 snapshot["result"]["initialTurnsPage"] = page["result"].take();
                 apply_initial_turns_page(&mut snapshot);
             } else {
-                snapshot = read_thread_core(sessions, workspace_id, thread_id, true).await?;
+                snapshot = read_thread_core(sessions, workspace_id, thread_id, true, None).await?;
             }
         }
         snapshot["activeWriterElsewhere"] = Value::Bool(true);
@@ -398,13 +399,46 @@ pub(crate) async fn release_thread_core(
         .await
 }
 
+fn turns_list_params(thread_id: &str, cursor: &str) -> Value {
+    let mut params = recent_turns_page();
+    params["threadId"] = json!(thread_id);
+    if !cursor.is_empty() {
+        params["cursor"] = json!(cursor);
+        params["limit"] = json!(6);
+    }
+    params
+}
+
+fn apply_older_turns_page(response: &mut Value, thread_id: &str) -> Result<(), String> {
+    if let Some(error) = response.get("error") {
+        return Err(error["message"].as_str().unwrap_or("Failed to list turns").to_string());
+    }
+    if !response.pointer("/result/data").is_some_and(Value::is_array) {
+        return Err("Missing thread turns page".to_string());
+    }
+    let page = response["result"].take();
+    response["result"] = json!({"thread": {"id": thread_id}, "initialTurnsPage": page});
+    response["hasEarlierTurns"] = Value::Bool(false);
+    apply_initial_turns_page(response);
+    Ok(())
+}
+
 pub(crate) async fn read_thread_core(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     workspace_id: String,
     thread_id: String,
     include_turns: bool,
+    older_cursor: Option<String>,
 ) -> Result<Value, String> {
     let session = get_session_clone(sessions, &workspace_id).await?;
+    if let Some(cursor) = older_cursor {
+        let params = turns_list_params(&thread_id, &cursor);
+        let mut response = session
+            .send_request_for_workspace(&workspace_id, "thread/turns/list", params)
+            .await?;
+        apply_older_turns_page(&mut response, &thread_id)?;
+        return Ok(response);
+    }
     let params = json!({ "threadId": thread_id, "includeTurns": include_turns });
     session
         .send_request_for_workspace(&workspace_id, "thread/read", params)
@@ -1073,7 +1107,20 @@ mod tests {
         );
         assert_eq!(response["result"]["model"], "m");
         assert_eq!(response["hasEarlierTurns"], true);
+        assert_eq!(response["olderCursor"], "older");
         assert!(response["result"].get("initialTurnsPage").is_none());
+    }
+
+    #[test]
+    fn older_turns_page_preserves_cursor_and_stops_at_end() {
+        let mut response = json!({"result": {"data": [{"id":"b"}, {"id":"a"}], "nextCursor": null}});
+        apply_older_turns_page(&mut response, "t").unwrap();
+        assert_eq!(response["result"]["thread"], json!({"id":"t","turns":[{"id":"a"},{"id":"b"}]}));
+        assert_eq!(response["hasEarlierTurns"], false);
+        assert!(response.get("olderCursor").is_none());
+        assert_eq!(turns_list_params("t", "opaque")["limit"], 6);
+        assert_eq!(turns_list_params("t", "opaque")["cursor"], "opaque");
+        assert!(turns_list_params("t", "").get("cursor").is_none());
     }
 
     #[test]

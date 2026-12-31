@@ -301,6 +301,7 @@ export function createPairedAdapter(hostId: string, request: Request, createWork
     return {
       result: { thread: { ...result.thread, turns: [...page.data].reverse() } },
       hasEarlierTurns: Boolean(page.nextCursor),
+      ...(page.nextCursor && { olderCursor: page.nextCursor }),
     };
   }
 
@@ -454,6 +455,12 @@ export function createPairedAdapter(hostId: string, request: Request, createWork
       case "resume_thread":
         return resumeThread(project, threadId);
       case "read_thread": {
+        if (typeof args.olderCursor === "string") {
+          const page = await send<Page>("thread/turns/list", {
+            threadId, ...TURN_PAGE, deferImages: true, cursor: args.olderCursor || null,
+          });
+          return withHistory({ thread: { id: threadId } }, page);
+        }
         const result = await send<ThreadResult>("thread/read", { threadId, includeTurns: false });
         rememberThread(result.thread, project);
         return args.includeTurns === true

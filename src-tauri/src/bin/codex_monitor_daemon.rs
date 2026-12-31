@@ -672,8 +672,9 @@ impl DaemonState {
         workspace_id: String,
         thread_id: String,
         include_turns: bool,
+        older_cursor: Option<String>,
     ) -> Result<Value, String> {
-        codex_core::read_thread_core(&self.sessions, workspace_id, thread_id, include_turns).await
+        codex_core::read_thread_core(&self.sessions, workspace_id, thread_id, include_turns, older_cursor).await
     }
 
     async fn thread_live_subscribe(

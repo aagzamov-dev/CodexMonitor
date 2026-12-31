@@ -90,6 +90,47 @@ describe("useThreads UX integration", () => {
     return { result: { thread } };
   }
 
+  it("cancels the delayed preview when leaving a slow chat", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => result.current.setActiveThreadId(null));
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    await act(async () => finish(savedThread("Latest")));
+    expect(readThreadHistory).not.toHaveBeenCalled();
+  });
+
+  it("only loads the next older page on demand and ignores stale pages after switching", async () => {
+    vi.mocked(resumeThread)
+      .mockResolvedValueOnce({ ...savedThread("Latest"), hasEarlierTurns: true, olderCursor: "page2" })
+      .mockResolvedValueOnce(savedThread("Another"));
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(readThreadHistory).not.toHaveBeenCalled();
+    expect(result.current.hasOlderMessages).toBe(true);
+    let resolvePage: (value: unknown) => void = () => {};
+    vi.mocked(readThreadHistory).mockImplementationOnce(() => new Promise(resolve => { resolvePage = resolve; }));
+    await act(async () => {
+      result.current.onLoadOlderMessages();
+      result.current.onLoadOlderMessages();
+    });
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved", "page2");
+    await act(async () => result.current.setActiveThreadId("second"));
+    await act(async () => resolvePage(fullSavedThread()));
+    await act(async () => result.current.setActiveThreadId("saved"));
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["reply"]);
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(fullSavedThread());
+    await act(async () => result.current.onLoadOlderMessages());
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["older", "reply"]);
+    expect(result.current.hasOlderMessages).toBe(false);
+  });
+
   it("does not create a thread on a newly selected machine after delayed setup", async () => {
     let finish = () => {};
     const setup = new Promise<void>(resolve => { finish = resolve; });
@@ -118,7 +159,7 @@ describe("useThreads UX integration", () => {
     await act(async () => result.current.setActiveThreadId("saved"));
     expect(readThreadHistory).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    expect(readThreadHistory).toHaveBeenCalledWith("ws-1", "saved");
+    expect(readThreadHistory).toHaveBeenCalledWith("ws-1", "saved", "");
     expect(result.current.activeItems).toEqual([
       expect.objectContaining({ id: "reply", text: "Saved reply" }),
     ]);
@@ -151,7 +192,7 @@ describe("useThreads UX integration", () => {
     );
     await act(async () => result.current.setActiveThreadId("saved"));
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved", "");
     await act(async () => finishResume(savedThread("Latest reply")));
     expect(result.current.activeThreadWritable).toBe(true);
     await act(async () => finishRead(savedThread("Older reply")));
@@ -227,11 +268,43 @@ describe("useThreads UX integration", () => {
     await act(async () => finishResume({ ...savedThread("Latest reply"), hasEarlierTurns: true }));
     if (!fallbackSettled) await act(async () => finishRead(fullSavedThread()));
 
-    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved");
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved", "");
     expect(result.current.activeItems).toEqual([
       expect.objectContaining({ id: "older", text: "Older reply" }),
       expect.objectContaining({ id: "reply", text: "Latest reply" }),
     ]);
+  });
+
+  it.each([false, true])("keeps paginated history after metadata-only resume, preview first = %s", async (previewFirst) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finishResume: (value: unknown) => void = () => {};
+    let finishRead: (value: unknown) => void = () => {};
+    vi.mocked(resumeThread).mockImplementationOnce(() =>
+      new Promise(resolve => { finishResume = resolve; }),
+    );
+    vi.mocked(readThreadHistory)
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+      .mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    const preview = { ...savedThread("Saved reply"), olderCursor: "page2" };
+    if (previewFirst) await act(async () => finishRead(preview));
+    await act(async () => finishResume({ result: { thread: { id: "saved", turns: [] } }, hasEarlierTurns: true }));
+    if (!previewFirst) await act(async () => finishRead(preview));
+
+    expect(readThreadHistory).toHaveBeenCalledExactlyOnceWith("ws-1", "saved", "");
+    expect(result.current.hasOlderMessages).toBe(true);
+    await act(async () => result.current.onLoadOlderMessages());
+    expect(readThreadHistory).toHaveBeenLastCalledWith("ws-1", "saved", "page2");
+    expect(result.current.activeItems).toEqual([
+      expect.objectContaining({ id: "older", text: "Older reply" }),
+      expect.objectContaining({ id: "reply", text: "Saved reply" }),
+    ]);
+    expect(result.current.hasOlderMessages).toBe(false);
   });
 
   it("retries restoring earlier history after a forced refresh when the first read fails", async () => {
@@ -333,6 +406,38 @@ describe("useThreads UX integration", () => {
       expect.objectContaining({ id: "older", text: "Older reply" }),
       expect.objectContaining({ id: "reply", text: "Latest reply" }),
     ]);
+  });
+
+  it("uses the new boundary when a refreshed page has no cached overlap", async () => {
+    const latest = savedThread("After handoff");
+    latest.result.thread.turns[0].items[0].id = "fresh";
+    vi.mocked(resumeThread).mockResolvedValueOnce(savedThread("Before handoff"))
+      .mockResolvedValueOnce({ ...latest, hasEarlierTurns: true, olderCursor: "gap" });
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => { await result.current.refreshThread("ws-1", "saved"); });
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["fresh"]);
+    expect(result.current.hasOlderMessages).toBe(true);
+    vi.mocked(readThreadHistory).mockResolvedValueOnce(fullSavedThread());
+    await act(async () => result.current.onLoadOlderMessages());
+    expect(readThreadHistory).toHaveBeenCalledWith("ws-1", "saved", "gap");
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["older", "reply", "fresh"]);
+  });
+
+  it("pages through saved messages if writer resume failed", async () => {
+    vi.mocked(resumeThread).mockRejectedValueOnce(new Error("Cannot resume"));
+    vi.mocked(readThreadHistory).mockResolvedValueOnce({ ...savedThread("Saved"), olderCursor: "previous" })
+      .mockResolvedValueOnce(fullSavedThread());
+    const { result } = renderHook(() =>
+      useThreads({ activeWorkspace: workspace, onWorkspaceConnected: vi.fn() }),
+    );
+    await act(async () => result.current.setActiveThreadId("saved"));
+    await act(async () => result.current.onLoadOlderMessages());
+    expect(readThreadHistory).toHaveBeenLastCalledWith("ws-1", "saved", "previous");
+    expect(result.current.activeItems.map(item => item.id)).toEqual(["older", "reply"]);
+    expect(result.current.activeThreadWritable).toBe(false);
   });
 
   it("keeps saved history available and exposes a retry after writer resume fails", async () => {

@@ -1,5 +1,4 @@
 import { useMachineActive, useMachinePrefix } from "@app/hooks/machineSession";
-import { pairedHost } from "@services/pairedHost";
 import { useCallback, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type {
@@ -77,6 +76,8 @@ type UseThreadActionsOptions = {
     threadId: string,
     hasEarlierTurns: boolean,
     didHydrate: boolean,
+    olderCursor?: string,
+    resetHistoryBoundary?: boolean,
   ) => void;
   onThreadCodexMetadataDetected?: (
     workspaceId: string,
@@ -260,12 +261,13 @@ export function useThreadActions({
           replaceOnResumeRef.current[threadId] = false;
         }
         const hasEarlierTurns = response?.hasEarlierTurns === true;
+        const olderCursor = typeof response?.olderCursor === "string" ? response.olderCursor : undefined;
         const hydrationPlan = buildResumeHydrationPlan({
           thread,
           workspaceId,
           threadId,
           replaceLocal: shouldReplace,
-          preserveEarlierItems: Boolean(pairedHost && hasEarlierTurns),
+          preserveEarlierItems: hasEarlierTurns,
           localItems,
           localStatus: threadStatusByIdRef.current[threadId],
           localActiveTurnId: activeTurnIdByThreadRef.current[threadId] ?? null,
@@ -273,7 +275,7 @@ export function useThreadActions({
         });
         if (!hydrationPlan.shouldHydrate) {
           loadedThreadsRef.current[threadId] = !readOnly;
-          onThreadResumeSnapshot?.(workspaceId, threadId, hasEarlierTurns, false);
+          onThreadResumeSnapshot?.(workspaceId, threadId, hasEarlierTurns, false, olderCursor);
           return { writableThreadId: readOnly ? null : threadId, hasSnapshot: true };
         }
         if (hydrationPlan.keepLocalProcessing) {
@@ -329,7 +331,9 @@ export function useThreadActions({
           );
         }
         loadedThreadsRef.current[threadId] = !readOnly;
-        onThreadResumeSnapshot?.(workspaceId, threadId, hasEarlierTurns, true);
+        onThreadResumeSnapshot?.(
+          workspaceId, threadId, hasEarlierTurns, true, olderCursor, hydrationPlan.resetHistoryBoundary,
+        );
         return { writableThreadId: readOnly ? null : threadId, hasSnapshot: true };
       } catch (error) {
         onDebug?.({
