@@ -20,46 +20,8 @@ export const useSettingsShortcutDrafts = ({
   );
 
   useEffect(() => {
-    setShortcutDrafts({
-      model: appSettings.composerModelShortcut ?? "",
-      access: appSettings.composerAccessShortcut ?? "",
-      reasoning: appSettings.composerReasoningShortcut ?? "",
-      collaboration: appSettings.composerCollaborationShortcut ?? "",
-      interrupt: appSettings.interruptShortcut ?? "",
-      newAgent: appSettings.newAgentShortcut ?? "",
-      newWorktreeAgent: appSettings.newWorktreeAgentShortcut ?? "",
-      newCloneAgent: appSettings.newCloneAgentShortcut ?? "",
-      archiveThread: appSettings.archiveThreadShortcut ?? "",
-      projectsSidebar: appSettings.toggleProjectsSidebarShortcut ?? "",
-      gitSidebar: appSettings.toggleGitSidebarShortcut ?? "",
-      branchSwitcher: appSettings.branchSwitcherShortcut ?? "",
-      debugPanel: appSettings.toggleDebugPanelShortcut ?? "",
-      terminal: appSettings.toggleTerminalShortcut ?? "",
-      cycleAgentNext: appSettings.cycleAgentNextShortcut ?? "",
-      cycleAgentPrev: appSettings.cycleAgentPrevShortcut ?? "",
-      cycleWorkspaceNext: appSettings.cycleWorkspaceNextShortcut ?? "",
-      cycleWorkspacePrev: appSettings.cycleWorkspacePrevShortcut ?? "",
-    });
-  }, [
-    appSettings.composerAccessShortcut,
-    appSettings.composerModelShortcut,
-    appSettings.composerReasoningShortcut,
-    appSettings.composerCollaborationShortcut,
-    appSettings.interruptShortcut,
-    appSettings.newAgentShortcut,
-    appSettings.newWorktreeAgentShortcut,
-    appSettings.newCloneAgentShortcut,
-    appSettings.archiveThreadShortcut,
-    appSettings.toggleProjectsSidebarShortcut,
-    appSettings.toggleGitSidebarShortcut,
-    appSettings.branchSwitcherShortcut,
-    appSettings.toggleDebugPanelShortcut,
-    appSettings.toggleTerminalShortcut,
-    appSettings.cycleAgentNextShortcut,
-    appSettings.cycleAgentPrevShortcut,
-    appSettings.cycleWorkspaceNextShortcut,
-    appSettings.cycleWorkspacePrevShortcut,
-  ]);
+    setShortcutDrafts(buildShortcutDrafts(appSettings));
+  }, [appSettings]);
 
   const updateShortcut = async (key: ShortcutSettingKey, value: string | null) => {
     const draftKey = SHORTCUT_DRAFT_KEY_BY_SETTING[key];
@@ -77,11 +39,9 @@ export const useSettingsShortcutDrafts = ({
     event: ReactKeyboardEvent<HTMLInputElement>,
     key: ShortcutSettingKey,
   ) => {
-    if (event.key === "Tab" && key !== "composerCollaborationShortcut") {
-      return;
-    }
-    if (event.key === "Tab" && !event.shiftKey) {
-      return;
+    if (event.key === "Tab") {
+      const modifiedTab = key.startsWith("activeChat") && (event.ctrlKey || event.altKey || event.metaKey);
+      if (!modifiedTab && !(key === "composerCollaborationShortcut" && event.shiftKey)) return;
     }
     event.preventDefault();
     if (event.key === "Backspace" || event.key === "Delete") {

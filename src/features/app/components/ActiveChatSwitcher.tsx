@@ -1,3 +1,4 @@
+import { matchesShortcut } from "@utils/shortcuts";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useMachineActive } from "@app/hooks/machineSession";
 import type { DesktopChatTab } from "@app/hooks/useDesktopChatTabs";
@@ -11,10 +12,17 @@ export type ActiveChatItem = DesktopChatTab & {
 type ActiveChatSwitcherProps = {
   items: ActiveChatItem[];
   activeId: string | null;
+  nextShortcut?: string | null;
+  previousShortcut?: string | null;
+  menuShortcut?: string | null;
   onSelect: (tab: DesktopChatTab) => void;
 };
 
-type ChatCycle = { items: ActiveChatItem[]; index: number };
+type ChatCycle = {
+  items: ActiveChatItem[];
+  index: number;
+  release: "Control" | "Meta" | "Alt" | null;
+};
 type SwitcherView = { cycle: ChatCycle; closing: boolean };
 
 const SHOW_DELAY_MS = 130;
@@ -89,35 +97,43 @@ export function ActiveChatSwitcher(props: ActiveChatSwitcherProps) {
     const cancel = () => finish();
     function keydown(event: KeyboardEvent) {
       const current = cycle.current;
-      if (current && event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancel();
-        return;
-      }
-      if (
-        event.key !== "Tab" ||
-        !event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        !latest.current.machineActive() ||
-        anotherModalIsOpen()
-      ) return;
+      const { items: liveItems, activeId, machineActive, nextShortcut = "ctrl+tab",
+        previousShortcut = "ctrl+shift+tab", menuShortcut } = latest.current;
+      if (event.isComposing || event.defaultPrevented || !machineActive()) return;
+      if (!current && !event.ctrlKey && !event.metaKey && !event.altKey) return;
 
-      const items = current?.items ?? latest.current.items;
-      if (!items.length) return;
+      const items = current?.items ?? liveItems;
+      const menu = matchesShortcut(event, menuShortcut);
+      const forward = matchesShortcut(event, nextShortcut);
+      const backward = matchesShortcut(event, previousShortcut);
+      const navigate = current && !menu && !forward && !backward;
+      const arrow = navigate && (event.key === "ArrowDown" || event.key === "ArrowUp");
+      const command = navigate && ["Escape", "Enter", "Tab"].includes(event.key);
+      if (!arrow && !command && !menu && !forward && !backward) return;
+      if ((!items.length && !menu && !current) || anotherModalIsOpen()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.repeat) return;
-
-      const currentIndex = current?.index ?? items.findIndex(item => item.id === latest.current.activeId);
-      const step = event.shiftKey ? -1 : 1;
+      if (event.repeat && !arrow) return;
+      if (navigate && event.key === "Escape") return cancel();
+      if (navigate && event.key === "Enter") return finish(items[current.index]?.id);
+      if (menu) {
+        if (current?.release === null) return cancel();
+        window.clearTimeout(showTimer.current);
+        window.clearTimeout(closeTimer.current);
+        const index = current?.index ?? Math.max(0, items.findIndex(item => item.id === activeId));
+        cycle.current = { items, index, release: null };
+        visible.current = true;
+        setView({ cycle: cycle.current, closing: false });
+        return;
+      }
+      if (!items.length || (!arrow && !forward && !backward)) return;
+      const currentIndex = current?.index ?? items.findIndex(item => item.id === activeId);
+      const step = arrow ? (event.key === "ArrowUp" ? -1 : 1) : backward ? -1 : 1;
       const index = currentIndex < 0
-        ? event.shiftKey ? items.length - 1 : 0
+        ? step < 0 ? items.length - 1 : 0
         : (currentIndex + step + items.length) % items.length;
-      const next = { items, index };
+      const release = current ? current.release : event.ctrlKey ? "Control" : event.metaKey ? "Meta" : "Alt";
+      const next: ChatCycle = { items, index, release };
       cycle.current = next;
 
       if (visible.current) {
@@ -137,7 +153,8 @@ export function ActiveChatSwitcher(props: ActiveChatSwitcherProps) {
       }
     }
     function keyup(event: KeyboardEvent) {
-      if (event.key !== "Control" || event.ctrlKey || !cycle.current) return;
+      const release = cycle.current?.release;
+      if (!cycle.current || !release || event.key !== release || event.getModifierState(release)) return;
       const { items, index } = cycle.current;
       finish(items[index]?.id);
     }
@@ -160,7 +177,8 @@ export function ActiveChatSwitcher(props: ActiveChatSwitcherProps) {
   }, [finish]);
 
   if (!view) return null;
-  const { items, index } = view.cycle;
+  const { items, index, release } = view.cycle;
+  const modifier = release === "Control" ? "Ctrl" : release === "Meta" ? "Cmd" : "Alt";
   return (
     <div aria-hidden={view.closing || undefined}>
       <ModalShell
@@ -178,7 +196,7 @@ export function ActiveChatSwitcher(props: ActiveChatSwitcherProps) {
           tabIndex={-1}
           role="listbox"
           aria-label="Chats"
-          aria-activedescendant={`${id}-${index}`}
+          aria-activedescendant={items.length ? `${id}-${index}` : undefined}
         >
           {items.map((item, row) => (
             <div
@@ -200,7 +218,18 @@ export function ActiveChatSwitcher(props: ActiveChatSwitcherProps) {
             </div>
           ))}
         </div>
-        <div className="active-chat-switcher-hint">Release Ctrl to switch · Esc to cancel</div>
+        {!items.length && <div className="active-chat-switcher-empty">No active chats. Pin a chat or start a draft to see it here.</div>}
+        <div className="active-chat-switcher-hint">
+          {items.length > 0 && (release ? (
+            <span>Release <kbd>{modifier}</kbd> to switch</span>
+          ) : (
+            <>
+              <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
+              <span><kbd>Enter</kbd> Switch</span>
+            </>
+          ))}
+          <span><kbd>Esc</kbd> Cancel</span>
+        </div>
       </ModalShell>
     </div>
   );

@@ -168,7 +168,7 @@ export function ThreadRow({
       }}
     >
       <span className={`thread-status ${statusClass}`} aria-hidden
-        title={inSwitcher ? "Active chat · Ctrl+Tab" : undefined}
+        title={inSwitcher ? "Active chat" : undefined}
         style={inSwitcher ? { outline: "1px solid var(--text-muted)", outlineOffset: 2 } : undefined} />
       <div className="thread-content">
         <div className="thread-headline">

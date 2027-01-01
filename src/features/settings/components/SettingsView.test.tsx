@@ -98,6 +98,9 @@ const baseSettings: AppSettings = {
   newAgentShortcut: null,
   newWorktreeAgentShortcut: null,
   newCloneAgentShortcut: null,
+  activeChatNextShortcut: "ctrl+tab",
+  activeChatPreviousShortcut: "ctrl+shift+tab",
+  activeChatMenuShortcut: null,
   archiveThreadShortcut: null,
   toggleProjectsSidebarShortcut: null,
   toggleGitSidebarShortcut: null,
@@ -2219,6 +2222,54 @@ describe("SettingsView Shortcuts", () => {
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("records active chat shortcuts without stealing plain Tab or allowing duplicates", async () => {
+    const update = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(
+      <SettingsView
+        workspaceGroups={[]}
+        groupedWorkspaces={[]}
+        ungroupedLabel="Ungrouped"
+        onClose={vi.fn()}
+        onMoveWorkspace={vi.fn()}
+        onDeleteWorkspace={vi.fn()}
+        onCreateWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onRenameWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onMoveWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onDeleteWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        onAssignWorkspaceGroup={vi.fn().mockResolvedValue(null)}
+        reduceTransparency={false}
+        onToggleTransparency={vi.fn()}
+        appSettings={baseSettings}
+        openAppIconById={{}}
+        onUpdateAppSettings={update}
+        onRunDoctor={vi.fn().mockResolvedValue(createDoctorResult())}
+        onUpdateWorkspaceSettings={vi.fn().mockResolvedValue(undefined)}
+        scaleShortcutTitle="Scale shortcut"
+        scaleShortcutText="Use Command +/-"
+        onTestNotificationSound={vi.fn()}
+        onTestSystemNotification={vi.fn()}
+        dictationModelStatus={null}
+        onDownloadDictationModel={vi.fn()}
+        onCancelDictationDownload={vi.fn()}
+        onRemoveDictationModel={vi.fn()}
+        initialSection="shortcuts"
+      />,
+    );
+
+    const field = await screen.findByLabelText("Open active chats menu");
+    expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+    fireEvent.keyDown(field, { key: "Tab", ctrlKey: true });
+    expect(screen.getByRole("alert").textContent).toContain("already assigned");
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "j", ctrlKey: true });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ activeChatMenuShortcut: "ctrl+j" }));
+    fireEvent.keyDown(field, { key: "Backspace" });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ activeChatMenuShortcut: null }));
+    fireEvent.keyDown(screen.getByLabelText("Next active chat"), { key: "Tab", ctrlKey: true });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ activeChatNextShortcut: "ctrl+tab" }));
+    unmount();
   });
 
   it("filters shortcuts by search query", async () => {

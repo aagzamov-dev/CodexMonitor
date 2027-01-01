@@ -262,6 +262,9 @@ export type AppSettings = {
   newAgentShortcut: string | null;
   newWorktreeAgentShortcut: string | null;
   newCloneAgentShortcut: string | null;
+  activeChatNextShortcut: string | null;
+  activeChatPreviousShortcut: string | null;
+  activeChatMenuShortcut: string | null;
   archiveThreadShortcut: string | null;
   toggleProjectsSidebarShortcut: string | null;
   toggleGitSidebarShortcut: string | null;

@@ -122,3 +122,59 @@ it("restores composer focus after cancelling with a visible popup", () => {
   expect(composer).toHaveProperty("value", "Unsent text");
   expect(select).not.toHaveBeenCalled();
 });
+
+it("keeps the menu open on modifier release, wraps with arrows and selects only on Enter", () => {
+  const select = vi.fn();
+  render(<ActiveChatSwitcher items={chats} activeId="first" onSelect={select} menuShortcut="ctrl+j" />);
+  fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+  releaseControl();
+  const menu = screen.getByRole("dialog");
+  fireEvent.keyDown(window, { key: "ArrowUp" });
+  expect(within(menu).getByRole("option", { selected: true }).textContent).toContain("Draft chat");
+  fireEvent.keyDown(window, { key: "ArrowDown" });
+  fireEvent.keyDown(window, { key: "ArrowDown", repeat: true });
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(select).toHaveBeenCalledExactlyOnceWith(chats[1]);
+});
+
+it("allows clearing both cycle shortcuts and cancelling the standalone menu", () => {
+  const select = vi.fn();
+  render(<ActiveChatSwitcher items={chats} activeId="first" onSelect={select}
+    nextShortcut={null} previousShortcut={null} menuShortcut="ctrl+j" />);
+  tab();
+  releaseControl();
+  tab(true);
+  releaseControl();
+  fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  act(() => vi.runAllTimers());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(select).not.toHaveBeenCalled();
+});
+
+it("commits a remapped shortcut on its primary modifier release", () => {
+  const select = vi.fn();
+  render(<ActiveChatSwitcher items={chats} activeId="first" onSelect={select}
+    nextShortcut="alt+j" previousShortcut="alt+shift+j" />);
+  tab();
+  releaseControl();
+  fireEvent.keyDown(window, { key: "j", altKey: true, shiftKey: true });
+  fireEvent.keyUp(window, { key: "Shift", altKey: true });
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.keyUp(window, { key: "Alt" });
+  expect(select).toHaveBeenCalledExactlyOnceWith(chats[2]);
+});
+
+it.each(["Enter", "ArrowUp", "Escape"])("honors repeated Ctrl+%s before menu navigation", key => {
+  const select = vi.fn();
+  render(<ActiveChatSwitcher items={chats} activeId="first" onSelect={select}
+    nextShortcut={`ctrl+${key.toLowerCase()}`} />);
+  fireEvent.keyDown(window, { key, ctrlKey: true });
+  waitForPopup();
+  fireEvent.keyDown(window, { key, ctrlKey: true });
+  expect(select).not.toHaveBeenCalled();
+  releaseControl();
+  expect(select).toHaveBeenCalledExactlyOnceWith(chats[2]);
+});

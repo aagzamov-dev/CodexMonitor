@@ -249,7 +249,7 @@ export function SettingsDisplaySection({
       </SettingsToggleRow>
       <div className="settings-subsection-title">Active chats</div>
       <div className="settings-subsection-subtitle">
-        Hold Ctrl and press Tab to cycle through active chats. Release Ctrl to switch.
+        Choose shortcuts for cycling and opening the active chats menu in Settings → Shortcuts.
       </div>
       <SettingsToggleRow title="Show chat tabs" subtitle="Display open chats above the conversation.">
         <SettingsToggleSwitch

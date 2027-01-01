@@ -482,6 +482,18 @@ pub(crate) struct AppSettings {
     )]
     pub(crate) archive_thread_shortcut: Option<String>,
     #[serde(
+        default = "default_active_chat_next_shortcut",
+        rename = "activeChatNextShortcut"
+    )]
+    pub(crate) active_chat_next_shortcut: Option<String>,
+    #[serde(
+        default = "default_active_chat_previous_shortcut",
+        rename = "activeChatPreviousShortcut"
+    )]
+    pub(crate) active_chat_previous_shortcut: Option<String>,
+    #[serde(default, rename = "activeChatMenuShortcut")]
+    pub(crate) active_chat_menu_shortcut: Option<String>,
+    #[serde(
         default = "default_toggle_projects_sidebar_shortcut",
         rename = "toggleProjectsSidebarShortcut"
     )]
@@ -842,6 +854,14 @@ fn default_new_clone_agent_shortcut() -> Option<String> {
     Some(value.to_string())
 }
 
+fn default_active_chat_next_shortcut() -> Option<String> {
+    Some("ctrl+tab".into())
+}
+
+fn default_active_chat_previous_shortcut() -> Option<String> {
+    Some("ctrl+shift+tab".into())
+}
+
 fn default_archive_thread_shortcut() -> Option<String> {
     let value = if cfg!(target_os = "macos") {
         "cmd+ctrl+a"
@@ -1183,6 +1203,9 @@ impl Default for AppSettings {
             new_worktree_agent_shortcut: default_new_worktree_agent_shortcut(),
             new_clone_agent_shortcut: default_new_clone_agent_shortcut(),
             archive_thread_shortcut: default_archive_thread_shortcut(),
+            active_chat_next_shortcut: default_active_chat_next_shortcut(),
+            active_chat_previous_shortcut: default_active_chat_previous_shortcut(),
+            active_chat_menu_shortcut: None,
             toggle_projects_sidebar_shortcut: default_toggle_projects_sidebar_shortcut(),
             toggle_git_sidebar_shortcut: default_toggle_git_sidebar_shortcut(),
             toggle_debug_panel_shortcut: default_toggle_debug_panel_shortcut(),
@@ -1254,6 +1277,21 @@ mod tests {
     fn app_settings_defaults_from_empty_json() {
         let settings: AppSettings = serde_json::from_str("{}").expect("settings deserialize");
         assert!(settings.codex_bin.is_none());
+        assert_eq!(
+            settings.active_chat_next_shortcut.as_deref(),
+            Some("ctrl+tab")
+        );
+        assert_eq!(
+            settings.active_chat_previous_shortcut.as_deref(),
+            Some("ctrl+shift+tab")
+        );
+        assert!(settings.active_chat_menu_shortcut.is_none());
+        let custom: AppSettings = serde_json::from_str(
+            r#"{"activeChatNextShortcut":null,"activeChatMenuShortcut":"ctrl+j"}"#,
+        )
+        .unwrap();
+        assert!(custom.active_chat_next_shortcut.is_none());
+        assert_eq!(custom.active_chat_menu_shortcut.as_deref(), Some("ctrl+j"));
         let expected_backend_mode = if cfg!(target_os = "ios") {
             BackendMode::Remote
         } else {

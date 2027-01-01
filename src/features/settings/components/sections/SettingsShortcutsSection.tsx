@@ -3,7 +3,7 @@ import {
   SettingsSection,
   SettingsSubsection,
 } from "@/features/design-system/components/settings/SettingsPrimitives";
-import { formatShortcut, getDefaultInterruptShortcut } from "@utils/shortcuts";
+import { formatShortcut, getDefaultInterruptShortcut, matchesShortcut } from "@utils/shortcuts";
 import { isMacPlatform } from "@utils/platformPaths";
 import type {
   ShortcutDraftKey,
@@ -47,14 +47,27 @@ function ShortcutField({
   ) => void;
   onClearShortcut: (key: ShortcutSettingKey) => void;
 }) {
+  const [conflict, setConflict] = useState(false);
   return (
     <div className="settings-field">
       <div className="settings-field-label">{item.label}</div>
       <div className="settings-field-row">
         <input
+          aria-label={item.label}
           className="settings-input settings-input--shortcut"
           value={formatShortcut(shortcutDrafts[item.draftKey])}
-          onKeyDown={(event) => onShortcutKeyDown(event, item.settingKey)}
+          onBlur={() => setConflict(false)}
+          onKeyDown={(event) => {
+            const duplicate = (event.ctrlKey || event.altKey || event.metaKey) && Object.entries(shortcutDrafts).some(([key, value]) =>
+              key !== item.draftKey && (key.startsWith("activeChat") || item.draftKey.startsWith("activeChat")) &&
+              matchesShortcut(event.nativeEvent, value));
+            setConflict(duplicate);
+            if (duplicate) {
+              event.preventDefault();
+              return;
+            }
+            onShortcutKeyDown(event, item.settingKey);
+          }}
           placeholder="Type shortcut"
           readOnly
         />
@@ -66,7 +79,9 @@ function ShortcutField({
           Clear
         </button>
       </div>
-      <div className="settings-help">{item.help}</div>
+      <div className="settings-help" role={conflict ? "alert" : undefined}>
+        {conflict ? "Shortcut already assigned. Clear it first or choose another." : item.help}
+      </div>
     </div>
   );
 }
@@ -108,6 +123,30 @@ export function SettingsShortcutsSection({
             draftKey: "archiveThread",
             settingKey: "archiveThreadShortcut",
             help: `Default: ${formatShortcut(isMac ? "cmd+ctrl+a" : "ctrl+alt+a")}`,
+          },
+        ],
+      },
+      {
+        title: "Active chats",
+        subtitle: "Hold the modifier to cycle, or open the menu and choose with ↑ and ↓.",
+        items: [
+          {
+            label: "Next active chat",
+            draftKey: "activeChatNext",
+            settingKey: "activeChatNextShortcut",
+            help: "Default Ctrl+Tab",
+          },
+          {
+            label: "Previous active chat",
+            draftKey: "activeChatPrevious",
+            settingKey: "activeChatPreviousShortcut",
+            help: "Default Ctrl+Shift+Tab",
+          },
+          {
+            label: "Open active chats menu",
+            draftKey: "activeChatMenu",
+            settingKey: "activeChatMenuShortcut",
+            help: "Off by default. Press Enter to switch or Esc to cancel.",
           },
         ],
       },

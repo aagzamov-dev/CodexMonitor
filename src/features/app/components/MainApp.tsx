@@ -2252,7 +2252,14 @@ export default function MainApp({
           {!isCompact && (
             <>
               {!preferences.showTabs && tabStrip}
-              <ActiveChatSwitcher items={activeChats.items} activeId={desktopChatTabs.activeTabId} onSelect={selectDesktopChatTab} />
+              <ActiveChatSwitcher
+                items={activeChats.items}
+                activeId={desktopChatTabs.activeTabId}
+                onSelect={selectDesktopChatTab}
+                nextShortcut={appSettings.activeChatNextShortcut}
+                previousShortcut={appSettings.activeChatPreviousShortcut}
+                menuShortcut={appSettings.activeChatMenuShortcut}
+              />
             {picker && (!picker.draftId || picker.draftId === movableDraft) && (
               <ChatProjectPicker anchor={picker.anchor} projects={projects}
                 selected={activeWorkspaceId ?? undefined}
