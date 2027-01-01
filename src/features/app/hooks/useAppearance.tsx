@@ -63,7 +63,9 @@ function apply(appearance: Appearance, url: string | null) {
     root.dataset.wallpaper = appearance.scope;
     vars.image = 'url("' + url + '")';
     vars.blur = appearance.blur + "px";
-    vars.visibility = String(appearance.visibility / 100);
+    // App-wide wallpaper has separate panel tints. Only chat can bake in the entire overlay.
+    const overlay = appearance.scope === "chat" ? appearance.overlay : 0;
+    vars.visibility = String((appearance.visibility * (100 - overlay)) / 10000);
     vars.overlay = appearance.overlay + "%";
   } else if (appearance.glassOpacity !== defaultAppearance.glassOpacity) {
     root.dataset.glass = "custom";

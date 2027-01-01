@@ -64,12 +64,16 @@
   inset: calc(-1 * var(--appearance-blur));
   z-index: -1;
   pointer-events: none;
-  background: var(--appearance-image) center / cover no-repeat;
+  /* Rasterize the tint and wallpaper together, independently of scrolling messages. */
+  --wallpaper-tint: color-mix(in srgb, var(--wallpaper-base), transparent calc(var(--appearance-visibility) * 100%));
+  background:
+    linear-gradient(var(--wallpaper-tint), var(--wallpaper-tint)),
+    var(--appearance-image) center / cover no-repeat,
+    var(--wallpaper-base);
+  transform: translateZ(0);
   filter: blur(var(--appearance-blur));
-  opacity: var(--appearance-visibility);
 }
 
-:root[data-wallpaper="chat"] .chat-pane-messages,
 :root[data-wallpaper="app"] .app .content {
   background: color-mix(in srgb, var(--wallpaper-base) var(--appearance-overlay), transparent);
 }

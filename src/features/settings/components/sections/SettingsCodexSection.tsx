@@ -34,6 +34,7 @@ type SettingsCodexSectionProps = {
     status: "idle" | "running" | "done";
     result: CodexUpdateResult | null;
   };
+  globalFilesAvailable: boolean;
   globalAgentsMeta: string;
   globalAgentsError: string | null;
   globalAgentsContent: string;
@@ -120,6 +121,7 @@ export function SettingsCodexSection({
   isSavingSettings,
   doctorState,
   codexUpdateState,
+  globalFilesAvailable,
   globalAgentsMeta,
   globalAgentsError,
   globalAgentsContent,
@@ -539,67 +541,76 @@ export function SettingsCodexSection({
         </div>
       </div>
 
-      <FileEditorCard
-        title="Global AGENTS.md"
-        meta={globalAgentsMeta}
-        error={globalAgentsError}
-        value={globalAgentsContent}
-        placeholder="Add global instructions for Codex agents…"
-        disabled={globalAgentsLoading}
-        refreshDisabled={globalAgentsRefreshDisabled}
-        saveDisabled={globalAgentsSaveDisabled}
-        saveLabel={globalAgentsSaveLabel}
-        onChange={onSetGlobalAgentsContent}
-        onRefresh={onRefreshGlobalAgents}
-        onSave={onSaveGlobalAgents}
-        helpText={
-          <>
-            Stored at <code>~/.codex/AGENTS.md</code>.
-          </>
-        }
-        classNames={{
-          container: "settings-field settings-agents",
-          header: "settings-agents-header",
-          title: "settings-field-label",
-          actions: "settings-agents-actions",
-          meta: "settings-help settings-help-inline",
-          iconButton: "ghost settings-icon-button",
-          error: "settings-agents-error",
-          textarea: "settings-agents-textarea",
-          help: "settings-help",
-        }}
-      />
+      {globalFilesAvailable ? (
+        <>
+          <FileEditorCard
+            title="Global AGENTS.md"
+            meta={globalAgentsMeta}
+            error={globalAgentsError}
+            value={globalAgentsContent}
+            placeholder="Add global instructions for Codex agents…"
+            disabled={globalAgentsLoading}
+            refreshDisabled={globalAgentsRefreshDisabled}
+            saveDisabled={globalAgentsSaveDisabled}
+            saveLabel={globalAgentsSaveLabel}
+            onChange={onSetGlobalAgentsContent}
+            onRefresh={onRefreshGlobalAgents}
+            onSave={onSaveGlobalAgents}
+            helpText={
+              <>
+                Stored at <code>~/.codex/AGENTS.md</code>.
+              </>
+            }
+            classNames={{
+              container: "settings-field settings-agents",
+              header: "settings-agents-header",
+              title: "settings-field-label",
+              actions: "settings-agents-actions",
+              meta: "settings-help settings-help-inline",
+              iconButton: "ghost settings-icon-button",
+              error: "settings-agents-error",
+              textarea: "settings-agents-textarea",
+              help: "settings-help",
+            }}
+          />
 
-      <FileEditorCard
-        title="Global config.toml"
-        meta={globalConfigMeta}
-        error={globalConfigError}
-        value={globalConfigContent}
-        placeholder="Edit the global Codex config.toml…"
-        disabled={globalConfigLoading}
-        refreshDisabled={globalConfigRefreshDisabled}
-        saveDisabled={globalConfigSaveDisabled}
-        saveLabel={globalConfigSaveLabel}
-        onChange={onSetGlobalConfigContent}
-        onRefresh={onRefreshGlobalConfig}
-        onSave={onSaveGlobalConfig}
-        helpText={
-          <>
-            Stored at <code>~/.codex/config.toml</code>.
-          </>
-        }
-        classNames={{
-          container: "settings-field settings-agents",
-          header: "settings-agents-header",
-          title: "settings-field-label",
-          actions: "settings-agents-actions",
-          meta: "settings-help settings-help-inline",
-          iconButton: "ghost settings-icon-button",
-          error: "settings-agents-error",
-          textarea: "settings-agents-textarea",
-          help: "settings-help",
-        }}
-      />
+          <FileEditorCard
+            title="Global config.toml"
+            meta={globalConfigMeta}
+            error={globalConfigError}
+            value={globalConfigContent}
+            placeholder="Edit the global Codex config.toml…"
+            disabled={globalConfigLoading}
+            refreshDisabled={globalConfigRefreshDisabled}
+            saveDisabled={globalConfigSaveDisabled}
+            saveLabel={globalConfigSaveLabel}
+            onChange={onSetGlobalConfigContent}
+            onRefresh={onRefreshGlobalConfig}
+            onSave={onSaveGlobalConfig}
+            helpText={
+              <>
+                Stored at <code>~/.codex/config.toml</code>.
+              </>
+            }
+            classNames={{
+              container: "settings-field settings-agents",
+              header: "settings-agents-header",
+              title: "settings-field-label",
+              actions: "settings-agents-actions",
+              meta: "settings-help settings-help-inline",
+              iconButton: "ghost settings-icon-button",
+              error: "settings-agents-error",
+              textarea: "settings-agents-textarea",
+              help: "settings-help",
+            }}
+          />
+        </>
+      ) : (
+        <p className="settings-help">
+          Global AGENTS.md and config.toml are unavailable over Codex Remote. Edit these files on
+          the paired computer.
+        </p>
+      )}
     </SettingsSection>
   );
 }

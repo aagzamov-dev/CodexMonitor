@@ -19,6 +19,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("keeps defaults unchanged, persists overrides and clears them on reset", () => {
@@ -68,8 +69,10 @@ it("shares validated preferences across windows", () => {
 it("keeps image data out of preferences, releases URLs and survives failed replacements", async () => {
   const file = new File(["private wallpaper"], "private.png");
   vi.mocked(readWallpaper).mockResolvedValue(file);
-  URL.createObjectURL = vi.fn(() => "blob:preview");
-  URL.revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:preview"),
+    revokeObjectURL: vi.fn(),
+  });
   const { result } = mount();
   await act(() => result.current.importWallpaper(file));
   await waitFor(() => expect(result.current.wallpaperUrl).toBe("blob:preview"));
@@ -119,4 +122,33 @@ it("ignores stale wallpaper reads when the image is removed during loading", asy
   });
   expect(result.current.wallpaperUrl).toBeNull();
   expect(document.documentElement.dataset.wallpaper).toBeUndefined();
+});
+
+it("keeps the image dimmed independently of scrolling in either wallpaper scope", async () => {
+  const file = new File(["wallpaper"], "image.png");
+  vi.mocked(readWallpaper).mockResolvedValue(file);
+  const createUrl = vi.fn(() => "blob:stationary");
+  vi.stubGlobal("URL", {
+    createObjectURL: createUrl,
+    revokeObjectURL: vi.fn(),
+  });
+  const { result } = mount();
+  await act(() => result.current.importWallpaper(file));
+  await waitFor(() =>
+    expect(result.current.wallpaperUrl).toBe("blob:stationary"),
+  );
+  const root = document.documentElement;
+  const opacity = () =>
+    Number(root.style.getPropertyValue("--appearance-visibility"));
+  expect(opacity()).toBeCloseTo(0.15);
+  act(() =>
+    result.current.update({ scope: "app", visibility: 80, overlay: 25 }),
+  );
+  expect(opacity()).toBeCloseTo(0.8);
+  expect(root.style.getPropertyValue("--appearance-overlay")).toBe("25%");
+  act(() => result.current.update({ scope: "chat" }));
+  expect(opacity()).toBeCloseTo(0.6);
+  act(() => result.current.update({ overlay: 100 }));
+  expect(opacity()).toBe(0);
+  expect(createUrl).toHaveBeenCalledTimes(1);
 });

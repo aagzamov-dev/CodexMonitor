@@ -23,7 +23,10 @@ import {
   getModelList,
   listWorkspaces,
   probeRemoteWorkspaces,
+  readGlobalAgentsMd,
+  readGlobalCodexConfigToml,
 } from "@services/tauri";
+import { subscribeErrorToasts } from "@services/toasts";
 import { DEFAULT_COMMIT_MESSAGE_PROMPT } from "@utils/commitMessagePrompt";
 import { SettingsView } from "./SettingsView";
 
@@ -36,6 +39,16 @@ vi.mock("@app/hooks/wallpaper", () => ({
   clearWallpaper: vi.fn().mockResolvedValue(undefined),
   readWallpaper: vi.fn().mockResolvedValue(null),
   saveWallpaper: vi.fn().mockResolvedValue(undefined),
+}));
+
+const pairedRuntime = vi.hoisted(() => ({ active: false }));
+
+vi.mock("@services/pairedHost", () => ({
+  get pairedHost() {
+    return pairedRuntime.active
+      ? { environmentId: "office", name: "Office", online: true, scope: "account" }
+      : undefined;
+  },
 }));
 
 vi.mock("@services/tauri", async () => {
@@ -54,6 +67,8 @@ vi.mock("@services/tauri", async () => {
     isMobileRuntime: vi.fn(),
     listWorkspaces: vi.fn(),
     probeRemoteWorkspaces: vi.fn().mockResolvedValue(0),
+    readGlobalAgentsMd: vi.fn().mockResolvedValue({ exists: false, content: "", truncated: false }),
+    readGlobalCodexConfigToml: vi.fn().mockResolvedValue({ exists: false, content: "", truncated: false }),
   };
 });
 
@@ -1178,6 +1193,62 @@ describe("SettingsView Environments", () => {
 });
 
 describe("SettingsView Codex section", () => {
+  it("skips unsupported global files when opening Settings from a paired computer", async () => {
+    pairedRuntime.active = true;
+    const readAgents = vi.mocked(readGlobalAgentsMd).mockClear();
+    const readConfig = vi.mocked(readGlobalCodexConfigToml).mockClear();
+    const unavailable = new Error("This action is unavailable with Codex Remote pairing.");
+    readAgents.mockRejectedValue(unavailable);
+    readConfig.mockRejectedValue(unavailable);
+    const onToast = vi.fn();
+    const unsubscribe = subscribeErrorToasts(onToast);
+
+    try {
+      await act(async () => renderComposerSection());
+      expect(readAgents).not.toHaveBeenCalled();
+      expect(readConfig).not.toHaveBeenCalled();
+      expect(onToast).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+      });
+      expect(screen.getByText(/global AGENTS\.md and config\.toml are unavailable over Codex Remote/i)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /refresh global/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /(?:create|save) global/i })).toBeNull();
+    } finally {
+      unsubscribe();
+      pairedRuntime.active = false;
+      readAgents.mockResolvedValue({ exists: false, content: "", truncated: false });
+      readConfig.mockResolvedValue({ exists: false, content: "", truncated: false });
+    }
+  });
+
+  it.each(["local", "remote"] as const)("still loads global files and reports real read errors in %s mode", async (backendMode) => {
+    vi.mocked(readGlobalAgentsMd).mockResolvedValueOnce({
+      exists: true,
+      content: "# Global instructions",
+      truncated: false,
+    });
+    vi.mocked(readGlobalCodexConfigToml).mockRejectedValueOnce(new Error("Permission denied"));
+    const onToast = vi.fn();
+    const unsubscribe = subscribeErrorToasts(onToast);
+
+    try {
+      await act(async () => renderComposerSection({ appSettings: { backendMode } }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+      });
+      expect(screen.getByDisplayValue("# Global instructions")).toBeTruthy();
+      expect(screen.getByText("Permission denied")).toBeTruthy();
+      expect(onToast).toHaveBeenCalledWith(expect.objectContaining({
+        title: "Couldn’t load global config.toml",
+        message: "Permission denied",
+      }));
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("updates review mode in codex section", async () => {
     cleanup();
     const onUpdateAppSettings = vi.fn().mockResolvedValue(undefined);

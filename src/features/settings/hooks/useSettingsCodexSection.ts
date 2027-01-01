@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { pairedHost } from "@services/pairedHost";
 import type {
   AppSettings,
   CodexDoctorResult,
@@ -47,6 +48,7 @@ export type SettingsCodexSectionProps = {
     status: "idle" | "running" | "done";
     result: CodexUpdateResult | null;
   };
+  globalFilesAvailable: boolean;
   globalAgentsMeta: string;
   globalAgentsError: string | null;
   globalAgentsContent: string;
@@ -102,6 +104,7 @@ export const useSettingsCodexSection = ({
     refresh: refreshDefaultModels,
   } = useSettingsDefaultModels(projects);
 
+  const globalFilesAvailable = !pairedHost;
   const {
     content: globalAgentsContent,
     exists: globalAgentsExists,
@@ -113,7 +116,7 @@ export const useSettingsCodexSection = ({
     setContent: setGlobalAgentsContent,
     refresh: refreshGlobalAgents,
     save: saveGlobalAgents,
-  } = useGlobalAgentsMd();
+  } = useGlobalAgentsMd(globalFilesAvailable);
 
   const {
     content: globalConfigContent,
@@ -126,7 +129,7 @@ export const useSettingsCodexSection = ({
     setContent: setGlobalConfigContent,
     refresh: refreshGlobalConfig,
     save: saveGlobalConfig,
-  } = useGlobalCodexConfigToml();
+  } = useGlobalCodexConfigToml(globalFilesAvailable);
 
   const globalAgentsEditorMeta = buildEditorContentMeta({
     isLoading: globalAgentsLoading,
@@ -257,6 +260,7 @@ export const useSettingsCodexSection = ({
     isSavingSettings,
     doctorState,
     codexUpdateState,
+    globalFilesAvailable,
     globalAgentsMeta: globalAgentsEditorMeta.meta,
     globalAgentsError,
     globalAgentsContent,
