@@ -125,28 +125,39 @@ when starting another run. This changes only the build host. The DMG still targe
 
 | Platform | Installer | Notes |
 | --- | --- | --- |
-| Apple Silicon | DMG | Includes the Codex Remote helper. Ad-hoc signed, without Apple notarization. |
+| Apple Silicon | DMG | Includes the Codex Remote helper. Signed on `main` with the `Codex Monitor Local Signing` certificate. Apple notarization is unavailable for this local certificate. |
 | CachyOS x86_64 | AppImage | Mark the downloaded AppImage executable with `chmod +x` before opening it. |
 | Windows x64 | NSIS EXE | Unsigned. Windows may display a trust warning. |
 
 These builds use `dev.aagzamov.codexmonitor` for app settings, separate from Preview.
 Install the Codex CLI for local sessions. **Check for Updates** opens this fork's GitHub
-releases page. No signing keys or automatic updates are required.
+releases page for manual updates. Keep the same certificate between macOS releases so
+macOS can recognize the app across updates. The first launch after switching to this
+certificate may ask for folder access again.
 
 To prepare a release, set a new matching version in the app manifests and lockfiles,
-then run the workflow on `main` with the draft option checked. Only the draft job has
-release write access. Review the files and notes on GitHub before publishing manually.
+then run the workflow on `main` with the draft option checked. The macOS job on `main`
+requires Actions secrets `MACOS_CERTIFICATE_P12` (the base64-encoded, password-protected
+PKCS#12 identity named `Codex Monitor Local Signing`) and `MACOS_CERTIFICATE_PASSWORD`
+(its export password). Manual runs on other branches produce ad-hoc signed Mac test builds.
+Only the draft job has release write access. Review the files and notes on GitHub before
+publishing manually.
 
-### Local macOS Preview
+### Local signed macOS builds
 
-Keep the same local signing identity and bundle identifier across Preview builds so macOS can
-remember folder access. The first launch may ask for access again. Before installing the app,
-run these commands with your own local identity. Signing here is only for local testing.
+With `Codex Monitor Local Signing` available in your keychain, build a signed release
+or Preview for local testing. To have macOS recognize a local release and a GitHub release
+as the same app, use the same certificate on both. Preview has its own bundle identifier
+`dev.aagzamov.codexmonitor.preview` and its own folder permissions.
 
 ```bash
-bash scripts/build-paired-mac.sh --no-sign --config '{"identifier":"dev.aagzamov.codexmonitor.preview"}'
-CODESIGN_IDENTITY="Your local code signing identity" bash scripts/sign-preview-mac.sh "src-tauri/target/release/bundle/macos/Codex Monitor.app"
+bash scripts/build-signed-mac.sh
+bash scripts/build-signed-mac.sh --preview
 ```
+
+To sign an existing paired `.app`, run `bash scripts/sign-release-mac.sh APP` with
+the bundle path. Set `CODESIGN_IDENTITY` to a certificate's SHA-1 fingerprint to select
+it explicitly, or set `CODESIGN_KEYCHAIN` to search a specific keychain file.
 
 ### iOS + Tailscale Setup (TCP)
 
