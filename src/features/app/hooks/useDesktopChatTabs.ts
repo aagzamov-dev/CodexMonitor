@@ -33,7 +33,7 @@ type UseDesktopChatTabsOptions = {
   isThreadHidden: (workspaceId: string, threadId: string) => boolean;
 };
 
-function chatTabId(workspaceId: string, threadId: string | null) {
+export function chatTabId(workspaceId: string, threadId: string | null) {
   return JSON.stringify([workspaceId, threadId]);
 }
 

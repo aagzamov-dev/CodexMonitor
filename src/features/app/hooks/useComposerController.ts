@@ -97,6 +97,7 @@ export function useComposerController({
   );
 
   const {
+    imagesByThread,
     activeImages,
     attachImages,
     pickImages,
@@ -226,6 +227,8 @@ export function useComposerController({
     activeDraftId,
     tabMentions,
     getTabDraftText,
+    draftTexts: composerDraftsByThread,
+    draftImages: imagesByThread,
     clearTabDraft,
     activeImages,
     attachImages,

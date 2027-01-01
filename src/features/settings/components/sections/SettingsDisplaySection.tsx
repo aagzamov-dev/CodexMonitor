@@ -1,5 +1,6 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useContext, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { AppSettings } from "@/types";
+import { ChatPreferencesContext } from "@app/hooks/useActiveChats";
 import {
   CODE_FONT_SIZE_MAX,
   CODE_FONT_SIZE_MIN,
@@ -69,6 +70,7 @@ export function SettingsDisplaySection({
   onTestNotificationSound,
   onTestSystemNotification,
 }: SettingsDisplaySectionProps) {
+  const { preferences, update } = useContext(ChatPreferencesContext);
   const scrollbackUnlimited = appSettings.chatHistoryScrollbackItems === null;
   const [scrollbackDraft, setScrollbackDraft] = useState(() => {
     const value = appSettings.chatHistoryScrollbackItems;
@@ -243,6 +245,59 @@ export function SettingsDisplaySection({
                 !appSettings.threadTitleAutogenerationEnabled,
             })
           }
+        />
+      </SettingsToggleRow>
+      <div className="settings-subsection-title">Active chats</div>
+      <div className="settings-subsection-subtitle">
+        Hold Ctrl and press Tab to cycle through active chats. Release Ctrl to switch.
+      </div>
+      <SettingsToggleRow title="Show chat tabs" subtitle="Display open chats above the conversation.">
+        <SettingsToggleSwitch
+          aria-label="Show chat tabs"
+          pressed={preferences.showTabs}
+          onClick={() => update({ showTabs: !preferences.showTabs })}
+        />
+      </SettingsToggleRow>
+      <div className="settings-field">
+        <label className="settings-field-label" htmlFor="active-chat-retention">
+          Keep completed chats
+        </label>
+        <select
+          id="active-chat-retention"
+          className="settings-select"
+          aria-describedby="active-chat-retention-help"
+          value={preferences.retentionMinutes}
+          onChange={(event) => update({ retentionMinutes: Number(event.target.value) })}
+        >
+          <option value={5}>5 minutes</option>
+          <option value={15}>15 minutes</option>
+          <option value={30}>30 minutes</option>
+          <option value={60}>1 hour</option>
+          <option value={120}>2 hours</option>
+        </select>
+        <div className="settings-help" id="active-chat-retention-help">
+          Time a completed chat stays in the switcher after you read its response.
+        </div>
+      </div>
+      <SettingsToggleRow title="Include unsent drafts">
+        <SettingsToggleSwitch
+          aria-label="Include unsent drafts"
+          pressed={preferences.includeDrafts}
+          onClick={() => update({ includeDrafts: !preferences.includeDrafts })}
+        />
+      </SettingsToggleRow>
+      <SettingsToggleRow title="Include pinned chats">
+        <SettingsToggleSwitch
+          aria-label="Include pinned chats"
+          pressed={preferences.includePinned}
+          onClick={() => update({ includePinned: !preferences.includePinned })}
+        />
+      </SettingsToggleRow>
+      <SettingsToggleRow title="Restore active chats after restart">
+        <SettingsToggleSwitch
+          aria-label="Restore active chats after restart"
+          pressed={preferences.restore}
+          onClick={() => update({ restore: !preferences.restore })}
         />
       </SettingsToggleRow>
       <div className="settings-subsection-title">Chat</div>

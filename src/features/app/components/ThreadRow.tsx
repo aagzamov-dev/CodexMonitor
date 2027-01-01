@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { ActiveChatsContext } from "../hooks/useActiveChats";
+import { chatTabId } from "../hooks/useDesktopChatTabs";
 import type { CSSProperties, MouseEvent } from "react";
 
 import type { ThreadSummary } from "../../../types";
@@ -87,6 +90,7 @@ export function ThreadRow({
   showPinnedLabel = true,
 }: ThreadRowProps) {
   const relativeTime = getThreadTime(thread);
+  const inSwitcher = useContext(ActiveChatsContext).ids.has(chatTabId(workspaceId, thread.id));
   const badge = getThreadArgsBadge?.(workspaceId, thread.id) ?? null;
   const modelBadge =
     thread.modelId && thread.modelId.trim().length > 0
@@ -163,7 +167,9 @@ export function ThreadRow({
         }
       }}
     >
-      <span className={`thread-status ${statusClass}`} aria-hidden />
+      <span className={`thread-status ${statusClass}`} aria-hidden
+        title={inSwitcher ? "Active chat · Ctrl+Tab" : undefined}
+        style={inSwitcher ? { outline: "1px solid var(--text-muted)", outlineOffset: 2 } : undefined} />
       <div className="thread-content">
         <div className="thread-headline">
           <span className="thread-name" title={contextLabel ? `${thread.name} · ${contextLabel}` : thread.name}>{thread.name}</span>

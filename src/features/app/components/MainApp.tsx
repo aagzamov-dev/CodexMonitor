@@ -1,3 +1,6 @@
+import { ActiveChatSwitcher } from "./ActiveChatSwitcher";
+import { ActiveChatsContext, ChatPreferencesContext, useActiveChats, useChatPreferences } from "../hooks/useActiveChats";
+import { chatTabId } from "../hooks/useDesktopChatTabs";
 import { ChatProjectPicker } from "./ChatProjectPicker";
 import { useMachinePrefix } from "../hooks/machineSession";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down";
@@ -857,7 +860,10 @@ export default function MainApp({
     threadsByWorkspace,
     isThreadHidden,
   });
-  const { convertDraft, restoredTab } = desktopChatTabs;
+  const chatSettings = useChatPreferences();
+  const { preferences } = chatSettings;
+  const { convertDraft } = desktopChatTabs;
+  const restoredTab = preferences.restore ? desktopChatTabs.restoredTab : undefined;
   const didRestoreChatTabsRef = useRef(false);
   const restoringDesktopChat = !isCompact && !!restoredTab?.threadId && (
     (!didRestoreChatTabsRef.current && !activeWorkspaceId) ||
@@ -1712,51 +1718,81 @@ export default function MainApp({
     .filter(workspace => workspace.kind !== "worktree" && !deletingWorktreeIds.has(workspace.id));
   const newChatWorkspace = activeWorkspace ?? projects.find(project => project.id === lastProject) ??
     (projects.length === 1 ? projects[0] : null);
-  const desktopChatTabsNode = !isCompact
-    ? (
-      <>
-        {picker && (!picker.draftId || picker.draftId === movableDraft) && (
-          <ChatProjectPicker anchor={picker.anchor} projects={projects}
-            selected={activeWorkspaceId ?? undefined}
-            remote={Boolean(pairedHost) || appSettings.backendMode === "remote"}
-            addFolder={addWorkspaceFromPath} close={() => setPicker(null)}
-            choose={workspace => {
-              setPicker(null);
-              if (!picker.draftId) {
-                void handleAddAgent(workspace);
-              } else if (isDraftSelected(picker.draftId)) {
-                exitDiffView();
-                selectWorkspace(workspace.id);
-                setActiveThreadId(null, workspace.id);
-                startNewAgentDraft(workspace.id, picker.draftId);
-                requestAnimationFrame(() => composerInputRef.current?.focus());
-              }
-            }} />
-        )}
-        <ChatTabStrip
-          onForkThread={openForkPrompt}
-          onChooseProject={button => setPicker({ anchor: button.getBoundingClientRect(), draftId: null })}
-          tabs={desktopChatTabs.tabs.map((tab) => {
-            if (!tab.draftId) {
-              return tab;
-            }
-            const title = composerWorkspaceState.getTabDraftText(tab.draftId).trim().replace(/\s+/g, " ");
-            return title
-              ? { ...tab, title: title.length > 32 ? `${title.slice(0, 32)}…` : title }
-              : tab;
-          })}
-          activeTabId={desktopChatTabs.activeTabId}
-          onSelect={selectDesktopChatTab}
-          onClose={closeDesktopChatTab}
-          onNewChat={
-            newChatWorkspace && !deletingWorktreeIds.has(newChatWorkspace.id)
-              ? () => void handleAddAgent(newChatWorkspace)
-              : null
-          }
-        />
-      </>
-      )
-    : null;
+  const titledTabs = desktopChatTabs.tabs.map(tab => {
+    if (!tab.draftId) return tab;
+    const title = composerWorkspaceState.getTabDraftText(tab.draftId).trim().replace(/\s+/g, " ");
+    return title ? { ...tab, title: title.length > 32 ? title.slice(0, 32) + "…" : title } : tab;
+  });
+  const waiting = new Set<string>();
+  for (const request of approvals) {
+    const id = request.params.threadId ?? request.params.thread_id;
+    if (typeof id === "string") waiting.add(chatTabId(request.workspace_id, id));
+  }
+  for (const request of userInputRequests) {
+    waiting.add(chatTabId(request.workspace_id, request.params.thread_id));
+  }
+  const { draftTexts, draftImages } = composerWorkspaceState;
+  // Hidden tabs have no close button. Only drop a blank draft on departure.
+  const lastHiddenDraft = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = lastHiddenDraft.current;
+    lastHiddenDraft.current = preferences.showTabs || isCompact ? null : activeDraftId;
+    if (!previous || preferences.showTabs || isCompact || previous === activeDraftId ||
+        pendingDrafts.has(previous) || draftTexts[`draft:${previous}`] ||
+        draftImages[`draft:${previous}`]?.length) return;
+    const abandoned = desktopChatTabs.tabs.find(tab => tab.draftId === previous);
+    if (abandoned) desktopChatTabs.closeTab(abandoned);
+  }, [activeDraftId, desktopChatTabs, draftImages, draftTexts, isCompact, pendingDrafts, preferences.showTabs]);
+  const candidates = useMemo(() => {
+    const tabs: DesktopChatTab[] = [];
+    // Pin lookups read a ref that changes without changing the callback.
+    void pinnedThreadsVersion;
+    const pinned = new Set<string>();
+    if (!isCompact) {
+      for (const [workspaceId, threads] of Object.entries(threadsByWorkspace)) {
+        const workspace = workspacesById.get(workspaceId);
+        if (!workspace || deletingWorktreeIds.has(workspaceId)) continue;
+        for (const thread of threads) {
+          if (thread.isSubagent || isThreadHidden(workspaceId, thread.id)) continue;
+          const id = chatTabId(workspaceId, thread.id);
+          if (isThreadPinned(workspaceId, thread.id)) pinned.add(id);
+          tabs.push({ id, workspaceId, workspaceName: workspace.name, kind: "chat",
+            threadId: thread.id, title: thread.name || "Chat" });
+        }
+      }
+    }
+    return { tabs, pinned };
+  }, [isCompact, threadsByWorkspace, workspacesById, deletingWorktreeIds, isThreadHidden, isThreadPinned, pinnedThreadsVersion]);
+  const candidatesById = new Map(candidates.tabs.map(tab => [tab.id, tab]));
+  for (const tab of titledTabs) {
+    if (tab.kind !== "workspace") candidatesById.set(tab.id, tab);
+  }
+  const drafts = new Set<string>();
+  for (const tab of candidatesById.values()) {
+    const key = tab.threadId ?? tab.id;
+    if (draftTexts[key]?.trim() || draftImages[key]?.length) drafts.add(tab.id);
+  }
+  const activeChats = useActiveChats({
+    tabs: Array.from(candidatesById.values()), activeId: desktopChatTabs.activeTabId,
+    preferences, statuses: threadStatusById, pinned: candidates.pinned, waiting, drafts,
+  });
+  const tabStrip = !isCompact ? (
+    <ChatTabStrip
+      hidden={!preferences.showTabs}
+      onForkThread={openForkPrompt}
+      onChooseProject={button => setPicker({ anchor: button?.getBoundingClientRect() ?? new DOMRect(90, 32), draftId: null })}
+      tabs={titledTabs}
+      activeTabId={desktopChatTabs.activeTabId}
+      onSelect={selectDesktopChatTab}
+      onClose={closeDesktopChatTab}
+      onNewChat={
+        newChatWorkspace && !deletingWorktreeIds.has(newChatWorkspace.id)
+          ? () => void handleAddAgent(newChatWorkspace)
+          : null
+      }
+    />
+  ) : null;
+  const desktopChatTabsNode = preferences.showTabs ? tabStrip : null;
   useArchiveShortcut({
     isEnabled: isThreadOpen,
     shortcut: appSettings.archiveThreadShortcut,
@@ -2210,23 +2246,51 @@ export default function MainApp({
   });
 
   return (
-    <MainAppShell {...mainAppShellProps}>
-      {forkSource && (
-        <ForkChatPrompt
-          key={forkSource.threadId}
-          sourceName={forkSource.name}
-          fork={async () => {
-            const { workspaceId, threadId } = forkSource;
-            const workspace = workspacesById.get(workspaceId);
-            if (!workspace) return null;
-            if (!workspace.connected) await connectWorkspace(workspace);
-            return forkThreadForWorkspace(workspaceId, threadId, { activate: false });
-          }}
-          rename={(id, name) => renameThread(forkSource.workspaceId, id, name)}
-          select={id => sidebarMenuOrchestration.onSelectThread(forkSource.workspaceId, id)}
-          close={() => setForkSource(null)}
-        />
-      )}
-    </MainAppShell>
+    <ChatPreferencesContext.Provider value={chatSettings}>
+      <ActiveChatsContext.Provider value={{ ids: new Set(activeChats.items.map(item => item.id)), remove: activeChats.remove }}>
+        <MainAppShell {...mainAppShellProps}>
+          {!isCompact && (
+            <>
+              {!preferences.showTabs && tabStrip}
+              <ActiveChatSwitcher items={activeChats.items} activeId={desktopChatTabs.activeTabId} onSelect={selectDesktopChatTab} />
+            {picker && (!picker.draftId || picker.draftId === movableDraft) && (
+              <ChatProjectPicker anchor={picker.anchor} projects={projects}
+                selected={activeWorkspaceId ?? undefined}
+                remote={Boolean(pairedHost) || appSettings.backendMode === "remote"}
+                addFolder={addWorkspaceFromPath} close={() => setPicker(null)}
+                choose={workspace => {
+                  setPicker(null);
+                  if (!picker.draftId) {
+                    void handleAddAgent(workspace);
+                  } else if (isDraftSelected(picker.draftId)) {
+                    exitDiffView();
+                    selectWorkspace(workspace.id);
+                    setActiveThreadId(null, workspace.id);
+                    startNewAgentDraft(workspace.id, picker.draftId);
+                    requestAnimationFrame(() => composerInputRef.current?.focus());
+                  }
+                }} />
+            )}
+            </>
+          )}
+          {forkSource && (
+            <ForkChatPrompt
+              key={forkSource.threadId}
+              sourceName={forkSource.name}
+              fork={async () => {
+                const { workspaceId, threadId } = forkSource;
+                const workspace = workspacesById.get(workspaceId);
+                if (!workspace) return null;
+                if (!workspace.connected) await connectWorkspace(workspace);
+                return forkThreadForWorkspace(workspaceId, threadId, { activate: false });
+              }}
+              rename={(id, name) => renameThread(forkSource.workspaceId, id, name)}
+              select={id => sidebarMenuOrchestration.onSelectThread(forkSource.workspaceId, id)}
+              close={() => setForkSource(null)}
+            />
+          )}
+        </MainAppShell>
+      </ActiveChatsContext.Provider>
+    </ChatPreferencesContext.Provider>
   );
 }

@@ -1,4 +1,6 @@
-import { useCallback, type MouseEvent } from "react";
+import { ActiveChatsContext } from "./useActiveChats";
+import { chatTabId } from "./useDesktopChatTabs";
+import { useContext, useCallback, type MouseEvent } from "react";
 import { Menu, MenuItem } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -32,6 +34,7 @@ export function useSidebarMenus({
   onDeleteWorkspace,
   onDeleteWorktree,
 }: SidebarMenuHandlers) {
+  const activeChats = useContext(ActiveChatsContext);
   const showThreadMenu = useCallback(
     async (
       event: MouseEvent,
@@ -86,6 +89,13 @@ export function useSidebarMenus({
           action: () => onForkThread(workspaceId, threadId),
         }));
       }
+      const id = chatTabId(workspaceId, threadId);
+      if (activeChats.ids.has(id)) {
+        items.push(await MenuItem.new({
+          text: "Remove from active chats",
+          action: () => activeChats.remove(id),
+        }));
+      }
       items.push(archiveItem);
       const menu = await Menu.new({ items });
       const window = getCurrentWindow();
@@ -93,6 +103,7 @@ export function useSidebarMenus({
       await menu.popup(position, window);
     },
     [
+      activeChats,
       isThreadPinned,
       onDeleteThread,
       onPinThread,

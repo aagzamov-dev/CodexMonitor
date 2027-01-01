@@ -85,6 +85,7 @@ export function useComposerImages({
   }, [setImagesByThread]);
 
   return {
+    imagesByThread,
     activeImages,
     attachImages,
     pickImages,

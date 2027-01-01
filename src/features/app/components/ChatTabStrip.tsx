@@ -10,16 +10,18 @@ import { useDismissibleMenu } from "@app/hooks/useDismissibleMenu";
 import type { DesktopChatTab, TabCloseMode } from "@app/hooks/useDesktopChatTabs";
 
 type ChatTabStripProps = {
+  hidden?: boolean;
   tabs: DesktopChatTab[];
   activeTabId: string | null;
   onSelect: (tab: DesktopChatTab) => void;
   onClose: (tab: DesktopChatTab, mode?: TabCloseMode) => void;
   onForkThread?: (workspaceId: string, threadId: string) => void;
-  onChooseProject?: (button: HTMLButtonElement) => void;
+  onChooseProject?: (button: HTMLButtonElement | null) => void;
   onNewChat: (() => void) | null;
 };
 
 export function ChatTabStrip({
+  hidden,
   tabs,
   activeTabId,
   onSelect,
@@ -40,7 +42,7 @@ export function ChatTabStrip({
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       const button = addButtonRef.current;
-      if (!button || !isActiveMachine() || event.defaultPrevented || event.repeat ||
+      if (!isActiveMachine() || event.defaultPrevented || event.repeat ||
           !(event.metaKey || event.ctrlKey) || event.shiftKey || event.code !== "KeyT" ||
           document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
@@ -55,6 +57,8 @@ export function ChatTabStrip({
   useEffect(() => {
     activeTabRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [visibleActiveTabId]);
+
+  if (hidden) return null;
 
   return (
     <div className="chat-tabs" role="group" aria-label="Open chats" data-tauri-drag-region>

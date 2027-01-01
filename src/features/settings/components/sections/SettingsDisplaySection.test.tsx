@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings } from "@/types";
+import { ChatPreferencesContext, defaultPreferences } from "@app/hooks/useActiveChats";
 import { SettingsDisplaySection } from "./SettingsDisplaySection";
 
 describe("SettingsDisplaySection", () => {
@@ -343,4 +344,59 @@ describe("SettingsDisplaySection", () => {
     );
   });
 
+});
+
+it("shows the default active chat preferences and updates only the selected preference", () => {
+  const update = vi.fn();
+  const onUpdateAppSettings = vi.fn(async () => {});
+  render(
+    <ChatPreferencesContext.Provider value={{ preferences: defaultPreferences, update }}>
+      <SettingsDisplaySection
+        appSettings={{ chatHistoryScrollbackItems: 200 } as AppSettings}
+        reduceTransparency={false}
+        scaleShortcutTitle=""
+        scaleShortcutText=""
+        scaleDraft="100%"
+        uiFontDraft=""
+        codeFontDraft=""
+        codeFontSizeDraft={11}
+        onUpdateAppSettings={onUpdateAppSettings}
+        onToggleTransparency={vi.fn()}
+        onSetScaleDraft={vi.fn()}
+        onCommitScale={vi.fn(async () => {})}
+        onResetScale={vi.fn(async () => {})}
+        onSetUiFontDraft={vi.fn()}
+        onCommitUiFont={vi.fn(async () => {})}
+        onSetCodeFontDraft={vi.fn()}
+        onCommitCodeFont={vi.fn(async () => {})}
+        onSetCodeFontSizeDraft={vi.fn()}
+        onCommitCodeFontSize={vi.fn(async () => {})}
+        onTestNotificationSound={vi.fn()}
+        onTestSystemNotification={vi.fn()}
+      />
+    </ChatPreferencesContext.Provider>,
+  );
+
+  const tabs = screen.getByRole("button", { name: "Show chat tabs", pressed: false });
+  const drafts = screen.getByRole("button", { name: "Include unsent drafts", pressed: true });
+  const pins = screen.getByRole("button", { name: "Include pinned chats", pressed: true });
+  const restore = screen.getByRole("button", { name: "Restore active chats after restart", pressed: true });
+  const retention = screen.getByLabelText("Keep completed chats");
+  expect(retention).toHaveProperty("value", "30");
+
+  fireEvent.click(tabs);
+  fireEvent.click(drafts);
+  fireEvent.click(pins);
+  fireEvent.click(restore);
+  fireEvent.change(retention, { target: { value: "60" } });
+
+  expect(update.mock.calls).toEqual([
+    [{ showTabs: true }],
+    [{ includeDrafts: false }],
+    [{ includePinned: false }],
+    [{ restore: false }],
+    [{ retentionMinutes: 60 }],
+  ]);
+  expect(onUpdateAppSettings).not.toHaveBeenCalled();
+  cleanup();
 });

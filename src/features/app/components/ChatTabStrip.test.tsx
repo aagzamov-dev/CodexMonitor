@@ -96,3 +96,15 @@ it("offers Fork on a saved tab without selecting it or forking a draft", () => {
   fireEvent.contextMenu(screen.getByRole("button", { name: draft.title }));
   expect(screen.queryByRole("menuitem", { name: "Fork" })).toBeNull();
 });
+
+it("keeps new chat and project picker shortcuts without rendering hidden tabs", () => {
+  const onNewChat = vi.fn();
+  const onChooseProject = vi.fn();
+  render(<ChatTabStrip hidden tabs={[firstTab]} activeTabId={firstTab.id}
+    onSelect={vi.fn()} onClose={vi.fn()} onNewChat={onNewChat} onChooseProject={onChooseProject} />);
+  expect(screen.queryByRole("group", { name: "Open chats" })).toBeNull();
+  fireEvent.keyDown(window, { metaKey: true, code: "KeyT" });
+  fireEvent.keyDown(window, { ctrlKey: true, altKey: true, code: "KeyT" });
+  expect(onNewChat).toHaveBeenCalledOnce();
+  expect(onChooseProject).toHaveBeenCalledWith(null);
+});
