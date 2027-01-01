@@ -143,16 +143,22 @@ jobs:
           printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$signing_tmp/identity.p12"
           unset MACOS_CERTIFICATE_P12
           keychain_password=$(openssl rand -hex 32)
+          echo "Creating the temporary signing keychain"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 300 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
+          # Only the isolated signing keychain is needed on this disposable runner.
+          security list-keychains -d user -s "$keychain"
+          echo "Importing the signing identity"
           security import "$signing_tmp/identity.p12" -k "$keychain" -f pkcs12 -x \
             -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           unset MACOS_CERTIFICATE_PASSWORD
           rm -- "$signing_tmp/identity.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -t private \
+          echo "Configuring signing key access"
+          security set-key-partition-list -S apple-tool:,apple: -s \
             -k "$keychain_password" "$keychain" >/dev/null
           unset keychain_password
+          echo "Signing and verifying the application"
           CODESIGN_IDENTITY='Codex Monitor Local Signing' CODESIGN_KEYCHAIN="$keychain" \
             bash scripts/sign-release-mac.sh "$MAC_APP"
       - name: Package Apple Silicon DMG
