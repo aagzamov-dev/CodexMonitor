@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { openGitRemoteBranch, getGitRemote, getGitStatus, listGitBranches } from "@/services/tauri";
+import { fetchGit, getGitLog, getGitRemote, getGitStatus, listGitBranches, openGitRemoteBranch } from "@/services/tauri";
 import { useMainAppGitState } from "./useMainAppGitState";
 
 vi.mock("../../layout/hooks/useWindowFocusState", () => ({ useWindowFocusState: () => true }));
 vi.mock("@/services/tauri", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/services/tauri")>(),
   openGitRemoteBranch: vi.fn(),
+  fetchGit: vi.fn(),
+  getGitLog: vi.fn(),
   getGitStatus: vi.fn(),
   getGitRemote: vi.fn(),
   listGitBranches: vi.fn(),
@@ -87,4 +89,45 @@ it("opens a tracking worktree in the original chat without changing the project 
   expect(result.current.repositories.currentPath).toBe(path);
   expect(result.current.repositories.primary).toBe("/project/repo");
   unmount();
+});
+
+it("refreshes history after Fetch when the initial history read is still pending", async () => {
+  const log = (behind: number) => ({
+    total: 1, entries: [], ahead: 0, behind, aheadEntries: [], behindEntries: [], upstream: "origin/main",
+  });
+  let resolveInitial!: (snapshot: ReturnType<typeof log>) => void;
+  vi.mocked(getGitLog).mockReset()
+    .mockReturnValueOnce(new Promise((resolve) => { resolveInitial = resolve; }))
+    .mockResolvedValue(log(2));
+  vi.mocked(fetchGit).mockResolvedValue(undefined);
+  vi.mocked(getGitStatus).mockReset().mockResolvedValue({
+    branchName: "main", files: [], stagedFiles: [], unstagedFiles: [],
+    totalAdditions: 0, totalDeletions: 0,
+  });
+  vi.mocked(getGitRemote).mockResolvedValue(null);
+  vi.mocked(listGitBranches).mockResolvedValue({ branches: [] });
+  const workspace = {
+    id: "project", path: "/project", name: "Project", connected: true,
+    settings: { gitRoot: "repo", sidebarCollapsed: false },
+  };
+  const { result } = renderHook(() => useMainAppGitState({
+    activeWorkspace: workspace,
+    activeItems: [], activeThreadId: null, activeTab: "codex", tabletTab: "codex",
+    isCompact: false, isTablet: false, rightPanelCollapsed: false, setActiveTab: vi.fn(),
+    appSettings: {
+      preloadGitDiffs: false, gitDiffIgnoreWhitespaceChanges: false,
+      splitChatDiffView: false, reviewDeliveryMode: "inline",
+    },
+    addDebugEntry: vi.fn(), commitMessageModelId: null, connectWorkspace: vi.fn(),
+    startThreadForWorkspace: vi.fn(), sendUserMessageToThread: vi.fn(),
+  }));
+
+  await waitFor(() => expect(getGitLog).toHaveBeenCalledTimes(1));
+  await act(async () => { await result.current.handleFetch(); });
+  expect(fetchGit).toHaveBeenCalledTimes(1);
+  expect(getGitLog).toHaveBeenCalledTimes(1);
+
+  await act(async () => { resolveInitial(log(0)); });
+  expect(getGitLog).toHaveBeenCalledTimes(2);
+  expect(result.current.gitLogBehind).toBe(2);
 });

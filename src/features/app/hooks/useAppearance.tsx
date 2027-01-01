@@ -61,7 +61,6 @@ function apply(appearance: Appearance, url: string | null) {
   }
   if (appearance.wallpaper && url) {
     root.dataset.wallpaper = appearance.scope;
-    vars.image = 'url("' + url + '")';
     vars.blur = appearance.blur + "px";
     // App-wide wallpaper has separate panel tints. Only chat can bake in the entire overlay.
     const overlay = appearance.scope === "chat" ? appearance.overlay : 0;
@@ -120,6 +119,19 @@ function usePreferences() {
       if (url) URL.revokeObjectURL(url);
     };
   }, [image]);
+  // Keep the image attached when unrelated preferences or blur sliders change.
+  const visibleImage = appearance.wallpaper && appearance.visibility > 0 &&
+    (appearance.scope === "app" || appearance.overlay < 100) ? wallpaperUrl : null;
+  useLayoutEffect(() => {
+    if (!visibleImage) return;
+    const root = document.documentElement;
+    root.style.setProperty("--appearance-image", `url("${visibleImage}")`);
+    root.dataset.wallpaperVisible = "";
+    return () => {
+      root.style.removeProperty("--appearance-image");
+      delete root.dataset.wallpaperVisible;
+    };
+  }, [visibleImage]);
   useLayoutEffect(
     () => apply(appearance, wallpaperUrl),
     [appearance, wallpaperUrl],

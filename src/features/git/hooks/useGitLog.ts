@@ -1,20 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { GitLogEntry, WorkspaceInfo } from "../../../types";
+import type { GitLogEntry, GitLogResponse, WorkspaceInfo } from "../../../types";
 import { getGitLog } from "../../../services/tauri";
+import { useGitRefresh } from "./useGitRefresh";
 
-type GitLogState = {
-  entries: GitLogEntry[];
-  total: number;
-  ahead: number;
-  behind: number;
-  aheadEntries: GitLogEntry[];
-  behindEntries: GitLogEntry[];
-  upstream: string | null;
-  isLoading: boolean;
-  error: string | null;
-};
-
-const emptyState: GitLogState = {
+const emptyLog: GitLogResponse = {
   entries: [],
   total: 0,
   ahead: 0,
@@ -22,94 +10,35 @@ const emptyState: GitLogState = {
   aheadEntries: [],
   behindEntries: [],
   upstream: null,
-  isLoading: false,
-  error: null,
 };
 
-const REFRESH_INTERVAL_MS = 10000;
+function sameEntries(previous: GitLogEntry[], next: GitLogEntry[]) {
+  return previous.length === next.length && previous.every((entry, index) => {
+    const other = next[index];
+    return entry.sha === other.sha && entry.summary === other.summary &&
+      entry.author === other.author && entry.timestamp === other.timestamp;
+  });
+}
 
-export function useGitLog(
-  activeWorkspace: WorkspaceInfo | null,
-  enabled: boolean,
-) {
-  const [state, setState] = useState<GitLogState>(emptyState);
-  const requestIdRef = useRef(0);
-  const workspaceId = activeWorkspace?.id;
-  const key = JSON.stringify([workspaceId, activeWorkspace?.settings.gitRoot]);
-  const activeKey = useRef(key);
-  const recent = useRef(new Map<string, GitLogState>());
-
-  const refresh = useCallback(async () => {
-    if (activeKey.current !== key) {
-      return;
+const options = {
+  name: "log",
+  cacheLimit: 24,
+  interval: 10000,
+  maxInterval: 60000,
+  async load(workspaceId: string, cached: GitLogResponse | null): Promise<GitLogResponse> {
+    const data = await getGitLog(workspaceId);
+    if (
+      cached && cached.total === data.total && cached.ahead === data.ahead && cached.behind === data.behind &&
+      cached.upstream === data.upstream && sameEntries(cached.entries, data.entries) &&
+      sameEntries(cached.aheadEntries, data.aheadEntries) && sameEntries(cached.behindEntries, data.behindEntries)
+    ) {
+      return cached;
     }
-    if (!workspaceId) {
-      setState(emptyState);
-      return;
-    }
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setState((prev) => ({ ...prev, isLoading: true, error: null }));
-    try {
-      const response = await getGitLog(workspaceId);
-      if (
-        requestIdRef.current !== requestId ||
-        activeKey.current !== key
-      ) {
-        return;
-      }
-      const loaded = { ...response, isLoading: false, error: null };
-      recent.current.delete(key);
-      recent.current.set(key, loaded);
-      if (recent.current.size > 24) {
-        const oldest = recent.current.keys().next().value;
-        if (oldest !== undefined) recent.current.delete(oldest);
-      }
-      setState(loaded);
-    } catch (error) {
-      console.error("Failed to load git log", error);
-      if (
-        requestIdRef.current !== requestId ||
-        activeKey.current !== key
-      ) {
-        return;
-      }
-      setState({
-        ...(recent.current.get(key) ?? emptyState),
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }, [key, workspaceId]);
+    return data;
+  },
+};
 
-  useLayoutEffect(() => {
-    activeKey.current = key;
-    requestIdRef.current += 1;
-    setState(recent.current.get(key) ?? emptyState);
-  }, [key]);
-
-  useEffect(() => {
-    if (!enabled || !workspaceId) {
-      return;
-    }
-    void refresh();
-    const interval = window.setInterval(() => {
-      refresh().catch(() => {});
-    }, REFRESH_INTERVAL_MS);
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [workspaceId, activeWorkspace?.settings.gitRoot, enabled, refresh]);
-
-  return {
-    entries: state.entries,
-    total: state.total,
-    ahead: state.ahead,
-    behind: state.behind,
-    aheadEntries: state.aheadEntries,
-    behindEntries: state.behindEntries,
-    upstream: state.upstream,
-    isLoading: state.isLoading,
-    error: state.error,
-    refresh,
-  };
+export function useGitLog(activeWorkspace: WorkspaceInfo | null, enabled: boolean) {
+  const { data, isLoading, error, refresh } = useGitRefresh(activeWorkspace, enabled, options);
+  return { ...(data ?? emptyLog), isLoading, error, refresh };
 }

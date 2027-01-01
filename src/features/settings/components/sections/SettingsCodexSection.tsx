@@ -34,7 +34,7 @@ type SettingsCodexSectionProps = {
     status: "idle" | "running" | "done";
     result: CodexUpdateResult | null;
   };
-  globalFilesAvailable: boolean;
+  canManageCodexInstallation: boolean;
   globalAgentsMeta: string;
   globalAgentsError: string | null;
   globalAgentsContent: string;
@@ -121,7 +121,7 @@ export function SettingsCodexSection({
   isSavingSettings,
   doctorState,
   codexUpdateState,
-  globalFilesAvailable,
+  canManageCodexInstallation,
   globalAgentsMeta,
   globalAgentsError,
   globalAgentsContent,
@@ -233,6 +233,7 @@ export function SettingsCodexSection({
   const [bundled, setBundled] = useState<boolean | null>(null);
   const binary = codexPathDraft.trim() || appSettings.codexBin || "";
   useEffect(() => {
+    if (!canManageCodexInstallation) return;
     let active = true;
     setBundled(null);
     isCodexBundled(binary).then(
@@ -240,174 +241,180 @@ export function SettingsCodexSection({
       () => { if (active) setBundled(false); },
     );
     return () => { active = false; };
-  }, [binary]);
+  }, [binary, canManageCodexInstallation]);
 
   return (
     <SettingsSection
       title="Codex"
-      subtitle="Configure the Codex CLI used by CodexMonitor and validate the install."
+      subtitle={canManageCodexInstallation
+        ? "Configure the Codex CLI used by CodexMonitor and validate the install."
+        : "Manage the Codex CLI on the paired computer. Set chat defaults here."}
     >
-      <div className="settings-field">
-        <label className="settings-field-label" htmlFor="codex-path">
-          Default Codex path
-        </label>
-        <div className="settings-field-row">
-          <input
-            id="codex-path"
-            className="settings-input"
-            value={codexPathDraft}
-            placeholder="codex"
-            onChange={(event) => onSetCodexPathDraft(event.target.value)}
-          />
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              void onBrowseCodex();
-            }}
-          >
-            Browse
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => onSetCodexPathDraft("")}
-          >
-            Use PATH
-          </button>
-        </div>
-        <div className="settings-help">Leave empty to search PATH, then the CLI bundled with ChatGPT on macOS.</div>
-        <label className="settings-field-label" htmlFor="codex-args">
-          Default Codex args
-        </label>
-        <div className="settings-field-row">
-          <input
-            id="codex-args"
-            className="settings-input"
-            value={codexArgsDraft}
-            placeholder="--profile personal"
-            onChange={(event) => onSetCodexArgsDraft(event.target.value)}
-          />
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => onSetCodexArgsDraft("")}
-          >
-            Clear
-          </button>
-        </div>
-        <div className="settings-help">
-          Extra flags passed before <code>app-server</code>. Use quotes for values with spaces.
-        </div>
-        <div className="settings-help">
-          These settings apply to the shared Codex app-server used across all connected workspaces.
-        </div>
-        <div className="settings-help">
-          Per-thread override processing ignores unsupported flags: <code>-m</code>/
-          <code>--model</code>, <code>-a</code>/<code>--ask-for-approval</code>,{" "}
-          <code>-s</code>/<code>--sandbox</code>, <code>--full-auto</code>,{" "}
-          <code>--dangerously-bypass-approvals-and-sandbox</code>, <code>--oss</code>,{" "}
-          <code>--local-provider</code>, and <code>--no-alt-screen</code>.
-        </div>
-        <div className="settings-field-actions">
-          {codexDirty && (
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                void onSaveCodexSettings();
-              }}
-              disabled={isSavingSettings}
-            >
-              {isSavingSettings ? "Saving..." : "Save"}
-            </button>
-          )}
-          <button
-            type="button"
-            className="ghost settings-button-compact"
-            onClick={() => {
-              void onRunDoctor();
-            }}
-            disabled={doctorState.status === "running"}
-          >
-            <Stethoscope aria-hidden />
-            {doctorState.status === "running" ? "Running..." : "Run doctor"}
-          </button>
-          {bundled === true && <span className="settings-help">Update through ChatGPT</span>}
-          {bundled === false && (
-            <button
-              type="button"
-              className="ghost settings-button-compact"
-              onClick={() => {
-                void onRunCodexUpdate();
-              }}
-              disabled={codexUpdateState.status === "running"}
-              title="Update Codex"
-            >
-              <Stethoscope aria-hidden />
-              {codexUpdateState.status === "running" ? "Updating..." : "Update"}
-            </button>
-          )}
-        </div>
-
-        {doctorState.result && (
-          <div className={`settings-doctor ${doctorState.result.ok ? "ok" : "error"}`}>
-            <div className="settings-doctor-title">
-              {doctorState.result.ok ? "Codex looks good" : "Codex issue detected"}
+      {canManageCodexInstallation && (
+        <>
+          <div className="settings-field">
+            <label className="settings-field-label" htmlFor="codex-path">
+              Default Codex path
+            </label>
+            <div className="settings-field-row">
+              <input
+                id="codex-path"
+                className="settings-input"
+                value={codexPathDraft}
+                placeholder="codex"
+                onChange={(event) => onSetCodexPathDraft(event.target.value)}
+              />
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  void onBrowseCodex();
+                }}
+              >
+                Browse
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => onSetCodexPathDraft("")}
+              >
+                Use PATH
+              </button>
             </div>
-            <div className="settings-doctor-body">
-              <div>Version: {doctorState.result.version ?? "unknown"}</div>
-              <div>App-server: {doctorState.result.appServerOk ? "ok" : "failed"}</div>
-              <div>
-                Node:{" "}
-                {doctorState.result.nodeOk
-                  ? `ok (${doctorState.result.nodeVersion ?? "unknown"})`
-                  : "missing"}
+            <div className="settings-help">Leave empty to search PATH, then the CLI bundled with ChatGPT on macOS.</div>
+            <label className="settings-field-label" htmlFor="codex-args">
+              Default Codex args
+            </label>
+            <div className="settings-field-row">
+              <input
+                id="codex-args"
+                className="settings-input"
+                value={codexArgsDraft}
+                placeholder="--profile personal"
+                onChange={(event) => onSetCodexArgsDraft(event.target.value)}
+              />
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => onSetCodexArgsDraft("")}
+              >
+                Clear
+              </button>
+            </div>
+            <div className="settings-help">
+              Extra flags passed before <code>app-server</code>. Use quotes for values with spaces.
+            </div>
+            <div className="settings-help">
+              These settings apply to the shared Codex app-server used across all connected workspaces.
+            </div>
+            <div className="settings-help">
+              Per-thread override processing ignores unsupported flags: <code>-m</code>/
+              <code>--model</code>, <code>-a</code>/<code>--ask-for-approval</code>,{" "}
+              <code>-s</code>/<code>--sandbox</code>, <code>--full-auto</code>,{" "}
+              <code>--dangerously-bypass-approvals-and-sandbox</code>, <code>--oss</code>,{" "}
+              <code>--local-provider</code>, and <code>--no-alt-screen</code>.
+            </div>
+            <div className="settings-field-actions">
+              {codexDirty && (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    void onSaveCodexSettings();
+                  }}
+                  disabled={isSavingSettings}
+                >
+                  {isSavingSettings ? "Saving..." : "Save"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ghost settings-button-compact"
+                onClick={() => {
+                  void onRunDoctor();
+                }}
+                disabled={doctorState.status === "running"}
+              >
+                <Stethoscope aria-hidden />
+                {doctorState.status === "running" ? "Running..." : "Run doctor"}
+              </button>
+              {bundled === true && <span className="settings-help">Update through ChatGPT</span>}
+              {bundled === false && (
+                <button
+                  type="button"
+                  className="ghost settings-button-compact"
+                  onClick={() => {
+                    void onRunCodexUpdate();
+                  }}
+                  disabled={codexUpdateState.status === "running"}
+                  title="Update Codex"
+                >
+                  <Stethoscope aria-hidden />
+                  {codexUpdateState.status === "running" ? "Updating..." : "Update"}
+                </button>
+              )}
+            </div>
+
+            {doctorState.result && (
+              <div className={`settings-doctor ${doctorState.result.ok ? "ok" : "error"}`}>
+                <div className="settings-doctor-title">
+                  {doctorState.result.ok ? "Codex looks good" : "Codex issue detected"}
+                </div>
+                <div className="settings-doctor-body">
+                  <div>Version: {doctorState.result.version ?? "unknown"}</div>
+                  <div>App-server: {doctorState.result.appServerOk ? "ok" : "failed"}</div>
+                  <div>
+                    Node:{" "}
+                    {doctorState.result.nodeOk
+                      ? `ok (${doctorState.result.nodeVersion ?? "unknown"})`
+                      : "missing"}
+                  </div>
+                  {doctorState.result.details && <div>{doctorState.result.details}</div>}
+                  {doctorState.result.nodeDetails && <div>{doctorState.result.nodeDetails}</div>}
+                  {doctorState.result.path && (
+                    <div className="settings-doctor-path">PATH: {doctorState.result.path}</div>
+                  )}
+                </div>
               </div>
-              {doctorState.result.details && <div>{doctorState.result.details}</div>}
-              {doctorState.result.nodeDetails && <div>{doctorState.result.nodeDetails}</div>}
-              {doctorState.result.path && (
-                <div className="settings-doctor-path">PATH: {doctorState.result.path}</div>
-              )}
-            </div>
-          </div>
-        )}
+            )}
 
-        {bundled === false && codexUpdateState.result && (
-          <div
-            className={`settings-doctor ${codexUpdateState.result.ok ? "ok" : "error"}`}
-          >
-            <div className="settings-doctor-title">
-              {codexUpdateState.result.ok
-                ? codexUpdateState.result.upgraded
-                  ? "Codex updated"
-                  : "Codex already up-to-date"
-                : "Codex update failed"}
-            </div>
-            <div className="settings-doctor-body">
-              <div>Method: {codexUpdateState.result.method}</div>
-              {codexUpdateState.result.package && (
-                <div>Package: {codexUpdateState.result.package}</div>
-              )}
-              <div>
-                Version:{" "}
-                {codexUpdateState.result.afterVersion ??
-                  codexUpdateState.result.beforeVersion ??
-                  "unknown"}
+            {bundled === false && codexUpdateState.result && (
+              <div
+                className={`settings-doctor ${codexUpdateState.result.ok ? "ok" : "error"}`}
+              >
+                <div className="settings-doctor-title">
+                  {codexUpdateState.result.ok
+                    ? codexUpdateState.result.upgraded
+                      ? "Codex updated"
+                      : "Codex already up-to-date"
+                    : "Codex update failed"}
+                </div>
+                <div className="settings-doctor-body">
+                  <div>Method: {codexUpdateState.result.method}</div>
+                  {codexUpdateState.result.package && (
+                    <div>Package: {codexUpdateState.result.package}</div>
+                  )}
+                  <div>
+                    Version:{" "}
+                    {codexUpdateState.result.afterVersion ??
+                      codexUpdateState.result.beforeVersion ??
+                      "unknown"}
+                  </div>
+                  {codexUpdateState.result.details && <div>{codexUpdateState.result.details}</div>}
+                  {codexUpdateState.result.output && (
+                    <details>
+                      <summary>output</summary>
+                      <pre>{codexUpdateState.result.output}</pre>
+                    </details>
+                  )}
+                </div>
               </div>
-              {codexUpdateState.result.details && <div>{codexUpdateState.result.details}</div>}
-              {codexUpdateState.result.output && (
-                <details>
-                  <summary>output</summary>
-                  <pre>{codexUpdateState.result.output}</pre>
-                </details>
-              )}
-            </div>
+            )}
           </div>
-        )}
-      </div>
 
-      <div className="settings-divider" />
+          <div className="settings-divider" />
+        </>
+      )}
       <div className="settings-field-label settings-field-label--section">
         Default parameters
       </div>
@@ -541,7 +548,7 @@ export function SettingsCodexSection({
         </div>
       </div>
 
-      {globalFilesAvailable ? (
+      {canManageCodexInstallation ? (
         <>
           <FileEditorCard
             title="Global AGENTS.md"

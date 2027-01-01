@@ -18,6 +18,7 @@ import {
   getAppBuildType,
   getAgentsSettings,
   getConfigModel,
+  isCodexBundled,
   getExperimentalFeatureList,
   isMobileRuntime,
   getModelList,
@@ -1195,6 +1196,7 @@ describe("SettingsView Environments", () => {
 describe("SettingsView Codex section", () => {
   it("skips unsupported global files when opening Settings from a paired computer", async () => {
     pairedRuntime.active = true;
+    vi.mocked(isCodexBundled).mockClear();
     const readAgents = vi.mocked(readGlobalAgentsMd).mockClear();
     const readConfig = vi.mocked(readGlobalCodexConfigToml).mockClear();
     const unavailable = new Error("This action is unavailable with Codex Remote pairing.");
@@ -1214,6 +1216,11 @@ describe("SettingsView Codex section", () => {
       });
       expect(screen.getByText(/global AGENTS\.md and config\.toml are unavailable over Codex Remote/i)).toBeTruthy();
       expect(screen.queryByRole("button", { name: /refresh global/i })).toBeNull();
+      expect(screen.queryByLabelText("Default Codex path")).toBeNull();
+      expect(screen.queryByLabelText("Default Codex args")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^(Run doctor|Update|Browse|Use PATH)$/ })).toBeNull();
+      expect(isCodexBundled).not.toHaveBeenCalled();
+      expect(screen.getByText("Default parameters")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /(?:create|save) global/i })).toBeNull();
     } finally {
       unsubscribe();

@@ -36,7 +36,7 @@ const makeStatus = (branchName: string, additions = 0, deletions = 0) => ({
 
 describe("useGitStatus", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   });
 
   afterEach(() => {
@@ -148,35 +148,63 @@ describe("useGitStatus", () => {
     expect(result.current.status.branchName).toBe("next");
   });
 
-  it("manual refresh supersedes an in-flight poll", async () => {
-    const getGitStatusMock = vi.mocked(getGitStatus);
+  it.each(["success", "error"])("ignores a superseded poll %s while the follow-up is pending", async (outcome) => {
+    let rejectPoll!: (error: Error) => void;
+    let resolveManual!: (status: ReturnType<typeof makeStatus>) => void;
     let resolvePoll!: (status: ReturnType<typeof makeStatus>) => void;
-    const pendingPoll = new Promise<ReturnType<typeof makeStatus>>((resolve) => {
+    const pendingPoll = new Promise<ReturnType<typeof makeStatus>>((resolve, reject) => {
+      rejectPoll = reject;
       resolvePoll = resolve;
     });
-    getGitStatusMock
+    vi.mocked(getGitStatus)
+      .mockResolvedValueOnce(makeStatus("cached"))
       .mockReturnValueOnce(pendingPoll)
-      .mockResolvedValueOnce(makeStatus("manual", 5, 6));
+      .mockReturnValueOnce(new Promise((resolve) => { resolveManual = resolve; }));
 
-    const { result, unmount } = renderHook(
-      ({ active }: { active: WorkspaceInfo | null }) => useGitStatus(active),
-      { initialProps: { active: workspace } },
-    );
-    await act(async () => {
-      await result.current.refresh();
+    const { result } = renderHook(() => useGitStatus(workspace));
+    await act(async () => {});
+    const cached = result.current.status;
+    await act(async () => { vi.advanceTimersByTime(3000); });
+
+    let first: ReturnType<typeof result.current.refresh>;
+    let second: ReturnType<typeof result.current.refresh>;
+    act(() => {
+      first = result.current.refresh();
+      second = result.current.refresh();
     });
-
-    expect(getGitStatusMock).toHaveBeenCalledTimes(2);
-    expect(result.current.status.branchName).toBe("manual");
-    expect(result.current.status.totalAdditions).toBe(5);
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe(cached);
 
     await act(async () => {
-      resolvePoll(makeStatus("older", 1, 0));
+      if (outcome === "error") rejectPoll(new Error("not a git repository"));
+      else resolvePoll(makeStatus("older"));
     });
-
+    expect(getGitStatus).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe(cached);
+    await act(async () => {
+      resolveManual(makeStatus("manual", 5, 6));
+      await Promise.all([first, second]);
+    });
+    expect(getGitStatus).toHaveBeenCalledTimes(3);
     expect(result.current.status.branchName).toBe("manual");
+  });
 
-    unmount();
+  it("backs off unchanged status and returns to the initial cadence after a change", async () => {
+    vi.mocked(getGitStatus)
+      .mockResolvedValueOnce(makeStatus("main"))
+      .mockResolvedValueOnce(makeStatus("main"))
+      .mockResolvedValue(makeStatus("next"));
+
+    const { result } = renderHook(() => useGitStatus(workspace));
+    await act(async () => {});
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(result.current.status.branchName).toBe("next");
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(getGitStatus).toHaveBeenCalledTimes(4);
   });
 
   it("refreshes on workspace changes and ignores stale results", async () => {

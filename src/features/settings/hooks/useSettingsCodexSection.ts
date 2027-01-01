@@ -48,7 +48,7 @@ export type SettingsCodexSectionProps = {
     status: "idle" | "running" | "done";
     result: CodexUpdateResult | null;
   };
-  globalFilesAvailable: boolean;
+  canManageCodexInstallation: boolean;
   globalAgentsMeta: string;
   globalAgentsError: string | null;
   globalAgentsContent: string;
@@ -104,7 +104,7 @@ export const useSettingsCodexSection = ({
     refresh: refreshDefaultModels,
   } = useSettingsDefaultModels(projects);
 
-  const globalFilesAvailable = !pairedHost;
+  const canManageCodexInstallation = !pairedHost;
   const {
     content: globalAgentsContent,
     exists: globalAgentsExists,
@@ -116,7 +116,7 @@ export const useSettingsCodexSection = ({
     setContent: setGlobalAgentsContent,
     refresh: refreshGlobalAgents,
     save: saveGlobalAgents,
-  } = useGlobalAgentsMd(globalFilesAvailable);
+  } = useGlobalAgentsMd(canManageCodexInstallation);
 
   const {
     content: globalConfigContent,
@@ -129,7 +129,7 @@ export const useSettingsCodexSection = ({
     setContent: setGlobalConfigContent,
     refresh: refreshGlobalConfig,
     save: saveGlobalConfig,
-  } = useGlobalCodexConfigToml(globalFilesAvailable);
+  } = useGlobalCodexConfigToml(canManageCodexInstallation);
 
   const globalAgentsEditorMeta = buildEditorContentMeta({
     isLoading: globalAgentsLoading,
@@ -260,7 +260,7 @@ export const useSettingsCodexSection = ({
     isSavingSettings,
     doctorState,
     codexUpdateState,
-    globalFilesAvailable,
+    canManageCodexInstallation,
     globalAgentsMeta: globalAgentsEditorMeta.meta,
     globalAgentsError,
     globalAgentsContent,

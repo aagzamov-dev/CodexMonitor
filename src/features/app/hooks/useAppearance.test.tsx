@@ -152,3 +152,23 @@ it("keeps the image dimmed independently of scrolling in either wallpaper scope"
   expect(opacity()).toBe(0);
   expect(createUrl).toHaveBeenCalledTimes(1);
 });
+
+it("keeps the wallpaper source attached across slider changes and skips invisible images", async () => {
+  const file = new File(["wallpaper"], "image.png");
+  vi.mocked(readWallpaper).mockResolvedValue(file);
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:stable"),
+    revokeObjectURL: vi.fn(),
+  });
+  const { result } = mount();
+  await act(() => result.current.importWallpaper(file));
+  const style = document.documentElement.style;
+  const remove = vi.spyOn(style, "removeProperty");
+  act(() => result.current.update({ blur: 7, menuOpacity: 74 }));
+  expect(remove).not.toHaveBeenCalledWith("--appearance-image");
+  act(() => result.current.update({ overlay: 100 }));
+  expect(style.getPropertyValue("--appearance-image")).toBe("");
+  act(() => result.current.update({ overlay: 25 }));
+  expect(style.getPropertyValue("--appearance-image")).toContain("blob:stable");
+  expect(URL.createObjectURL).toHaveBeenCalledOnce();
+});
