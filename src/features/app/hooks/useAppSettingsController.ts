@@ -1,3 +1,4 @@
+import { useAppearanceTheme } from "./useAppearance";
 import { useThemePreference } from "../../layout/hooks/useThemePreference";
 import { useTransparencyPreference } from "../../layout/hooks/useTransparencyPreference";
 import { useUiScaleShortcuts } from "../../layout/hooks/useUiScaleShortcuts";
@@ -13,7 +14,7 @@ export function useAppSettingsController() {
     isLoading: appSettingsLoading,
   } = useAppSettings();
 
-  useThemePreference(appSettings.theme);
+  useThemePreference(useAppearanceTheme() ?? appSettings.theme);
   const { reduceTransparency, setReduceTransparency } =
     useTransparencyPreference();
 

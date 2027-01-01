@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 export type SettingsSection =
   | "projects"
   | "display"
+  | "appearance"
   | "about"
   | "dictation"
   | "shortcuts"

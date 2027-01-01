@@ -11,6 +11,7 @@ import { SettingsServerSection } from "./SettingsServerSection";
 import { SettingsShortcutsSection } from "./SettingsShortcutsSection";
 import { SettingsAgentsSection } from "./SettingsAgentsSection";
 import { SettingsAboutSection } from "./SettingsAboutSection";
+import { SettingsAppearanceSection } from "./SettingsAppearanceSection";
 import type { CodexSection } from "@settings/components/settingsTypes";
 import type { SettingsViewOrchestration } from "@settings/hooks/useSettingsViewOrchestration";
 
@@ -31,6 +32,18 @@ export function SettingsSectionContainers({
   }
   if (activeSection === "display") {
     return <SettingsDisplaySection {...orchestration.displaySectionProps} />;
+  }
+  if (activeSection === "appearance") {
+    const { appSettings, onUpdateAppSettings, reduceTransparency, onToggleTransparency } =
+      orchestration.displaySectionProps;
+    return (
+      <SettingsAppearanceSection
+        appSettings={appSettings}
+        onUpdateAppSettings={onUpdateAppSettings}
+        reduceTransparency={reduceTransparency}
+        onToggleTransparency={onToggleTransparency}
+      />
+    );
   }
   if (activeSection === "about") {
     return <SettingsAboutSection {...orchestration.aboutSectionProps} />;

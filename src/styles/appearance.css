@@ -1,0 +1,103 @@
+/* No palette attributes are set for the original system, light, dark or dim themes. */
+:root[data-palette] .app {
+  color: var(--appearance-text);
+  --text-primary: var(--appearance-text);
+  --text-strong: var(--appearance-text);
+  --text-stronger: var(--appearance-text);
+  --ds-popover-bg: var(--appearance-background);
+  --surface-sidebar-opaque: var(--appearance-sidebar);
+  --surface-sidebar: var(--appearance-sidebar);
+  --surface-right-panel: var(--appearance-sidebar);
+  --surface-messages: var(--appearance-background);
+  --surface-topbar: var(--appearance-background);
+  --surface-composer: var(--appearance-background);
+  --surface-popover: var(--appearance-background);
+  --surface-active: color-mix(in srgb, var(--appearance-accent) 20%, transparent);
+  --border-accent: var(--appearance-accent);
+  --border-accent-soft: color-mix(in srgb, var(--appearance-accent) 44%, transparent);
+  --text-accent: var(--appearance-link);
+  --message-link-color: var(--appearance-link);
+}
+
+:root[data-palette] .app :is(.sidebar, .right-panel, .settings-sidebar) {
+  --text-primary: var(--appearance-sidebar-text);
+  --text-strong: var(--appearance-sidebar-text);
+  --text-stronger: var(--appearance-sidebar-text);
+  --text-muted: color-mix(in srgb, var(--appearance-sidebar-text) 82%, transparent);
+  --text-subtle: var(--text-muted);
+  color: var(--text-primary);
+}
+
+:root[data-palette] .message.user .message-bubble {
+  background: var(--appearance-bubble);
+  --text-primary: var(--appearance-bubble-text);
+  --text-strong: var(--appearance-bubble-text);
+  --text-stronger: var(--appearance-bubble-text);
+  --message-link-color: var(--appearance-bubble-link);
+  color: var(--text-primary);
+}
+
+:root:is([data-glass], [data-palette]):not([data-wallpaper]) .app:not(.reduced-transparency) {
+  --glass-base: var(--appearance-background, var(--surface-sidebar-opaque));
+  --surface-messages: color-mix(in srgb, var(--glass-base) var(--appearance-glass, 88%), transparent);
+  --surface-sidebar: color-mix(in srgb, var(--surface-sidebar-opaque) var(--appearance-glass, 90%), transparent);
+  --surface-right-panel: var(--surface-sidebar);
+  --surface-topbar: var(--surface-messages);
+}
+
+:root[data-wallpaper] .app {
+  --wallpaper-base: var(--appearance-background, var(--surface-sidebar-opaque));
+  background: var(--wallpaper-base);
+  isolation: isolate;
+}
+
+:root[data-wallpaper="chat"] .chat-pane {
+  isolation: isolate;
+  background: var(--wallpaper-base);
+  clip-path: inset(calc(-1 * var(--main-topbar-height, 0px)) 0 0);
+}
+
+:root[data-wallpaper="chat"] .chat-pane::before,
+:root[data-wallpaper="app"] .app::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--appearance-blur));
+  z-index: -1;
+  pointer-events: none;
+  background: var(--appearance-image) center / cover no-repeat;
+  filter: blur(var(--appearance-blur));
+  opacity: var(--appearance-visibility);
+}
+
+:root[data-wallpaper="chat"] .chat-pane-messages,
+:root[data-wallpaper="app"] .app .content {
+  background: color-mix(in srgb, var(--wallpaper-base) var(--appearance-overlay), transparent);
+}
+
+:root[data-wallpaper="app"] .app {
+  --surface-sidebar: color-mix(in srgb, var(--surface-sidebar-opaque) var(--appearance-overlay), transparent);
+  --surface-right-panel: var(--surface-sidebar);
+  --surface-topbar: var(--surface-sidebar);
+}
+
+:root[data-wallpaper="app"] .app .main {
+  background: transparent;
+}
+
+:root[data-menu-opacity] .app .ds-popover,
+:root[data-menu-opacity] .app .active-chat-switcher .ds-modal-card {
+  background: color-mix(in srgb, var(--appearance-background, var(--surface-sidebar-opaque)) var(--appearance-menu-opacity), transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+:root[data-palette] .message .markdown-codeblock {
+  --surface-sidebar-opaque: var(--appearance-background);
+  --text-stronger: var(--appearance-text);
+  color: var(--appearance-text);
+  background: var(--appearance-background);
+}
+
+:root[data-palette] .message.user .markdown :not(pre) > code {
+  background: var(--appearance-bubble);
+}

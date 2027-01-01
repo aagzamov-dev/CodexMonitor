@@ -1,17 +1,22 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export function useTransparencyPreference(storageKey = "reduceTransparency") {
-  const [reduceTransparency, setReduceTransparency] = useState(() => {
-    const stored = localStorage.getItem(storageKey);
-    return stored === "true";
-  });
+  const [reduceTransparency, setValue] = useState(() => localStorage.getItem(storageKey) === "true");
 
   useEffect(() => {
-    localStorage.setItem(storageKey, String(reduceTransparency));
-  }, [reduceTransparency, storageKey]);
+    const sync = (event: StorageEvent) => {
+      if (event.key === storageKey || event.key === null) {
+        setValue(localStorage.getItem(storageKey) === "true");
+      }
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [storageKey]);
 
-  return {
-    reduceTransparency,
-    setReduceTransparency,
-  };
+  const setReduceTransparency = useCallback((value: boolean) => {
+    localStorage.setItem(storageKey, String(value));
+    setValue(value);
+  }, [storageKey]);
+
+  return { reduceTransparency, setReduceTransparency };
 }

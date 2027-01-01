@@ -42,6 +42,8 @@ import "./styles/compact-phone.css";
 import "./styles/compact-tablet.css";
 import { useWindowLabel } from "@/features/layout/hooks/useWindowLabel";
 import MachineSession from "@app/components/MachineSession";
+import { AppearanceProvider } from "@app/hooks/useAppearance";
+import "./styles/appearance.css";
 
 const AboutView = lazy(() =>
   import("@/features/about/components/AboutView").then((module) => ({
@@ -60,5 +62,5 @@ export default function App() {
     );
   }
 
-  return <MachineSession />;
+  return <AppearanceProvider><MachineSession /></AppearanceProvider>;
 }

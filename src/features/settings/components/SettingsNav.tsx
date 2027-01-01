@@ -11,6 +11,7 @@ import Layers from "lucide-react/dist/esm/icons/layers";
 import ServerCog from "lucide-react/dist/esm/icons/server-cog";
 import Bot from "lucide-react/dist/esm/icons/bot";
 import Info from "lucide-react/dist/esm/icons/info";
+import Palette from "lucide-react/dist/esm/icons/palette";
 import { PanelNavItem, PanelNavList } from "@/features/design-system/components/panel/PanelPrimitives";
 import type { CodexSection } from "./settingsTypes";
 
@@ -45,6 +46,15 @@ export function SettingsNav({
           onClick={() => onSelectSection("environments")}
         >
           Environments
+        </PanelNavItem>
+        <PanelNavItem
+          className="settings-nav"
+          icon={<Palette aria-hidden />}
+          active={activeSection === "appearance"}
+          showDisclosure={showDisclosure}
+          onClick={() => onSelectSection("appearance")}
+        >
+          Appearance
         </PanelNavItem>
         <PanelNavItem
           className="settings-nav"

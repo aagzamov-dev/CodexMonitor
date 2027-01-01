@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { AppSettings } from "@/types";
 import { ChatPreferencesContext } from "@app/hooks/useActiveChats";
+import { useAppearance } from "@app/hooks/useAppearance";
 import {
   CODE_FONT_SIZE_MAX,
   CODE_FONT_SIZE_MIN,
@@ -71,6 +72,7 @@ export function SettingsDisplaySection({
   onTestSystemNotification,
 }: SettingsDisplaySectionProps) {
   const { preferences, update } = useContext(ChatPreferencesContext);
+  const { appearance, update: updateAppearance } = useAppearance();
   const scrollbackUnlimited = appSettings.chatHistoryScrollbackItems === null;
   const [scrollbackDraft, setScrollbackDraft] = useState(() => {
     const value = appSettings.chatHistoryScrollbackItems;
@@ -176,13 +178,12 @@ export function SettingsDisplaySection({
         <select
           id="theme-select"
           className="settings-select"
-          value={appSettings.theme}
-          onChange={(event) =>
-            void onUpdateAppSettings({
-              ...appSettings,
-              theme: event.target.value as AppSettings["theme"],
-            })
-          }
+          value={appearance.theme ?? appSettings.theme}
+          onChange={(event) => {
+            const theme = event.target.value as AppSettings["theme"];
+            updateAppearance({ scheme: "default", theme });
+            void onUpdateAppSettings({ ...appSettings, theme });
+          }}
         >
           <option value="system">System</option>
           <option value="light">Light</option>

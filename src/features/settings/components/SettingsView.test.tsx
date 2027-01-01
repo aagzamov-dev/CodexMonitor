@@ -9,8 +9,10 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings, WorkspaceInfo } from "@/types";
+import { AppearanceProvider, defaultAppearance, presets } from "@app/hooks/useAppearance";
+import { clearWallpaper, readWallpaper, saveWallpaper } from "@app/hooks/wallpaper";
 import {
   connectWorkspace,
   getAppBuildType,
@@ -28,6 +30,12 @@ import { SettingsView } from "./SettingsView";
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   ask: vi.fn(),
   open: vi.fn(),
+}));
+
+vi.mock("@app/hooks/wallpaper", () => ({
+  clearWallpaper: vi.fn().mockResolvedValue(undefined),
+  readWallpaper: vi.fn().mockResolvedValue(null),
+  saveWallpaper: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@services/tauri", async () => {
@@ -198,6 +206,7 @@ const renderDisplaySection = (
     reduceTransparency?: boolean;
     onUpdateAppSettings?: ComponentProps<typeof SettingsView>["onUpdateAppSettings"];
     onToggleTransparency?: ComponentProps<typeof SettingsView>["onToggleTransparency"];
+    section?: "Display & Sound" | "Appearance";
   } = {},
 ) => {
   cleanup();
@@ -233,8 +242,9 @@ const renderDisplaySection = (
     onRemoveDictationModel: vi.fn(),
   };
 
-  render(<SettingsView {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "Display & Sound" }));
+  const settings = <SettingsView {...props} />;
+  render(options.section === "Appearance" ? <AppearanceProvider>{settings}</AppearanceProvider> : settings);
+  fireEvent.click(screen.getByRole("button", { name: options.section ?? "Display & Sound" }));
 
   return { onUpdateAppSettings, onToggleTransparency };
 };
@@ -512,6 +522,89 @@ const renderEnvironmentsSection = (
     ) => renderResult.rerender(<SettingsView {...buildProps(nextOptions)} />),
   };
 };
+
+describe("SettingsView Appearance", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens Appearance and applies the base theme from either settings section", async () => {
+    const { onUpdateAppSettings } = renderDisplaySection({ section: "Appearance" });
+
+    expect(screen.getByRole("group", { name: "Appearance preview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Nord" }));
+    fireEvent.change(screen.getByLabelText("Theme"), { target: { value: "dark" } });
+    expect(onUpdateAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ theme: "dark" }),
+    );
+    expect(screen.getByRole("button", { name: "Default" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Nord" }));
+    fireEvent.click(screen.getByRole("button", { name: "Display & Sound" }));
+    expect(screen.getByLabelText<HTMLSelectElement>("Theme").value).toBe("dark");
+    fireEvent.change(screen.getByLabelText("Theme"), { target: { value: "light" } });
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    expect(screen.getByRole("button", { name: "Default" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText<HTMLSelectElement>("Theme").value).toBe("light");
+    await act(async () => {});
+  });
+
+  it("updates the preview from presets and valid custom colors and restores defaults", async () => {
+    const { onToggleTransparency } = renderDisplaySection({ section: "Appearance" });
+    const preview = screen.getByRole("group", { name: "Appearance preview" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Forest" }));
+    expect(preview.style.getPropertyValue("--preview-accent")).toBe(presets.forest.accent);
+
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    const accent = screen.getByRole<HTMLInputElement>("textbox", { name: "Accent hex" });
+    fireEvent.change(accent, { target: { value: "#oops" } });
+    fireEvent.blur(accent);
+    expect(accent.value).toBe(defaultAppearance.colors.accent);
+    fireEvent.change(accent, { target: { value: "#112233" } });
+    expect(preview.style.getPropertyValue("--preview-accent")).toBe("#112233");
+    fireEvent.click(screen.getByRole("button", { name: "Forest" }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Accent hex" }).value).toBe("#112233");
+
+    fireEvent.change(screen.getByRole("slider", { name: "Menu opacity" }), { target: { value: "85" } });
+    expect(preview.style.getPropertyValue("--preview-menu-opacity")).toBe("85%");
+    fireEvent.click(screen.getByRole("button", { name: "Solid" }));
+    expect(onToggleTransparency).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Reset appearance" }));
+    expect(preview.style.getPropertyValue("--preview-accent")).toBe("");
+    expect(preview.style.getPropertyValue("--preview-menu-opacity")).toBe("94%");
+    await act(async () => {});
+  });
+
+  it("reports failed wallpaper imports and previews and removes a successful import", async () => {
+    const photo = new File(["wallpaper"], "theme.webp", { type: "image/webp" });
+    vi.mocked(readWallpaper).mockResolvedValueOnce(photo);
+    vi.mocked(saveWallpaper).mockRejectedValueOnce(new Error("Choose a PNG, JPEG or WebP image."));
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => "blob:appearance-test"),
+      revokeObjectURL: vi.fn(),
+    }));
+    renderDisplaySection({ section: "Appearance" });
+    fireEvent.click(screen.getByRole("button", { name: "Wallpaper" }));
+    const fileInput = screen.getByLabelText("Wallpaper image file");
+    const chooseButton = screen.getByRole("button", { name: "Choose image" });
+    fireEvent.change(fileInput, { target: { files: [photo] } });
+    expect(chooseButton.hasAttribute("disabled")).toBe(true);
+    expect((await screen.findByRole("alert")).textContent).toContain("Choose a PNG, JPEG or WebP image.");
+
+    fireEvent.change(fileInput, { target: { files: [photo] } });
+    await screen.findByRole("button", { name: "Remove" });
+    fireEvent.change(screen.getByLabelText("Apply wallpaper to"), { target: { value: "app" } });
+    const preview = screen.getByRole("group", { name: "Appearance preview" });
+    expect(preview.getAttribute("data-wallpaper-scope")).toBe("app");
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(preview.hasAttribute("data-wallpaper-scope")).toBe(false));
+    expect(clearWallpaper).toHaveBeenCalledOnce();
+  });
+});
 
 describe("SettingsView Display", () => {
   it("updates the theme selection", async () => {

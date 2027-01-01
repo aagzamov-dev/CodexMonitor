@@ -15,7 +15,7 @@
 
 @supports (background: color-mix(in srgb, black 94%, transparent)) {
   .app:not(.reduced-transparency) .active-chat-switcher .ds-modal-card {
-    background: color-mix(in srgb, var(--surface-sidebar-opaque) 94%, transparent);
+    background: color-mix(in srgb, var(--appearance-background, var(--surface-sidebar-opaque)) var(--appearance-menu-opacity, 94%), transparent);
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
   }
@@ -70,8 +70,8 @@
 }
 
 .active-chat-switcher-row[aria-selected="true"] {
-  background: #185c94;
-  color: white;
+  background: var(--appearance-accent, #185c94);
+  color: var(--appearance-accent-text, white);
 }
 
 .active-chat-switcher-row[aria-selected="true"] :is(.active-chat-switcher-project, .active-chat-switcher-activity) {
