@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::{mpsc, oneshot, Mutex},
+    sync::{mpsc, oneshot, Mutex, RwLock, RwLockReadGuard},
     time::timeout,
 };
 
@@ -39,11 +39,31 @@ pub(crate) struct PairedSessions {
     authorization: Mutex<()>,
     resolve: Mutex<()>,
     creating_window: Mutex<()>,
+    restart_gate: Arc<RwLock<()>>,
     transfers: files::Transfers,
     profiles: Mutex<HashMap<String, RemoteProfile>>,
 }
 
 impl PairedSessions {
+    fn begin_work(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
+        self.restart_gate
+            .try_read()
+            .map_err(|_| "Monitor is preparing to restart.".into())
+    }
+
+    #[cfg(desktop)]
+    pub(crate) fn try_prepare_restart(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
+        self.restart_gate
+            .clone()
+            .try_write_owned()
+            .map_err(|_| "Wait for remote connections, transfers or actions to finish before restarting.".into())
+    }
+
+    #[cfg(desktop)]
+    pub(crate) fn is_paired_window(label: &str) -> bool {
+        label.starts_with("paired-")
+    }
+
     async fn host(&self, environment_id: &str) -> Arc<Mutex<Option<Client>>> {
         self.sessions
             .lock()
@@ -54,7 +74,7 @@ impl PairedSessions {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PairedHost {
     #[serde(alias = "id")]
@@ -62,6 +82,25 @@ pub(crate) struct PairedHost {
     #[serde(alias = "label")]
     name: String,
     online: bool,
+}
+
+#[cfg(desktop)]
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PairedRestartHost {
+    scope: String,
+    #[serde(flatten)]
+    host: PairedHost,
+}
+
+#[cfg(desktop)]
+impl PairedRestartHost {
+    pub(crate) fn matches_label(&self, label: &str) -> bool {
+        let environment_id = &self.host.environment_id;
+        profile::valid_scope(&self.scope)
+            && validate_environment_id(environment_id).is_ok()
+            && window_label(&self.scope, environment_id) == label
+    }
 }
 
 pub(crate) mod profile;
@@ -138,6 +177,7 @@ pub(crate) async fn paired_window(
     host: PairedHost,
     scope: String,
     keep_current: bool,
+    hidden: Option<bool>,
 ) -> Result<(), String> {
     // Include opening the broker, excluding time spent in the main window.
     let startup_ms = std::time::SystemTime::now()
@@ -147,6 +187,7 @@ pub(crate) async fn paired_window(
     validate_environment_id(&host.environment_id)?;
     let source = window;
     let sessions = app.state::<PairedSessions>();
+    let _active = sessions.begin_work()?;
     let profile = checked_profile(&source, &sessions, &scope).await?;
     let label = window_label(&scope, &host.environment_id);
     let _creating = sessions.creating_window.lock().await;
@@ -164,6 +205,10 @@ pub(crate) async fn paired_window(
             let mut config = app.config().app.windows.iter().find(|w| w.label == "main")
                 .cloned().ok_or("Missing main window configuration")?;
             config.label = label.clone();
+            if let Some(hidden) = hidden {
+                config.visible = !hidden;
+                config.focus = false;
+            }
             config.title = format!("Codex Monitor — {}", host.name);
             let data = json!({"startupMs": startup_ms, "connectedMs": connected_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
             sessions.profiles.lock().await.insert(label.clone(), profile);
@@ -202,6 +247,10 @@ pub(crate) async fn paired_window(
         });
         window
     };
+    if hidden.is_some() {
+        // A restart restores window visibility while keeping the main window focused.
+        return Ok(());
+    }
     window.show().map_err(|e| e.to_string())?;
     let _ = window.unminimize();
     window.set_focus().map_err(|e| e.to_string())?;
@@ -213,6 +262,8 @@ pub(crate) async fn paired_window(
 
 #[tauri::command]
 pub(crate) fn paired_return(app: AppHandle, window: tauri::WebviewWindow, disconnect: bool) -> Result<(), String> {
+    let sessions = app.state::<PairedSessions>();
+    let _active = sessions.begin_work()?;
     let main = app.get_webview_window("main").ok_or("Main window unavailable")?;
     main.show().map_err(|e| e.to_string())?;
     let _ = main.unminimize();
@@ -235,6 +286,7 @@ pub(crate) async fn paired_open(
     environment_id: String,
     scope: String,
 ) -> Result<(), String> {
+    let _active = state.begin_work()?;
     let profile = checked_profile(&window, &state, &scope).await?;
     let label = window_label(&scope, &environment_id);
     open_host(app.clone(), &state, &profile, environment_id).await?;
@@ -288,6 +340,15 @@ pub(crate) async fn paired_request(
     if !params.is_object() {
         return Err("Expected a Codex request with object parameters.".into());
     }
+    let _active = if matches!(
+        method.as_str(),
+        "turn/start" | "turn/steer" | "thread/start" | "thread/compact/start"
+            | "thread/archive" | "thread/name/set" | "thread/fork"
+    ) {
+        Some(state.begin_work()?)
+    } else {
+        None
+    };
     let client = window_client(&state, window.label(), &environment_id).await?;
     let _priority = if method.starts_with("thread/") || method.starts_with("turn/") {
         Some(state.transfers.chat(window.label()).await)
@@ -360,6 +421,15 @@ pub(crate) async fn paired_git(
     exact_root: Option<bool>,
 ) -> Result<String, String> {
     validate_environment_id(&environment_id)?;
+    let _active = if matches!(
+        operation.as_str(),
+        "create" | "openRemote" | "checkout" | "fetch" | "pull" | "worktree"
+            | "stage" | "unstage" | "unstageAll" | "stageAll" | "commit" | "push"
+    ) {
+        Some(state.begin_work()?)
+    } else {
+        None
+    };
     let client = window_client(&state, window.label(), &environment_id).await?;
     // Don't queue a branch switch behind a slow network operation or vice versa.
     let _guard = if matches!(operation.as_str(), "checkout" | "create" | "openRemote" | "pull" | "push") {

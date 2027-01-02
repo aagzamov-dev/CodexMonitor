@@ -1,4 +1,3 @@
-import { SidebarCollapseButton } from "@/features/layout/components/SidebarToggleControls";
 import type { ComponentProps } from "react";
 import { MainAppShell } from "@app/components/MainAppShell";
 
@@ -64,9 +63,8 @@ export function useMainAppShellProps({
     </span>
   ) : null;
 
-  const desktopTopbarLeftNodeWithToggle = !topbar.isCompact ? (
+  const desktopTopbarLeftNode = !topbar.isCompact ? (
     <div className="topbar-leading">
-      <SidebarCollapseButton {...shell.sidebarToggleProps} />
       {topbar.desktopTopbarLeftNode}
     </div>
   ) : (
@@ -78,7 +76,7 @@ export function useMainAppShellProps({
     gitHubPanelDataProps,
     appLayoutProps: {
       ...appLayout,
-      desktopTopbarLeftNode: desktopTopbarLeftNodeWithToggle,
+      desktopTopbarLeftNode,
       topbarActionsNode,
     },
   };

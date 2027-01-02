@@ -46,6 +46,27 @@ const models: ModelOption[] = [
 ];
 
 describe("useWorkspaceHome", () => {
+  it("restores a workspace draft with its worktree target and model counts after update", () => {
+    const mount = () => renderHook(() => useWorkspaceHome({
+      activeWorkspace: workspace, models, selectedModelId: null,
+      addWorktreeAgent: vi.fn(), connectWorkspace: vi.fn(),
+      startThreadForWorkspace: vi.fn(), sendUserMessageToThread: vi.fn(),
+    }));
+    const first = mount();
+    act(() => {
+      first.result.current.setRunMode("worktree");
+      first.result.current.setDraft("Unsent");
+      first.result.current.setModelCount("id-1", 2);
+    });
+    window.dispatchEvent(new CustomEvent("monitor-save-restart", { detail: __APP_VERSION__ }));
+    first.unmount();
+    const restored = mount();
+    expect(restored.result.current).toMatchObject({
+      draft: "Unsent", runMode: "worktree", modelSelections: { "id-1": 2 },
+    });
+    restored.unmount();
+  });
+
   it("uses provider model name for worktree runs", async () => {
     const addWorktreeAgent = vi.fn().mockResolvedValue(worktreeWorkspace);
     const connectWorkspace = vi.fn().mockResolvedValue(undefined);

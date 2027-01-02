@@ -10,7 +10,7 @@ import { buildReleaseTagUrl } from "../utils/postUpdateRelease";
 type Props = {
   updater: ReturnType<typeof useUpdater>;
   restartBlocker: string | null;
-  prepareRestart: () => string | null;
+  prepareRestart: (version: string) => string | null;
 };
 
 export function UpdateDialog({ updater, restartBlocker, prepareRestart }: Props) {

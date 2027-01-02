@@ -1,3 +1,6 @@
+import { usePairedUpdateRestart } from "@/features/update/hooks/useUpdateWindows";
+import { saveRestartSnapshots } from "@/features/update/hooks/useRestartSnapshot";
+import { hasActiveRemoteDownload } from "@/features/messages/hooks/useRemoteDownload";
 import { ActiveChatSwitcher } from "./ActiveChatSwitcher";
 import { ActiveChatsContext, ChatPreferencesContext, useActiveChats, useChatPreferences } from "../hooks/useActiveChats";
 import { chatTabId } from "../hooks/useDesktopChatTabs";
@@ -2280,9 +2283,15 @@ export default function MainApp({
       ? "Finish active chats before restarting."
       : composerWorkspaceState.hasQueuedMessages
         ? "Send or edit queued messages before restarting."
-        : composerWorkspaceState.workspaceHomeState.hasUnsavedDrafts
-          ? "Finish or clear your workspace run drafts before restarting."
-          : null;
+        : null;
+
+  const prepareRestart = (version: string) => {
+    if (updateRestartBlocker) return updateRestartBlocker;
+    if (hasActiveRemoteDownload()) return "Wait for file downloads to finish.";
+    return composerWorkspaceState.saveDraftsForRestart() && desktopChatTabs.persistOpenTabs() &&
+      saveRestartSnapshots(version) ? null : "Your session could not be saved.";
+  };
+  usePairedUpdateRestart(prepareRestart);
 
   return (
     <ChatPreferencesContext.Provider value={chatSettings}>
@@ -2292,12 +2301,7 @@ export default function MainApp({
             <UpdateDialog
               updater={updater}
               restartBlocker={updateRestartBlocker}
-              prepareRestart={() => {
-                if (updateRestartBlocker) return updateRestartBlocker;
-                return composerWorkspaceState.saveDraftsForRestart() && desktopChatTabs.persistOpenTabs()
-                  ? null
-                  : "Your drafts could not be saved.";
-              }}
+              prepareRestart={prepareRestart}
             />
           )}
           {!isCompact && (

@@ -106,6 +106,7 @@ pub fn run_since(started: std::time::SystemTime) {
         .manage(menu::MenuItemRegistry::<tauri::Wry>::default())
         .manage(tray::TrayState::default())
         .manage(updates::Downloads::default())
+        .manage(updates::Restarts::default())
         .on_menu_event(menu::handle_menu_event)
         .enable_macos_default_menu(false)
         .menu(menu::build_menu);
@@ -182,11 +183,12 @@ pub fn run_since(started: std::time::SystemTime) {
     #[cfg(desktop)]
     let builder = {
         let state = tauri_plugin_window_state::Builder::default();
-        // Restore window size and position without hiding the macOS controls on launch.
+        // Preserve geometry without overriding startup visibility or macOS controls.
         #[cfg(target_os = "macos")]
         let state = state.with_state_flags(
             tauri_plugin_window_state::StateFlags::default()
-                - tauri_plugin_window_state::StateFlags::FULLSCREEN,
+                - tauri_plugin_window_state::StateFlags::FULLSCREEN
+                - tauri_plugin_window_state::StateFlags::VISIBLE,
         );
         builder.plugin(state.build())
     };
@@ -206,6 +208,12 @@ pub fn run_since(started: std::time::SystemTime) {
             updates::cancel_update_download,
             #[cfg(desktop)]
             updates::install_update,
+            #[cfg(desktop)]
+            updates::prepare_update_restart,
+            #[cfg(desktop)]
+            updates::ack_update_restart,
+            #[cfg(desktop)]
+            updates::cancel_update_restart,
             remote_backend::probe_remote_workspaces,
             paired::profile::paired_scope,
             paired::paired_is_authorized,

@@ -18,6 +18,8 @@ vi.mock("@services/tauri", () => ({
   checkAppUpdate: vi.fn(),
   downloadAppUpdate: vi.fn(),
   getAppUpdateInstallBlocker: vi.fn(),
+  prepareUpdateRestart: vi.fn(async () => []),
+  cancelUpdateRestart: vi.fn(async () => {}),
   installAppUpdate: vi.fn(),
   relaunchApp: vi.fn(),
 }));
@@ -45,7 +47,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 
 beforeEach(() => {
   vi.stubEnv("VITE_MANUAL_UPDATES", "false");
-  vi.resetAllMocks();
+  vi.clearAllMocks();
   localStorage.clear();
   vi.mocked(checkAppUpdate).mockResolvedValue({
     rid: 17,

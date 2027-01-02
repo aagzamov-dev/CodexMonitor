@@ -33,10 +33,7 @@
 }
 
 .app.sidebar-collapsed .chat-tabs {
-  padding-left: calc(
-    16px + var(--titlebar-inset-left, 0px) + var(--titlebar-collapsed-left-extra, 0px) +
-      var(--titlebar-toggle-size, 28px)
-  );
+  padding-left: var(--titlebar-sidebar-content-start);
 }
 
 .app.right-panel-collapsed .chat-tabs,

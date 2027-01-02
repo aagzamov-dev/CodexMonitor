@@ -16,6 +16,10 @@ type Transfer = {
 const transfers = new Map<string, Transfer>();
 const listeners = new Map<string, Set<() => void>>();
 
+export function hasActiveRemoteDownload() {
+  return transfers.size > 0;
+}
+
 function report(key: string) {
   listeners.get(key)?.forEach(listener => listener());
 }

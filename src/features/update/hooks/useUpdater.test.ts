@@ -8,6 +8,8 @@ import {
   cancelAppUpdateDownload,
   discardAppUpdateDownload,
   downloadAppUpdate,
+  prepareUpdateRestart,
+  cancelUpdateRestart,
   installAppUpdate,
 } from "@services/tauri";
 import type { DebugEntry } from "../../../types";
@@ -37,6 +39,8 @@ vi.mock("@services/tauri", async () => ({
   downloadAppUpdate: vi.fn(),
   cancelAppUpdateDownload: vi.fn(),
   discardAppUpdateDownload: vi.fn(),
+  prepareUpdateRestart: vi.fn(async () => []),
+  cancelUpdateRestart: vi.fn(async () => {}),
   installAppUpdate: vi.fn(),
   getAppUpdateInstallBlocker: vi.fn(),
 }));
@@ -164,15 +168,32 @@ describe("useUpdater", () => {
     expect(window.localStorage.getItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION)).toBe("1.2.3");
   });
 
+  it("keeps the download and releases idle windows if a remote chat is busy", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
+    const { result } = renderHook(() => useUpdater({}));
+    await act(async () => result.current.checkForUpdates());
+    await act(async () => result.current.startUpdate());
+    vi.mocked(prepareUpdateRestart).mockRejectedValueOnce("PC is running a chat");
+    await act(async () => result.current.installAndRestart(() => null));
+    expect(result.current.state).toMatchObject({ stage: "ready", error: "PC is running a chat" });
+    expect(cancelUpdateRestart).toHaveBeenCalledOnce();
+    expect(installMock).not.toHaveBeenCalled();
+    expect(relaunchMock).not.toHaveBeenCalled();
+    await act(async () => result.current.installAndRestart(() => null));
+    expect(prepareUpdateRestart).toHaveBeenCalledWith("1.2.3");
+    expect(installMock).toHaveBeenCalledOnce();
+    expect(downloadMock).toHaveBeenCalledOnce();
+  });
+
   it("keeps verified bytes for a retry when installation is blocked", async () => {
     checkMock.mockResolvedValue(availableUpdate());
-    installMock.mockRejectedValueOnce("Disconnect paired windows");
+    installMock.mockRejectedValueOnce("Active file transfer");
     const { result } = renderHook(() => useUpdater({}));
     await act(async () => result.current.checkForUpdates());
     await act(async () => result.current.startUpdate());
     await act(async () => result.current.installAndRestart(() => null));
 
-    expect(result.current.state).toMatchObject({ stage: "ready", error: "Disconnect paired windows" });
+    expect(result.current.state).toMatchObject({ stage: "ready", error: "Active file transfer" });
     expect(relaunchMock).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION)).toBeNull();
 

@@ -1,3 +1,4 @@
+import { useRestartSnapshot } from "../../update/hooks/useRestartSnapshot";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ModelOption,
@@ -80,6 +81,25 @@ type WorkspaceHomeState = {
   errorByWorkspace: Record<string, string | null>;
   submittingByWorkspace: Record<string, boolean>;
 };
+
+type RunDrafts = Pick<WorkspaceHomeState, "draftsByWorkspace" | "modeByWorkspace" | "modelSelectionsByWorkspace">;
+
+function readRunDrafts(data: unknown): RunDrafts {
+  const result: RunDrafts = { draftsByWorkspace: {}, modeByWorkspace: {}, modelSelectionsByWorkspace: {} };
+  if (!Array.isArray(data)) return result;
+  for (const entry of data) {
+    if (!Array.isArray(entry)) continue;
+    const [id, text, mode, models] = entry;
+    if (typeof id !== "string" || id === "__proto__" || typeof text !== "string") continue;
+    result.draftsByWorkspace[id] = text;
+    result.modeByWorkspace[id] = mode === "worktree" ? mode : "local";
+    if (models && typeof models === "object") {
+      result.modelSelectionsByWorkspace[id] = Object.fromEntries(Object.entries(models)
+        .filter((pair): pair is [string, number] => typeof pair[1] === "number" && Number.isSafeInteger(pair[1]) && pair[1] > 0));
+    }
+  }
+  return result;
+}
 
 const DEFAULT_MODE: WorkspaceRunMode = "local";
 const EMPTY_SELECTIONS: Record<string, number> = {};
@@ -198,11 +218,12 @@ export function useWorkspaceHome({
   sendUserMessageToThread,
   onWorktreeCreated,
 }: UseWorkspaceHomeOptions) {
+  const savedDrafts: RunDrafts = useRestartSnapshot("runDrafts", readRunDrafts, () =>
+    Object.entries(state.draftsByWorkspace).filter(([, text]) => text).map(([id, text]) =>
+      [id, text, state.modeByWorkspace[id], state.modelSelectionsByWorkspace[id]]));
   const [state, setState] = useState<WorkspaceHomeState>({
     runsByWorkspace: {},
-    draftsByWorkspace: {},
-    modeByWorkspace: {},
-    modelSelectionsByWorkspace: {},
+    ...savedDrafts,
     errorByWorkspace: {},
     submittingByWorkspace: {},
   });
@@ -642,7 +663,6 @@ export function useWorkspaceHome({
   ]);
 
   return {
-    hasUnsavedDrafts: Object.values(state.draftsByWorkspace).some(Boolean),
     hasSubmittingRun: Object.values(state.submittingByWorkspace).some(Boolean),
     runs,
     draft,

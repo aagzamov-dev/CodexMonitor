@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+export const SIDEBAR_WILL_TOGGLE_EVENT = "codexmonitor:sidebar-will-toggle";
+
 const SIDEBAR_COLLAPSED_KEY = "codexmonitor.sidebarCollapsed";
 const RIGHT_PANEL_COLLAPSED_KEY = "codexmonitor.rightPanelCollapsed";
 
@@ -36,17 +38,16 @@ export function useSidebarToggles({ isCompact }: UseSidebarTogglesOptions) {
     );
   }, [rightPanelCollapsed]);
 
-  const collapseSidebar = () => {
-    if (!isCompact) {
-      setSidebarCollapsed(true);
+  const setSidebarVisibility = (collapsed: boolean) => {
+    if (isCompact || sidebarCollapsed === collapsed) {
+      return;
     }
+    window.dispatchEvent(new Event(SIDEBAR_WILL_TOGGLE_EVENT));
+    setSidebarCollapsed(collapsed);
   };
 
-  const expandSidebar = () => {
-    if (!isCompact) {
-      setSidebarCollapsed(false);
-    }
-  };
+  const collapseSidebar = () => setSidebarVisibility(true);
+  const expandSidebar = () => setSidebarVisibility(false);
 
   const collapseRightPanel = () => {
     if (!isCompact) {

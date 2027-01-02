@@ -1,3 +1,4 @@
+import { useState } from "react";
 import PanelLeftClose from "lucide-react/dist/esm/icons/panel-left-close";
 import PanelLeftOpen from "lucide-react/dist/esm/icons/panel-left-open";
 import PanelRightClose from "lucide-react/dist/esm/icons/panel-right-close";
@@ -12,30 +13,6 @@ export type SidebarToggleProps = {
   onCollapseRightPanel: () => void;
   onExpandRightPanel: () => void;
 };
-
-export function SidebarCollapseButton({
-  isCompact,
-  sidebarCollapsed,
-  onCollapseSidebar,
-}: SidebarToggleProps) {
-  if (isCompact || sidebarCollapsed) {
-    return null;
-  }
-  return (
-    <button
-      type="button"
-      className="ghost main-header-action ds-tooltip-trigger"
-      onClick={onCollapseSidebar}
-      data-tauri-drag-region="false"
-      aria-label="Hide threads sidebar"
-      title="Hide threads sidebar"
-      data-tooltip="Hide threads sidebar"
-      data-tooltip-placement="bottom"
-    >
-      <PanelLeftClose size={14} aria-hidden />
-    </button>
-  );
-}
 
 export function RightPanelCollapseButton({
   isCompact,
@@ -85,32 +62,46 @@ export function RightPanelExpandButton({
   );
 }
 
-export function TitlebarExpandControls({
+export function TitlebarSidebarToggle({
   isCompact,
   sidebarCollapsed,
+  onCollapseSidebar,
   onExpandSidebar,
 }: SidebarToggleProps) {
-  if (isCompact || !sidebarCollapsed) {
+  const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  if (isCompact) {
     return null;
   }
+
+  const label = sidebarCollapsed ? "Show threads sidebar" : "Hide threads sidebar";
+  const Icon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
   return (
     <div className="titlebar-controls">
-      {sidebarCollapsed && (
-        <div className="titlebar-toggle titlebar-toggle-left">
-          <button
-            type="button"
-            className="ghost main-header-action ds-tooltip-trigger"
-            onClick={onExpandSidebar}
-            data-tauri-drag-region="false"
-            aria-label="Show threads sidebar"
-            title="Show threads sidebar"
-            data-tooltip="Show threads sidebar"
-            data-tooltip-placement="bottom"
-          >
-            <PanelLeftOpen size={14} aria-hidden />
-          </button>
-        </div>
-      )}
+      <div className="titlebar-toggle">
+        <button
+          type="button"
+          className="ghost main-header-action ds-tooltip-trigger"
+          onClick={() => {
+            setTooltipDismissed(true);
+            if (sidebarCollapsed) {
+              onExpandSidebar();
+            } else {
+              onCollapseSidebar();
+            }
+          }}
+          onPointerLeave={() => setTooltipDismissed(false)}
+          onBlur={() => setTooltipDismissed(false)}
+          data-tauri-drag-region="false"
+          aria-label={label}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="desktop-threads-sidebar"
+          data-tooltip={tooltipDismissed ? undefined : label}
+          data-tooltip-placement="bottom"
+          data-tooltip-align="start"
+        >
+          <Icon size={14} aria-hidden />
+        </button>
+      </div>
     </div>
   );
 }

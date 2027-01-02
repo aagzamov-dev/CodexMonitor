@@ -57,7 +57,7 @@ export function useAppShellOrchestration({
 
   const appStyle = useMemo<CSSProperties>(
     () => ({
-      "--sidebar-width": `${isCompact ? sidebarWidth : sidebarCollapsed ? 0 : sidebarWidth}px`,
+      "--sidebar-width": `${sidebarWidth}px`,
       "--right-panel-width": `${
         isCompact ? rightPanelWidth : rightPanelCollapsed ? 0 : rightPanelWidth
       }px`,
@@ -83,11 +83,7 @@ export function useAppShellOrchestration({
             "--window-drag-hit-height": "44px",
             "--window-drag-strip-pointer-events": "none",
             "--titlebar-inset-left": "0px",
-            "--titlebar-collapsed-left-extra": "0px",
             "--titlebar-toggle-size": "32px",
-            "--titlebar-toggle-side-gap": "14px",
-            "--titlebar-toggle-title-offset": "0px",
-            "--titlebar-toggle-offset": "0px",
           }
         : {}),
     } as CSSProperties),
@@ -102,7 +98,6 @@ export function useAppShellOrchestration({
       planPanelHeight,
       rightPanelCollapsed,
       rightPanelWidth,
-      sidebarCollapsed,
       sidebarWidth,
       terminalPanelHeight,
     ],

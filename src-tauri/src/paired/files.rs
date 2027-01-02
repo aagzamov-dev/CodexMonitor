@@ -318,6 +318,7 @@ pub(crate) async fn paired_file(
     thread_id: Option<String>,
     progress: Channel<(u64, u64)>,
 ) -> Result<Response, String> {
+    let _active = if save { Some(state.begin_work()?) } else { None };
     let relative = validate(&root, &path)?;
     let label = window.label();
     let (profile, lane, rx) = {

@@ -399,3 +399,29 @@ export const subscribePaired = createEventHub<{
   method: string;
   params: Record<string, unknown>;
 }>("paired-event").subscribe;
+
+export function subscribeUpdateRestart(
+  prepare: (request: { id: string; version: string }) => void,
+  cancel: (id: string) => void,
+) {
+  let disposed = false;
+  const subscriptions = import("@tauri-apps/api/webviewWindow").then(async ({ getCurrentWebviewWindow }) => {
+    const current = getCurrentWebviewWindow();
+    const stopCancel = await current.listen<{ id: string }>("monitor-update-cancel", ({ payload }) => {
+      if (!disposed) cancel(payload.id);
+    });
+    try {
+      const stopPrepare = await current.listen<{ id: string; version: string }>("monitor-update-prepare", ({ payload }) => {
+        if (!disposed) prepare(payload);
+      });
+      return () => { stopPrepare(); stopCancel(); };
+    } catch (error) {
+      stopCancel();
+      throw error;
+    }
+  }).catch(() => undefined);
+  return () => {
+    disposed = true;
+    void subscriptions.then(stop => stop?.());
+  };
+}

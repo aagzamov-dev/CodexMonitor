@@ -1,3 +1,4 @@
+import { useRestoreUpdateWindows } from "@/features/update/hooks/useUpdateWindows";
 import { PairedStartupPreview } from "./SidebarPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
@@ -31,6 +32,7 @@ export default function MachineSession() {
   const showPairing = useCallback(() => setPairing(true), []);
   const { scope, failed } = usePairedScope(isMacPlatform());
   const settings = useAppSettingsController();
+  useRestoreUpdateWindows(settings.appSettingsLoading ? null : scope);
   const updater = useUpdater({
     enabled: !pairedHost && !isMobilePlatform(),
     automaticChecks: !settings.appSettingsLoading && settings.appSettings.automaticAppUpdateChecksEnabled,

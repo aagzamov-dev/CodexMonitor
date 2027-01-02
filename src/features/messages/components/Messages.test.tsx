@@ -86,6 +86,46 @@ describe("Messages", () => {
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   });
 
+  it("restores a reading position after an update and consumes it once", () => {
+    const chat = <Messages threadId="reading" isThinking={false} openTargets={[]} selectedOpenAppId=""
+      items={[{ id: "a", kind: "message", role: "user", text: "Hello" }]} />;
+    const first = render(chat);
+    const panel = first.container.querySelector(".messages") as HTMLElement;
+    Object.defineProperties(panel, {scrollHeight: {value: 1000}, clientHeight: {value: 400}});
+    panel.scrollTop = 315;
+    fireEvent.scroll(panel);
+    window.dispatchEvent(new CustomEvent("monitor-save-restart", { detail: __APP_VERSION__ }));
+    first.unmount();
+    const second = render(chat);
+    expect(second.container.querySelector(".messages")?.scrollTop).toBe(315);
+    second.unmount();
+    expect(render(chat).container.querySelector(".messages")?.scrollTop).toBe(0);
+  });
+
+  it("loads earlier remote pages until the saved reading row is present", () => {
+    const load = vi.fn();
+    const chat = (...ids: string[]) => <Messages threadId="pages" isThinking={false} openTargets={[]}
+      selectedOpenAppId="" hasOlderMessages onLoadOlderMessages={load}
+      items={ids.map(id => ({ kind: "message", role: "user", id, text: id }))} />;
+    const first = render(chat("old", "middle", "new"));
+    const panel = first.container.querySelector(".messages") as HTMLElement;
+    Object.defineProperties(panel, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    panel.scrollTop = 305;
+    fireEvent.scroll(panel);
+    window.dispatchEvent(new CustomEvent("monitor-save-restart", { detail: __APP_VERSION__ }));
+    first.unmount();
+    load.mockClear();
+    const second = render(chat("new"));
+    expect(load).toHaveBeenCalledTimes(1);
+    const current = second.container.querySelector(".messages") as HTMLElement;
+    fireEvent.scroll(current);
+    second.rerender(chat("middle", "new"));
+    expect(load).toHaveBeenCalledTimes(2);
+    second.rerender(chat("old", "middle", "new"));
+    expect(current.scrollTop).toBe(305);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps long histories windowed and reaches the oldest row on scroll", () => {
     vi.useFakeTimers();
     const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
@@ -161,6 +201,48 @@ describe("Messages", () => {
       expect(screen.getByText("Message 30")).toBeTruthy();
     } finally {
       height.mockRestore();
+    }
+  });
+
+  it("anchors the visible text through sidebar reflow and keeps the bottom pinned", () => {
+    const { container } = render(<Messages items={[
+      { id: "a", kind: "message", role: "assistant", text: "Reading here" },
+    ]} threadId="reading" isThinking={false} openTargets={[]} selectedOpenAppId="" />);
+    const panel = container.querySelector(".messages") as HTMLElement;
+    let height = 1800;
+    Object.defineProperties(panel, {
+      scrollHeight: { get: () => height },
+      clientHeight: { value: 400 },
+    });
+    const range = document.createRange();
+    range.setStart(screen.getByText("Reading here").firstChild!, 2);
+    let line = 740;
+    range.getBoundingClientRect = () => new DOMRect(100, line - panel.scrollTop, 1, 18);
+    const original = document.caretRangeFromPoint;
+    document.caretRangeFromPoint = () => range;
+    vi.useFakeTimers();
+    try {
+      panel.scrollTop = 650;
+      fireEvent.scroll(panel);
+      window.dispatchEvent(new Event("codexmonitor:sidebar-will-toggle"));
+      line += 120;
+      act(() => vi.advanceTimersByTime(48));
+      expect(panel.scrollTop).toBe(770);
+      window.dispatchEvent(new Event("codexmonitor:sidebar-will-toggle"));
+      line -= 120;
+      fireEvent.wheel(panel);
+      panel.scrollTop = 600;
+      act(() => vi.advanceTimersByTime(48));
+      expect(panel.scrollTop).toBe(600);
+      panel.scrollTop = height - 400;
+      fireEvent.scroll(panel);
+      window.dispatchEvent(new Event("codexmonitor:sidebar-will-toggle"));
+      height += 300;
+      act(() => vi.advanceTimersByTime(48));
+      expect(panel.scrollTop).toBe(height);
+    } finally {
+      document.caretRangeFromPoint = original;
+      vi.useRealTimers();
     }
   });
 

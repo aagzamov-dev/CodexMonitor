@@ -138,8 +138,10 @@ Preview uses the manual GitHub link.
 
 Open the sidebar download button to review the version and release notes. Choose
 **Download** to fetch and verify the update. You can hide the dialog or cancel the
-transfer. Finish active work, close terminals and disconnect paired windows before
-choosing **Install and restart**. The verified download stays in memory until restart
+transfer. **Install and restart** saves chats, drafts and reading positions. Idle
+paired PCs reconnect under the same account after restart, including hidden windows.
+Finish active work and close open terminals if prompted. If a PC cannot reconnect,
+select it again in the machine menu. The verified download stays in memory until restart
 or quit. Keep the same macOS signing certificate between updates to retain folder
 permissions. macOS may ask again when the certificate changes.
 

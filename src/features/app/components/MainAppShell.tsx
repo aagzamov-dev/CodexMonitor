@@ -2,9 +2,7 @@ import { lazy, Suspense, type CSSProperties, type ComponentProps, type ReactNode
 import { AppLayout } from "@app/components/AppLayout";
 import { AppModals } from "@app/components/AppModals";
 import type { AppModalsProps } from "@app/components/AppModals";
-import {
-  TitlebarExpandControls,
-} from "@/features/layout/components/SidebarToggleControls";
+import { TitlebarSidebarToggle } from "@/features/layout/components/SidebarToggleControls";
 import { WindowCaptionControls } from "@/features/layout/components/WindowCaptionControls";
 import { MobileServerSetupWizard } from "@/features/mobile/components/MobileServerSetupWizard";
 
@@ -20,7 +18,7 @@ type MainAppShellProps = {
   isResizing: boolean;
   appStyle: CSSProperties;
   appRef: RefObject<HTMLDivElement | null>;
-  sidebarToggleProps: ComponentProps<typeof TitlebarExpandControls>;
+  sidebarToggleProps: ComponentProps<typeof TitlebarSidebarToggle>;
   shouldLoadGitHubPanelData: boolean;
   gitHubPanelDataProps: {
     activeWorkspace: ComponentProps<typeof GitHubPanelData>["activeWorkspace"];
@@ -33,7 +31,7 @@ type MainAppShellProps = {
     onPullRequestDiffsChange: ComponentProps<typeof GitHubPanelData>["onPullRequestDiffsChange"];
     onPullRequestCommentsChange: ComponentProps<typeof GitHubPanelData>["onPullRequestCommentsChange"];
   };
-  appLayoutProps: ComponentProps<typeof AppLayout>;
+  appLayoutProps: Omit<ComponentProps<typeof AppLayout>, "sidebarCollapsed">;
   appModalsProps: AppModalsProps;
   showMobileSetupWizard: boolean;
   mobileSetupWizardProps: ComponentProps<typeof MobileServerSetupWizard>;
@@ -56,14 +54,14 @@ export function MainAppShell({
   return (
     <div className={`${appClassName}${isResizing ? " is-resizing" : ""}`} style={appStyle} ref={appRef}>
       <div className="drag-strip" id="titlebar" />
-      <TitlebarExpandControls {...sidebarToggleProps} />
+      <TitlebarSidebarToggle {...sidebarToggleProps} />
       <WindowCaptionControls />
       {shouldLoadGitHubPanelData ? (
         <Suspense fallback={null}>
           <GitHubPanelData {...gitHubPanelDataProps} />
         </Suspense>
       ) : null}
-      <AppLayout {...appLayoutProps} />
+      <AppLayout {...appLayoutProps} sidebarCollapsed={sidebarToggleProps.sidebarCollapsed} />
       <AppModals {...appModalsProps} />
       {children}
       {showMobileSetupWizard ? <MobileServerSetupWizard {...mobileSetupWizardProps} /> : null}

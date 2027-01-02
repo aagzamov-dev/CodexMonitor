@@ -16,6 +16,7 @@ type AppLayoutProps = {
   hasActivePlan: boolean;
   activeWorkspace: boolean;
   sidebarNode: ReactNode;
+  sidebarCollapsed: boolean;
   messagesNode: ReactNode;
   composerNode: ReactNode;
   approvalToastsNode: ReactNode;
@@ -56,6 +57,7 @@ export const AppLayout = memo(function AppLayout({
   hasActivePlan,
   activeWorkspace,
   sidebarNode,
+  sidebarCollapsed,
   messagesNode,
   composerNode,
   approvalToastsNode,
@@ -135,6 +137,7 @@ export const AppLayout = memo(function AppLayout({
   return (
     <DesktopLayout
       sidebarNode={sidebarNode}
+      sidebarCollapsed={sidebarCollapsed}
       updateToastNode={updateToastNode}
       approvalToastsNode={approvalToastsNode}
       errorToastsNode={errorToastsNode}

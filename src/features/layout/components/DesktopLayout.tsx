@@ -56,6 +56,7 @@ function setLayerInert(
 
 type DesktopLayoutProps = {
   sidebarNode: ReactNode;
+  sidebarCollapsed: boolean;
   updateToastNode: ReactNode;
   approvalToastsNode: ReactNode;
   errorToastsNode: ReactNode;
@@ -84,6 +85,7 @@ type DesktopLayoutProps = {
 
 export function DesktopLayout({
   sidebarNode,
+  sidebarCollapsed,
   updateToastNode,
   approvalToastsNode,
   errorToastsNode,
@@ -143,9 +145,12 @@ export function DesktopLayout({
 
   return (
     <>
-      {sidebarNode}
+      <div className="desktop-sidebar" id="desktop-threads-sidebar" inert={sidebarCollapsed}>
+        {sidebarNode}
+      </div>
       <div
         className="sidebar-resizer"
+        aria-hidden={sidebarCollapsed}
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize sidebar"

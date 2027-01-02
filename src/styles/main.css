@@ -378,7 +378,7 @@
   z-index: 3;
   backdrop-filter: blur(18px) saturate(1.2);
   min-height: var(--main-topbar-height);
-  transition: padding-left 180ms ease, padding-right 180ms ease;
+  transition: padding-right 180ms ease;
 }
 
 .layout-desktop .main-topbar {
@@ -411,23 +411,7 @@
 }
 
 .app.sidebar-collapsed .main-topbar {
-  padding-left: calc(
-    var(--main-panel-padding)
-    + var(--titlebar-inset-left, 0px)
-    + var(--titlebar-collapsed-left-extra, 0px)
-    + var(--titlebar-toggle-size, 28px)
-    + var(--titlebar-toggle-title-offset, -6px)
-  );
-}
-
-.app.layout-compact.sidebar-collapsed .main-topbar {
-  padding-left: calc(
-    var(--topbar-compact-padding, 16px)
-    + var(--titlebar-inset-left, 0px)
-    + var(--titlebar-collapsed-left-extra, 0px)
-    + var(--titlebar-toggle-size, 28px)
-    + var(--titlebar-toggle-title-offset, -6px)
-  );
+  padding-left: var(--titlebar-sidebar-content-start);
 }
 
 .app.layout-compact.right-panel-collapsed .main-topbar {

@@ -1,3 +1,4 @@
+import { useRestartSnapshot } from "../../update/hooks/useRestartSnapshot";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ArrowDown from "lucide-react/dist/esm/icons/arrow-down";
@@ -25,10 +26,44 @@ import {
   UserInputRow,
   WorkingIndicator,
 } from "./MessageRows";
+import { SIDEBAR_WILL_TOGGLE_EVENT } from "../../layout/hooks/useSidebarToggles";
 import { useMessagesViewState } from "./useMessagesViewState";
 
 const ESTIMATED_ROW_HEIGHT = 120;
 const ROW_GAP = 14;
+
+// Keep the same line visible even when a single reply spans several screens.
+function readingAnchor(panel: HTMLElement) {
+  const content = panel.querySelector<HTMLElement>(".messages-inner");
+  if (!content) return null;
+  const bounds = panel.getBoundingClientRect();
+  const column = content.getBoundingClientRect();
+  const y = bounds.top + (parseFloat(getComputedStyle(content).marginTop) || 0) + 20;
+  const range = document.caretRangeFromPoint?.(column.left + column.width / 3, y);
+  if (range && content.contains(range.startContainer) && range.startContainer.nodeType === Node.TEXT_NODE) {
+    const rect = range.getBoundingClientRect();
+    if (rect.height) return { target: range, node: range.startContainer, top: rect.top };
+  }
+  // Gaps, images and tool cards may have no text caret.
+  for (const row of content.children) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom >= y) return { target: row, node: row, top: rect.top };
+  }
+  return null;
+}
+
+function readScrollPositions(data: unknown) {
+  const entries = new Map<string, { top: number; rowKey: string; inset: number; rowTop: number }>();
+  if (Array.isArray(data)) {
+    for (const entry of data) {
+      if (!Array.isArray(entry)) continue;
+      const [key, value] = entry;
+      if (typeof key === "string" && typeof value?.rowKey === "string" &&
+          [value.top, value.inset, value.rowTop].every(Number.isFinite)) entries.set(key, value);
+    }
+  }
+  return entries;
+}
 
 type MessagesProps = {
   hasOlderMessages?: boolean;
@@ -147,18 +182,59 @@ export const Messages = memo(function Messages({
     onQuoteMessage,
   });
 
+  const chatKey = JSON.stringify([workspaceId, threadId]);
+  const resizingSidebar = useRef(false);
+  useLayoutEffect(() => {
+    const panel = containerRef.current;
+    if (!panel) return;
+    let frame = 0;
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      resizingSidebar.current = false;
+    };
+    const capture = () => {
+      cancel();
+      const following = autoScrollRef.current;
+      const anchor = following ? null : readingAnchor(panel);
+      resizingSidebar.current = true;
+      const restore = () => {
+        if (following) {
+          panel.scrollTop = panel.scrollHeight;
+        } else if (anchor && panel.contains(anchor.node)) {
+          panel.scrollTop += anchor.target.getBoundingClientRect().top - anchor.top;
+        }
+      };
+      frame = requestAnimationFrame(() => {
+        restore();
+        // Virtual rows report their new heights after the first layout.
+        frame = requestAnimationFrame(() => {
+          restore();
+          resizingSidebar.current = false;
+        });
+      });
+    };
+    window.addEventListener(SIDEBAR_WILL_TOGGLE_EVENT, capture);
+    panel.addEventListener("wheel", cancel, { passive: true });
+    return () => {
+      cancel();
+      window.removeEventListener(SIDEBAR_WILL_TOGGLE_EVENT, capture);
+      panel.removeEventListener("wheel", cancel);
+    };
+  }, [autoScrollRef, chatKey, containerRef]);
+
   const windowed = groupedItems.length > 32;
   const getRowKey = useCallback((index: number) => {
     const entry = groupedItems[index];
     return entry.kind === "toolGroup" ? `group:${entry.group.id}` : entry.item.id;
   }, [groupedItems]);
-  const chatKey = JSON.stringify([workspaceId, threadId]);
-  const positions = useRef(new Map<string, {
-    top: number;
-    rowKey: string;
-    inset: number;
-    rowTop: number;
-  }>());
+  const restoredPositions: ReturnType<typeof readScrollPositions> = useRestartSnapshot("scroll", readScrollPositions, () => [...positions.current]);
+  const positions = useRef(restoredPositions);
+  const [restoring] = useState(() => new Set(restoredPositions.keys()));
+  const pendingAnchorPage = useRef<string | null>(null);
+  const stopRestoring = () => {
+    restoring.delete(chatKey);
+    pendingAnchorPage.current = null;
+  };
   const previousChat = useRef<string | null>(null);
   const previousFirst = useRef<string | undefined>(undefined);
   const requestedOlder = useRef(false);
@@ -178,11 +254,12 @@ export const Messages = memo(function Messages({
   });
   // A streaming reply may span the viewport. Only compensate for rows above it.
   history.shouldAdjustScrollPositionOnItemSizeChange = (row, _delta, instance) =>
-    !autoScrollRef.current && row.end <= (instance.scrollOffset ?? 0);
+    !resizingSidebar.current && !autoScrollRef.current && row.end <= (instance.scrollOffset ?? 0);
   const totalHeight = windowed ? history.getTotalSize() : 0;
   const firstKey = groupedItems.length ? getRowKey(0) : undefined;
 
   const jumpToBottom = () => {
+    stopRestoring();
     autoScrollRef.current = true;
     positions.current.delete(chatKey);
     setShowJump(false);
@@ -191,7 +268,7 @@ export const Messages = memo(function Messages({
 
   const updateAutoScroll = () => {
     const panel = containerRef.current;
-    if (!panel || !firstKey) return;
+    if (!panel || !firstKey || restoring.has(chatKey)) return;
     const top = panel.scrollTop;
     const movedUp = top < (positions.current.get(chatKey)?.top ?? panel.scrollHeight);
     const following = panel.scrollHeight - top - panel.clientHeight <= 4;
@@ -211,7 +288,7 @@ export const Messages = memo(function Messages({
     if (top > SCROLL_THRESHOLD_PX) {
       requestedOlder.current = false;
     } else if (
-      movedUp && !following && hasOlderMessages && onLoadOlderMessages && !requestedOlder.current
+      !resizingSidebar.current && movedUp && !following && hasOlderMessages && onLoadOlderMessages && !requestedOlder.current
     ) {
       requestedOlder.current = true;
       onLoadOlderMessages();
@@ -223,8 +300,11 @@ export const Messages = memo(function Messages({
     if (!panel) return;
     const switched = previousChat.current !== chatKey;
     const prepended = previousFirst.current !== firstKey;
-    if (switched) requestedOlder.current = false;
-    if (switched || prepended) {
+    if (switched) {
+      requestedOlder.current = false;
+      pendingAnchorPage.current = null;
+    }
+    if (switched || prepended || restoring.has(chatKey)) {
       previousChat.current = chatKey;
       previousFirst.current = firstKey;
       const saved = positions.current.get(chatKey);
@@ -233,6 +313,18 @@ export const Messages = memo(function Messages({
       if (saved && firstKey) {
         // Recompute the offset from the same row after a prepend or a virtual cache reset.
         const index = groupedItems.findIndex((_, i) => getRowKey(i) === saved.rowKey);
+        if (restoring.has(chatKey)) {
+          // The paired host initially returns only the latest turns.
+          if (index < 0 && (isLoadingMessages || (hasOlderMessages && onLoadOlderMessages))) {
+            if (!isLoadingMessages && pendingAnchorPage.current !== firstKey) {
+              pendingAnchorPage.current = firstKey;
+              onLoadOlderMessages?.();
+            }
+            return;
+          }
+          restoring.delete(chatKey);
+          pendingAnchorPage.current = null;
+        }
         const row = windowed ? history.measurementsCache[index] : undefined;
         if (row) {
           panel.scrollTop = row.start + saved.inset;
@@ -250,6 +342,7 @@ export const Messages = memo(function Messages({
   }, [
     autoScrollRef, chatKey, containerRef, firstKey, getRowKey, groupedItems, history,
     isThinking, requestAutoScroll, scrollKey, totalHeight, windowed,
+    restoring, isLoadingMessages, hasOlderMessages, onLoadOlderMessages,
   ]);
 
   useLayoutEffect(() => {
@@ -416,6 +509,9 @@ export const Messages = memo(function Messages({
     <div
       className="messages messages-full"
       ref={containerRef}
+      onWheel={stopRestoring}
+      onPointerDown={stopRestoring}
+      onKeyDown={stopRestoring}
       onScroll={updateAutoScroll}
     >
       <DownloadChat.Provider value={downloadChat}>

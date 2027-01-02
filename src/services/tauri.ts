@@ -1262,6 +1262,20 @@ export function getAppUpdateInstallBlocker() {
   return nativeInvoke<string | null>("get_update_install_blocker");
 }
 
+export type UpdateWindow = PairedHost & { scope: string; hidden: boolean };
+
+export function prepareUpdateRestart(version: string) {
+  return nativeInvoke<UpdateWindow[]>("prepare_update_restart", { version });
+}
+
+export function acknowledgeUpdateRestart(id: string, blocker: string | null, host: PairedHost & { scope: string }) {
+  return nativeInvoke<void>("ack_update_restart", { id, blocker, host });
+}
+
+export function cancelUpdateRestart() {
+  return nativeInvoke<void>("cancel_update_restart");
+}
+
 export function installAppUpdate(updateId: number, bytesId: number) {
   return nativeInvoke<void>("install_update", { updateId, bytesId });
 }
@@ -1346,7 +1360,7 @@ export const paired = {
   chooseDownloadFolder: (reset: boolean) =>
     nativeInvoke<string>("choose_paired_download_folder", { reset }),
   scope: () => nativeInvoke<string>("paired_scope"),
-  window: (host: PairedHost, keepCurrent: boolean, scope: string) => nativeInvoke<void>("paired_window", {host, keepCurrent, scope}),
+  window: (host: PairedHost, keepCurrent: boolean, scope: string, hidden?: boolean) => nativeInvoke<void>("paired_window", {host, keepCurrent, scope, hidden}),
   returnToMain: (disconnect: boolean) => nativeInvoke<void>("paired_return", {disconnect}),
   isAuthorized: (scope: string) => nativeInvoke<boolean>("paired_is_authorized", { scope }),
   authorize: (scope: string) => nativeInvoke<void>("paired_authorize", { scope }),

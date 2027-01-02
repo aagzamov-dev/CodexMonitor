@@ -1,7 +1,10 @@
+import { rememberUpdateWindows } from "./useUpdateWindows";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   cancelAppUpdateDownload,
+  prepareUpdateRestart,
+  cancelUpdateRestart,
   checkAppUpdate,
   discardAppUpdateDownload,
   downloadAppUpdate,
@@ -288,15 +291,16 @@ export function useUpdater({
     publish({ stage: "available", version: update.version, notes: update.body, error: errorText });
   }, [publish, reportError]);
 
-  const installAndRestart = useCallback(async (prepareRestart: () => string | null) => {
+  const installAndRestart = useCallback(async (prepareRestart: (version: string) => string | null) => {
     const previous = current.current;
     const update = updateRef.current;
     const bytesId = bytesIdRef.current;
     if (!enabled || !update || (previous.stage !== "ready" && previous.stage !== "restart-required")) return;
     if (previous.stage === "ready" && bytesId === null) return;
 
-    const blocker = prepareRestart();
+    const blocker = prepareRestart(update.version);
     if (blocker) {
+      window.dispatchEvent(new Event("monitor-cancel-restart"));
       publish({ ...previous, error: blocker });
       return;
     }
@@ -304,6 +308,8 @@ export function useUpdater({
     publish({ ...previous, stage: "installing", error: undefined });
     let installed = previous.stage === "restart-required";
     try {
+      const windows = await prepareUpdateRestart(update.version);
+      rememberUpdateWindows(update.version, windows);
       if (installed) {
         const blocker = await getAppUpdateInstallBlocker();
         if (blocker) throw new Error(blocker);
@@ -317,7 +323,12 @@ export function useUpdater({
       publish({ ...previous, stage: "restarting", error: undefined });
       await relaunchApp();
     } catch (error) {
-      if (!installed) clearPendingPostUpdateVersion();
+      await cancelUpdateRestart().catch(reportError);
+      if (!installed) {
+        window.dispatchEvent(new Event("monitor-cancel-restart"));
+        clearPendingPostUpdateVersion();
+        try { rememberUpdateWindows(update.version, []); } catch { /* Storage unavailable. */ }
+      }
       publish({ ...previous, stage: installed ? "restart-required" : "ready", error: reportError(error) });
     }
   }, [enabled, publish, reportError]);

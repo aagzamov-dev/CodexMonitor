@@ -1,11 +1,15 @@
-use crate::state::AppState;
+use crate::{
+    paired::{PairedRestartHost, PairedSessions},
+    state::AppState,
+};
 use futures_util::future::{select, Either};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, Manager, Resource, ResourceId, State, Webview};
+use tauri::{ipc::Channel, Emitter, EventTarget, Manager, Resource, ResourceId, State, Webview};
 use tauri_plugin_updater::Update;
 use tokio::sync::oneshot;
 
@@ -125,22 +129,247 @@ pub(crate) async fn download_update(
     }))
 }
 
+const PREPARE: &str = "monitor-update-prepare";
+const CANCEL: &str = "monitor-update-cancel";
+const WINDOW_CHANGED: &str = "Remote windows changed. Try restarting again.";
+const PREPARATION_REQUIRED: &str = "Prepare your open windows before restarting.";
+
+type WindowReply = Result<RestartWindow, String>;
+type WindowReceiver = (String, oneshot::Receiver<WindowReply>);
+
+#[derive(serde::Serialize, Debug)]
+pub(crate) struct RestartWindow {
+    #[serde(flatten)]
+    host: PairedRestartHost,
+    hidden: bool,
+}
+
+struct WindowAcknowledgement {
+    hidden: bool,
+    reply: Option<oneshot::Sender<WindowReply>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Restarts(Mutex<Option<RestartPreparation>>);
+
+struct RestartPreparation {
+    id: String,
+    version: String,
+    windows: HashMap<String, WindowAcknowledgement>,
+    prepared: bool,
+    installing: bool,
+    _paired_idle: tokio::sync::OwnedRwLockWriteGuard<()>,
+}
+
+impl RestartPreparation {
+    fn new(
+        version: String,
+        windows: &HashMap<String, bool>,
+        paired_idle: tokio::sync::OwnedRwLockWriteGuard<()>,
+    ) -> (Self, Vec<WindowReceiver>) {
+        let mut acknowledgements = HashMap::new();
+        let mut receivers = Vec::new();
+        for (label, &hidden) in windows {
+            let (reply, receiver) = oneshot::channel();
+            acknowledgements.insert(
+                label.clone(),
+                WindowAcknowledgement {
+                    hidden,
+                    reply: Some(reply),
+                },
+            );
+            receivers.push((label.clone(), receiver));
+        }
+        (
+            Self {
+                id: uuid::Uuid::new_v4().to_string(),
+                version,
+                windows: acknowledgements,
+                prepared: false,
+                installing: false,
+                _paired_idle: paired_idle,
+            },
+            receivers,
+        )
+    }
+
+    fn acknowledge(
+        &mut self,
+        label: &str,
+        id: &str,
+        blocker: Option<String>,
+        host: Option<PairedRestartHost>,
+    ) -> Result<(), String> {
+        let window = self
+            .windows
+            .get_mut(label)
+            .filter(|_| self.id == id)
+            .ok_or(PREPARATION_REQUIRED)?;
+        let result = if let Some(blocker) = blocker {
+            Err(blocker)
+        } else {
+            let host = host
+                .filter(|host| host.matches_label(label))
+                .ok_or(WINDOW_CHANGED)?;
+            Ok(RestartWindow {
+                host,
+                hidden: window.hidden,
+            })
+        };
+        let reply = window.reply.take().ok_or(PREPARATION_REQUIRED)?;
+        reply.send(result).map_err(|_| PREPARATION_REQUIRED.into())
+    }
+
+    fn check_windows<'a>(
+        &self,
+        labels: impl ExactSizeIterator<Item = &'a String>,
+    ) -> Result<(), String> {
+        if labels.len() != self.windows.len()
+            || !labels
+                .into_iter()
+                .all(|label| self.windows.contains_key(label))
+        {
+            return Err(WINDOW_CHANGED.into());
+        }
+        Ok(())
+    }
+}
+
+fn paired_windows(webview: &Webview) -> Result<HashMap<String, bool>, String> {
+    webview
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| PairedSessions::is_paired_window(label))
+        .map(|(label, window)| {
+            let visible = window.is_visible().map_err(|err| err.to_string())?;
+            let minimized = window.is_minimized().map_err(|err| err.to_string())?;
+            Ok((label, !visible || minimized))
+        })
+        .collect()
+}
+
+fn clear_restart(webview: &Webview, id: Option<&str>) {
+    let restarts = webview.state::<Restarts>();
+    let cancelled = {
+        let mut current = restarts.0.lock().unwrap();
+        if !current
+            .as_ref()
+            .is_some_and(|restart| !restart.installing && id.is_none_or(|id| restart.id == id))
+        {
+            return;
+        }
+        current.take().unwrap()
+    };
+    for label in cancelled.windows.keys() {
+        let _ = webview.emit_to(
+            EventTarget::webview_window(label),
+            CANCEL,
+            json!({ "id": cancelled.id }),
+        );
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_update_restart(
+    webview: Webview,
+    version: String,
+) -> Result<Vec<RestartWindow>, String> {
+    if webview.label() != "main" {
+        return Err("Use the main window to update Monitor.".into());
+    }
+    if let Some(blocker) = native_install_blocker(&webview).await {
+        return Err(blocker);
+    }
+
+    let restarts = webview.state::<Restarts>();
+    let paired = webview.state::<PairedSessions>();
+    let paired_idle = paired.try_prepare_restart()?;
+    let windows = paired_windows(&webview)?;
+    let (id, receivers) = {
+        let mut current = restarts.0.lock().unwrap();
+        if current.is_some() {
+            return Err("An update is already preparing to restart.".into());
+        }
+        let (restart, receivers) = RestartPreparation::new(version.clone(), &windows, paired_idle);
+        let id = restart.id.clone();
+        *current = Some(restart);
+        (id, receivers)
+    };
+    let prepare = async {
+        // Send every request before waiting so slow windows do not delay other snapshots.
+        for (label, _) in &receivers {
+            webview
+                .emit_to(
+                    EventTarget::webview_window(label),
+                    PREPARE,
+                    json!({"id": id, "version": version}),
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        let responses =
+            futures_util::future::try_join_all(receivers.into_iter().map(|(_, receiver)| async {
+                receiver.await.map_err(|_| WINDOW_CHANGED.to_string())?
+            }))
+            .await?;
+        if let Some(blocker) = native_install_blocker(&webview).await {
+            return Err(blocker);
+        }
+        let windows = paired_windows(&webview)?;
+        let mut current = restarts.0.lock().unwrap();
+        let restart = current
+            .as_mut()
+            .filter(|restart| restart.id == id)
+            .ok_or(PREPARATION_REQUIRED)?;
+        restart.check_windows(windows.keys())?;
+        restart.prepared = true;
+        Ok(responses)
+    };
+    let result = tokio::time::timeout(Duration::from_secs(8), prepare)
+        .await
+        .unwrap_or_else(|_| Err("A remote window did not respond. Try restarting again.".into()));
+    if result.is_err() {
+        clear_restart(&webview, Some(&id));
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) fn ack_update_restart(
+    webview: Webview,
+    id: String,
+    blocker: Option<String>,
+    host: Option<PairedRestartHost>,
+) -> Result<(), String> {
+    webview
+        .state::<Restarts>()
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .ok_or(PREPARATION_REQUIRED)?
+        .acknowledge(webview.label(), &id, blocker, host)
+}
+
+#[tauri::command]
+pub(crate) fn cancel_update_restart(webview: Webview) {
+    if webview.label() == "main" {
+        clear_restart(&webview, None);
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn get_update_install_blocker(webview: Webview) -> Option<String> {
     if !supports_install(&webview) {
         return Some(UNSUPPORTED.into());
     }
-    let state = webview.state::<AppState>();
-    if webview.label() != "main"
-        || webview
-            .webview_windows()
-            .keys()
-            .any(|label| label.starts_with("paired-"))
-    {
-        return Some(
-            "Disconnect paired windows before restarting, including hidden connections.".into(),
-        );
+    if webview.label() != "main" {
+        return Some("Use the main window to update Monitor.".into());
     }
+    native_install_blocker(&webview).await
+}
+
+async fn native_install_blocker(webview: &Webview) -> Option<String> {
+    let state = webview.state::<AppState>();
     if !state.terminal_sessions.lock().await.is_empty() {
         return Some("Close open terminals before restarting.".into());
     }
@@ -184,8 +413,24 @@ pub(crate) async fn install_update(
     if package.id != update_id {
         return Err("The downloaded package belongs to a different update.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || update.install(&package.bytes))
-        .await
+    let windows = paired_windows(&webview)?;
+    let restarts = webview.state::<Restarts>();
+    {
+        let mut current = restarts.0.lock().unwrap();
+        let restart = current
+            .as_mut()
+            .filter(|restart| {
+                restart.prepared && !restart.installing && restart.version == update.version
+            })
+            .ok_or(PREPARATION_REQUIRED)?;
+        restart.check_windows(windows.keys())?;
+        restart.installing = true;
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || update.install(&package.bytes)).await;
+    if let Some(restart) = restarts.0.lock().unwrap().as_mut() {
+        restart.installing = false;
+    }
+    result
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     let _ = webview.resources_table().close(bytes_id);
@@ -194,6 +439,89 @@ pub(crate) async fn install_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_requires_acknowledgements_from_the_original_windows() {
+        let windows = HashMap::from([("paired-a".into(), false), ("paired-b".into(), true)]);
+        let (mut restart, receivers) = RestartPreparation::new(
+            "0.7.74".into(),
+            &windows,
+            std::sync::Arc::new(tokio::sync::RwLock::new(()))
+                .try_write_owned()
+                .unwrap(),
+        );
+        let id = restart.id.clone();
+        assert!(restart.acknowledge("main", &id, None, None).is_err());
+        assert!(restart
+            .acknowledge("paired-a", "stale", None, None)
+            .is_err());
+        let blocker = "Wait for the remote chat to finish.";
+        restart
+            .acknowledge("paired-a", &id, Some(blocker.into()), None)
+            .unwrap();
+        assert!(restart.acknowledge("paired-a", &id, None, None).is_err());
+        let mut receivers: HashMap<_, _> = receivers.into_iter().collect();
+        assert_eq!(
+            receivers
+                .get_mut("paired-a")
+                .unwrap()
+                .try_recv()
+                .unwrap()
+                .unwrap_err(),
+            blocker
+        );
+        assert!(receivers.get_mut("paired-b").unwrap().try_recv().is_err());
+        assert!(restart.check_windows(windows.keys()).is_ok());
+        assert!(restart
+            .check_windows(["paired-b".to_string()].iter())
+            .is_err());
+    }
+
+    #[test]
+    fn an_idle_hidden_window_can_be_restored_without_reopening_the_wrong_host() {
+        let paired = PairedSessions::default();
+        let scope = "a".repeat(64);
+        let label = format!("paired-{scope}-7063");
+        let windows = HashMap::from([(label.clone(), true)]);
+        let (mut restart, mut receivers) = RestartPreparation::new(
+            "0.7.74".into(),
+            &windows,
+            paired.try_prepare_restart().unwrap(),
+        );
+        let id = restart.id.clone();
+        assert!(paired.try_prepare_restart().is_err());
+
+        let host = |environment_id| {
+            serde_json::from_value(json!({
+                "scope": scope,
+                "environmentId": environment_id,
+                "name": "Test PC",
+                "online": true,
+            }))
+            .unwrap()
+        };
+        assert!(restart
+            .acknowledge(&label, &id, None, Some(host("wrong")))
+            .is_err());
+        restart
+            .acknowledge(&label, &id, None, Some(host("pc")))
+            .unwrap();
+
+        let (_, receiver) = receivers.first_mut().unwrap();
+        let saved = receiver.try_recv().unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(saved).unwrap(),
+            json!({
+                "scope": scope,
+                "environmentId": "pc",
+                "name": "Test PC",
+                "online": true,
+                "hidden": true,
+            })
+        );
+        drop(restart);
+        assert!(paired.try_prepare_restart().is_ok());
+    }
 
     #[test]
     fn mac_updates_require_an_app_bundle() {

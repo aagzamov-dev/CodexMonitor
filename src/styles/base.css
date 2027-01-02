@@ -108,13 +108,22 @@ body {
 .app.layout-desktop {
   --main-topbar-height: 38px;
   --titlebar-toggle-size: 26px;
-  --titlebar-collapsed-left-extra: 0px;
   --chat-tabs-height: 36px;
+  --titlebar-sidebar-toggle-left: calc(10px + var(--titlebar-inset-left, 0px));
+  --titlebar-sidebar-content-start: calc(
+    var(--titlebar-sidebar-toggle-left) + var(--titlebar-toggle-size) + 10px
+  );
+  grid-template-columns: var(--sidebar-width, 280px) minmax(0, 1fr);
+  transition: none;
 }
 
-.app.layout-desktop:has(.desktop-main.has-chat-tabs) .titlebar-controls {
-  height: var(--chat-tabs-height);
-  --titlebar-toggle-offset: 0px;
+.app.layout-desktop.sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.layout-desktop > .desktop-main {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .titlebar-controls {
@@ -122,36 +131,18 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--main-topbar-height, 44px);
-  z-index: 4;
+  height: var(--chat-tabs-height);
+  z-index: 5;
   pointer-events: none;
 }
 
 .titlebar-toggle {
   position: absolute;
   top: 50%;
+  left: var(--titlebar-sidebar-toggle-left);
   -webkit-app-region: no-drag;
   pointer-events: auto;
-  transform: translateY(calc(-50% + var(--titlebar-toggle-offset, 0px)));
-  transition: left 180ms ease, right 180ms ease, opacity 160ms ease;
-  will-change: left, right;
-}
-
-
-.titlebar-toggle-left {
-  left: calc(10px + var(--titlebar-inset-left, 0px));
-}
-
-.app.sidebar-collapsed .titlebar-toggle-left {
-  left: calc(
-    10px
-    + var(--titlebar-inset-left, 0px)
-    + var(--titlebar-collapsed-left-extra, 0px)
-  );
-}
-
-.titlebar-toggle-right {
-  right: calc(14px + var(--window-caption-width, 0px) + var(--window-caption-gap, 0px));
+  transform: translateY(-50%);
 }
 
 .window-caption-controls {
@@ -227,6 +218,10 @@ button.window-caption-control:focus-visible,
   cursor: col-resize;
   z-index: 3;
   transition: opacity 160ms ease;
+}
+
+.layout-desktop .sidebar-resizer {
+  z-index: 5;
 }
 
 .sidebar-resizer::after {
