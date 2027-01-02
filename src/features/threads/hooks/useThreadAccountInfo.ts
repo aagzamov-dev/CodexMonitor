@@ -1,3 +1,4 @@
+import { useAccountRead } from "./useAccountRead";
 import { useCallback, useEffect } from "react";
 import type { AccountSnapshot, DebugEntry } from "@/types";
 import { getAccountInfo } from "@services/tauri";
@@ -59,44 +60,49 @@ export function useThreadAccountInfo({
   dispatch,
   onDebug,
 }: UseThreadAccountInfoOptions) {
+  const runRead = useAccountRead();
   const refreshAccountInfo = useCallback(
-    async (workspaceId?: string) => {
+    async (workspaceId?: string, replace = false) => {
       const targetId = workspaceId ?? activeWorkspaceId;
       if (!targetId) {
         return;
       }
-      onDebug?.({
-        id: `${Date.now()}-client-account-read`,
-        timestamp: Date.now(),
-        source: "client",
-        label: "account/read",
-        payload: { workspaceId: targetId },
+      return runRead(targetId, replace, async (current) => {
+        onDebug?.({
+          id: `${Date.now()}-client-account-read`,
+          timestamp: Date.now(),
+          source: "client",
+          label: "account/read",
+          payload: { workspaceId: targetId },
+        });
+        try {
+          const response = await getAccountInfo(targetId);
+          if (!current()) return;
+          onDebug?.({
+            id: `${Date.now()}-server-account-read`,
+            timestamp: Date.now(),
+            source: "server",
+            label: "account/read response",
+            payload: response,
+          });
+          dispatch({
+            type: "setAccountInfo",
+            workspaceId: targetId,
+            account: normalizeAccountSnapshot(response),
+          });
+        } catch (error) {
+          if (!current()) return;
+          onDebug?.({
+            id: `${Date.now()}-client-account-read-error`,
+            timestamp: Date.now(),
+            source: "error",
+            label: "account/read error",
+            payload: error instanceof Error ? error.message : String(error),
+          });
+        }
       });
-      try {
-        const response = await getAccountInfo(targetId);
-        onDebug?.({
-          id: `${Date.now()}-server-account-read`,
-          timestamp: Date.now(),
-          source: "server",
-          label: "account/read response",
-          payload: response,
-        });
-        dispatch({
-          type: "setAccountInfo",
-          workspaceId: targetId,
-          account: normalizeAccountSnapshot(response),
-        });
-      } catch (error) {
-        onDebug?.({
-          id: `${Date.now()}-client-account-read-error`,
-          timestamp: Date.now(),
-          source: "error",
-          label: "account/read error",
-          payload: error instanceof Error ? error.message : String(error),
-        });
-      }
     },
-    [activeWorkspaceId, dispatch, onDebug],
+    [activeWorkspaceId, dispatch, onDebug, runRead],
   );
 
   useEffect(() => {

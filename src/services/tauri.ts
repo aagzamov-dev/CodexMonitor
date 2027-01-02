@@ -994,9 +994,16 @@ export async function runCodexUpdate(
   return invoke<CodexUpdateResult>("codex_update", { codexBin, codexArgs });
 }
 
-export async function getWorkspaceFiles(workspaceId: string, path?: string, showInternal = false) {
+export async function getWorkspaceFiles(
+  workspaceId: string,
+  path?: string,
+  showInternal = false,
+  shallow = false,
+) {
   return invoke<string[]>("list_workspace_files", {
-    workspaceId, ...(pairedHost && path && { path }), ...(showInternal && { showInternal }),
+    workspaceId,
+    ...(shallow && !pairedHost ? { path: path ?? "", shallow: true } : pairedHost && path ? { path } : {}),
+    ...(showInternal && { showInternal }),
   });
 }
 

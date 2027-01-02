@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMachinePrefix } from "@app/hooks/machineSession";
 import { withoutInternalWorkspaceFiles } from "@utils/workspaceFilePaths";
-import type { DebugEntry, WorkspaceInfo } from "../../../types";
+import { pairedHost } from "@services/pairedHost";
+import { isMobilePlatform } from "@utils/platformPaths";
+import type { AppSettings, DebugEntry, WorkspaceInfo } from "../../../types";
 import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
 import { useWorkspaceFiles } from "../../workspaces/hooks/useWorkspaceFiles";
 
@@ -12,6 +14,7 @@ type TabletTabKey = "codex" | "git" | "log";
 type UseWorkspaceFileListingArgs = {
   activeWorkspace: WorkspaceInfo | null;
   activeWorkspaceId: string | null;
+  backendMode: AppSettings["backendMode"];
   filePanelMode: FilePanelMode;
   isCompact: boolean;
   isTablet: boolean;
@@ -30,6 +33,15 @@ type UseWorkspaceFileListingResult = {
   showInternal: boolean;
   setShowInternal: (show: boolean) => void;
   canLoadFolders: boolean;
+  shallow: boolean;
+  pollFolders: boolean;
+  searchListing?: {
+    files: string[];
+    isLoading: boolean;
+    error: string | null;
+    onActiveChange: (active: boolean) => void;
+    onRetry?: () => void;
+  };
   isLoading: boolean;
   listingError: string | null;
   retryListing?: () => void;
@@ -39,6 +51,7 @@ type UseWorkspaceFileListingResult = {
 export function useWorkspaceFileListing({
   activeWorkspace,
   activeWorkspaceId,
+  backendMode,
   filePanelMode,
   isCompact,
   isTablet,
@@ -55,6 +68,10 @@ export function useWorkspaceFileListing({
   const projectKey = JSON.stringify([machinePrefix, activeWorkspaceId, activeWorkspace?.path]);
   const [internalFilesProject, setInternalFilesProject] = useState<string | null>(null);
   const showInternal = internalFilesProject === projectKey;
+  const [fileFilterProject, setFileFilterProject] = useState<string | null>(null);
+  const setFileFilterActive = useCallback((active: boolean) => {
+    setFileFilterProject((current) => active ? projectKey : current === projectKey ? null : current);
+  }, [projectKey]);
   const setShowInternal = useCallback((show: boolean) => {
     setInternalFilesProject(show ? projectKey : null);
   }, [projectKey]);
@@ -64,8 +81,10 @@ export function useWorkspaceFileListing({
   const filePanelVisible =
     filePanelMode === "files" &&
     (isCompact ? compactTab === "git" : !rightPanelCollapsed);
-  const shouldFetchFiles =
-    Boolean(activeWorkspace) && (filePanelVisible || (hasComposerSurface && fileAutocompleteActive));
+  const shallow = backendMode === "local" && !pairedHost && !isMobilePlatform();
+  const autocompleteVisible = hasComposerSurface && fileAutocompleteActive;
+  const fileFilterActive = filePanelVisible && fileFilterProject === projectKey;
+  const pollFolders = shallow && filePanelVisible && windowFocused && !isProcessing;
 
   useEffect(() => {
     if (!activeWorkspaceId) {
@@ -79,23 +98,44 @@ export function useWorkspaceFileListing({
     }
   }, [hasComposerSurface]);
 
-  const { files, isLoading, error, canRetry, refreshFiles } = useWorkspaceFiles({
+  const tree = useWorkspaceFiles({
     reconnecting,
     activeWorkspace,
     onDebug,
-    enabled: shouldFetchFiles,
-    pollingEnabled: filePanelVisible && !isProcessing,
-    automaticRefreshEnabled: windowFocused,
+    enabled: filePanelVisible || (!shallow && autocompleteVisible),
+    pollingEnabled: filePanelVisible && windowFocused && !isProcessing,
+    shallow,
     showInternal: filePanelVisible && showInternal,
   });
-  const autocompleteFiles = useMemo(() => withoutInternalWorkspaceFiles(files), [files]);
+  const index = useWorkspaceFiles({
+    reconnecting,
+    activeWorkspace,
+    onDebug,
+    enabled: shallow && (autocompleteVisible || fileFilterActive),
+    pollingEnabled: fileFilterActive && windowFocused && !isProcessing,
+    showInternal: fileFilterActive && showInternal,
+  });
+  const suggestionFiles = shallow ? index.files : tree.files;
+  const autocompleteFiles = useMemo(() => withoutInternalWorkspaceFiles(suggestionFiles), [suggestionFiles]);
 
   return {
     files: autocompleteFiles,
-    treeFiles: files,
-    showInternal, setShowInternal, isLoading, setFileAutocompleteActive,
-    canLoadFolders: filePanelVisible && windowFocused,
-    listingError: error,
-    retryListing: canRetry ? refreshFiles : undefined,
+    treeFiles: tree.files,
+    showInternal,
+    setShowInternal,
+    isLoading: tree.isLoading,
+    setFileAutocompleteActive,
+    canLoadFolders: filePanelVisible,
+    shallow,
+    pollFolders,
+    listingError: tree.error,
+    retryListing: tree.canRetry ? tree.refreshFiles : undefined,
+    searchListing: shallow ? {
+      files: index.files,
+      isLoading: index.isLoading,
+      error: index.error,
+      onActiveChange: setFileFilterActive,
+      onRetry: index.canRetry ? index.refreshFiles : undefined,
+    } : undefined,
   };
 }

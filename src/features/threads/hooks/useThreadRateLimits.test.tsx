@@ -231,3 +231,29 @@ describe("useThreadRateLimits", () => {
     });
   });
 });
+
+it("shares overlapping reads while allowing a fresh read after completion", async () => {
+  const read = vi.mocked(getAccountRateLimits);
+  read.mockClear().mockResolvedValue({ result: {} });
+  const dispatch = vi.fn();
+  const { result } = renderHook(() => useThreadRateLimits({ activeWorkspaceId: "one", dispatch }));
+  await act(async () => {
+    await Promise.all([result.current.refreshAccountRateLimits(), result.current.refreshAccountRateLimits("one")]);
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => { await result.current.refreshAccountRateLimits(); });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("discards a delayed response after changing account", async () => {
+  let finish!: (value: unknown) => void;
+  const dispatch = vi.fn();
+  vi.mocked(getAccountRateLimits).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ rateLimits: { primary: { usedPercent: 10 } } });
+  const { result } = renderHook(() => useThreadRateLimits({ activeWorkspaceId: "one", dispatch }));
+  const previous = result.current.refreshAccountRateLimits();
+  await act(async () => { await result.current.refreshAccountRateLimits("one", true); });
+  finish({ rateLimits: { primary: { usedPercent: 90 } } });
+  await previous;
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});

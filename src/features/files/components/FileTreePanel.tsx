@@ -16,7 +16,7 @@ import GitBranch from "lucide-react/dist/esm/icons/git-branch";
 import RefreshCw from "lucide-react/dist/esm/icons/refresh-cw";
 import Search from "lucide-react/dist/esm/icons/search";
 import { useMachinePrefix } from "@app/hooks/machineSession";
-import { isInternalWorkspacePath, withoutInternalWorkspaceFiles } from "@utils/workspaceFilePaths";
+import { gitPathsInWorkspace, isInternalWorkspacePath, withoutInternalWorkspaceFiles } from "@utils/workspaceFilePaths";
 import type { PanelTabId } from "../../layout/components/PanelTabs";
 import { PanelShell } from "../../layout/components/PanelShell";
 import {
@@ -43,6 +43,7 @@ type FileTreeNode = {
 type FileTreePanelProps = {
   workspaceId: string;
   workspacePath: string;
+  gitRoot?: string | null;
   files: string[];
   modifiedFiles: string[];
   isLoading: boolean;
@@ -51,6 +52,15 @@ type FileTreePanelProps = {
   showInternal?: boolean;
   onShowInternalChange?: (show: boolean) => void;
   canLoadFolders?: boolean;
+  shallow?: boolean;
+  pollFolders?: boolean;
+  searchListing?: {
+    files: string[];
+    isLoading: boolean;
+    error: string | null;
+    onActiveChange: (active: boolean) => void;
+    onRetry?: () => void;
+  };
   filePanelMode: PanelTabId;
   onFilePanelModeChange: (mode: PanelTabId) => void;
   onInsertText?: (text: string) => void;
@@ -82,6 +92,8 @@ type FileTreeRowEntry = {
 };
 
 const FILE_TREE_ROW_HEIGHT = 28;
+const FOLDER_REFRESH_INTERVAL_MS = 60_000;
+const FOLDERS_PER_REFRESH = 8;
 
 function readTreeView(key: string) {
   try {
@@ -198,6 +210,7 @@ function WorkspaceFileTree({
   viewKey,
   workspaceId,
   workspacePath,
+  gitRoot,
   files,
   modifiedFiles,
   isLoading,
@@ -206,6 +219,9 @@ function WorkspaceFileTree({
   showInternal = false,
   onShowInternalChange,
   canLoadFolders = true,
+  shallow = false,
+  pollFolders = false,
+  searchListing,
   filePanelMode,
   onFilePanelModeChange,
   onInsertText,
@@ -241,27 +257,47 @@ function WorkspaceFileTree({
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const dragAnchorLineRef = useRef<number | null>(null);
   const dragMovedRef = useRef(false);
-  const showLoading = isLoading && files.length === 0;
   const listRef = useRef<HTMLDivElement | null>(null);
   const debouncedQuery = useDebouncedValue(query, 150);
   const normalizedQuery = debouncedQuery.trim().toLowerCase();
   const isFiltered = Boolean(normalizedQuery) || filterMode === "modified";
-  const modifiedPathSet = useMemo(() => new Set(modifiedFiles), [modifiedFiles]);
+  const modifiedPathSet = useMemo(
+    () => new Set(gitPathsInWorkspace(workspacePath, gitRoot, modifiedFiles)),
+    [workspacePath, gitRoot, modifiedFiles],
+  );
+  const useSearchIndex = isFiltered && searchListing !== undefined;
+  const displayedError = useSearchIndex ? searchListing.error : listingError;
+  const displayedLoading = useSearchIndex ? searchListing.isLoading : isLoading;
+  const canRefresh = Boolean(onRetry || (useSearchIndex && searchListing.onRetry));
+  const onFilterActiveChange = searchListing?.onActiveChange;
+  const needsIndex = Boolean(query.trim()) || filterMode === "modified";
+  useEffect(() => {
+    if (!needsIndex || !onFilterActiveChange) return;
+    onFilterActiveChange(true);
+    return () => onFilterActiveChange(false);
+  }, [needsIndex, onFilterActiveChange]);
+
   // Ordinary paired folders carry a trailing slash and load one level on demand.
   const [folders, setFolders] = useState<Map<string, string[]>>(new Map());
   const [folderStatus, setFolderStatus] = useState<Map<string, string>>(new Map());
-  const lazy = useMemo(() => Boolean(pairedHost && files.some(file => file.endsWith("/"))), [files]);
+  const lazy = useMemo(() => shallow || Boolean(pairedHost && files.some(file => file.endsWith("/"))), [files, shallow]);
+  const loadExpandedFolders = lazy && !useSearchIndex;
+  const indexFiles = searchListing?.files;
   const paths = useMemo(() => {
-    if (!lazy) return showInternal ? files : withoutInternalWorkspaceFiles(files);
+    const source = useSearchIndex ? (indexFiles ?? []) : files;
+    if (!loadExpandedFolders) return showInternal ? source : withoutInternalWorkspaceFiles(source);
     const result = new Set(files);
     for (const path of result) {
       if (!path.endsWith("/")) continue;
       if (!showInternal && isInternalWorkspacePath(path)) continue;
-      folders.get(path.slice(0, -1))?.forEach((child) => result.add(child));
+      const folder = path.slice(0, -1);
+      if (shallow && !projectExpansion?.has(folder)) continue;
+      folders.get(folder)?.forEach((child) => result.add(child));
     }
     const loaded = Array.from(result);
     return showInternal ? loaded : withoutInternalWorkspaceFiles(loaded);
-  }, [files, folders, lazy, showInternal]);
+  }, [files, folders, indexFiles, loadExpandedFolders, projectExpansion, shallow, showInternal, useSearchIndex]);
+  const showLoading = displayedLoading && paths.length === 0;
   const fileEntries = useMemo(
     () =>
       paths.map((path) => ({
@@ -297,12 +333,12 @@ function WorkspaceFileTree({
 
   const expandedFolders = useMemo(() => {
     if (isFiltered) {
-      return filteredExpansion ?? (lazy
+      return filteredExpansion ?? (loadExpandedFolders
         ? new Set([...folderPaths].filter((path) => folders.has(path)))
         : folderPaths);
     }
     return projectExpansion ?? new Set(lazy ? [] : nodes.filter((node) => node.type === "folder").map((node) => node.path));
-  }, [filteredExpansion, folderPaths, folders, isFiltered, lazy, nodes, projectExpansion]);
+  }, [filteredExpansion, folderPaths, folders, isFiltered, lazy, loadExpandedFolders, nodes, projectExpansion]);
   const hasFolders = folderPaths.size > 0;
   const allVisibleExpanded =
     hasFolders && Array.from(folderPaths).every((path) => expandedFolders.has(path));
@@ -402,20 +438,36 @@ function WorkspaceFileTree({
     updateExpansion(next);
   };
 
-  const folderRequest = useRef<symbol | null>(null);
-  const refreshFolders = useCallback(() => {
-    folderRequest.current = null;
-    setFolderStatus((previous) => previous.size ? new Map() : previous);
+  const folderRequest = useRef<{ path: string } | null>(null);
+  const refreshFolders = useCallback((paths?: Set<string>) => {
+    if (!paths || (folderRequest.current && paths.has(folderRequest.current.path))) {
+      folderRequest.current = null;
+    }
+    setFolderStatus((previous) => {
+      if (!previous.size) return previous;
+      if (!paths) return new Map();
+      const next = new Map(previous);
+      paths.forEach((path) => next.delete(path));
+      return next.size === previous.size ? previous : next;
+    });
   }, []);
   const loadFolder = useCallback(async (path: string) => {
-    const request = Symbol();
+    const request = { path };
     folderRequest.current = request;
     setFolderStatus(prev => new Map(prev).set(path, "Loading…"));
     try {
-      const response = await getWorkspaceFiles(workspaceId, path, showInternal);
+      const response = await (shallow
+        ? getWorkspaceFiles(workspaceId, path, showInternal, true)
+        : getWorkspaceFiles(workspaceId, path, showInternal));
       if (folderRequest.current !== request) return;
       const children = showInternal ? response : withoutInternalWorkspaceFiles(response);
-      setFolders(prev => new Map(prev).set(path, children));
+      setFolders((previous) => {
+        const cached = previous.get(path);
+        if (cached?.length === children.length && cached.every((child, index) => child === children[index])) {
+          return previous;
+        }
+        return new Map(previous).set(path, children);
+      });
       setFolderStatus(prev => new Map(prev).set(path, children.length ? "" : "Empty"));
     } catch {
       if (folderRequest.current !== request) return;
@@ -423,16 +475,17 @@ function WorkspaceFileTree({
     } finally {
       if (folderRequest.current === request) folderRequest.current = null;
     }
-  }, [showInternal, workspaceId]);
+  }, [shallow, showInternal, workspaceId]);
 
   useEffect(() => {
     refreshFolders();
     return () => { folderRequest.current = null; };
-  }, [listingError, refreshFolders, showInternal]);
+  }, [listingError, refreshFolders, shallow, showInternal]);
 
   const refreshTree = () => {
     if (lazy) refreshFolders();
     onRetry?.();
+    if (useSearchIndex) searchListing.onRetry?.();
   };
 
   const toggleFolder = (path: string) => {
@@ -570,16 +623,51 @@ function WorkspaceFileTree({
     return rows;
   }, [nodes, expandedFolders]);
 
-  // Load one visible, expanded folder at a time, starting at the root.
-  const nextFolder = lazy
-    ? flatNodes.find(({ node, isExpanded }) => isExpanded && !folderStatus.has(node.path))?.node.path
+  const previousModifiedPaths = useRef(modifiedPathSet);
+  useEffect(() => {
+    const previous = previousModifiedPaths.current;
+    previousModifiedPaths.current = modifiedPathSet;
+    if (!shallow) return;
+
+    const affectedFolders = new Set<string>();
+    const addAncestors = (path: string) => {
+      for (let separator = path.lastIndexOf("/"); separator > 0; separator = path.lastIndexOf("/", separator - 1)) {
+        affectedFolders.add(path.slice(0, separator));
+      }
+    };
+    modifiedPathSet.forEach((path) => { if (!previous.has(path)) addAncestors(path); });
+    previous.forEach((path) => { if (!modifiedPathSet.has(path)) addAncestors(path); });
+    if (affectedFolders.size) refreshFolders(affectedFolders);
+  }, [modifiedPathSet, refreshFolders, shallow]);
+
+  const expandedRows = useMemo(
+    () => flatNodes.filter(({ isExpanded }) => isExpanded).map(({ node }) => node.path),
+    [flatNodes],
+  );
+  const nextFolder = loadExpandedFolders
+    ? expandedRows.find((path) => !folderStatus.has(path))
     : undefined;
   useEffect(() => {
-    if (nextFolder && canLoadFolders && !listingError && !isLoading
-        && !folderRequest.current && document.visibilityState !== "hidden") {
+    if (nextFolder && canLoadFolders && !listingError && !isLoading && !folderRequest.current) {
       void loadFolder(nextFolder);
     }
   }, [canLoadFolders, folderStatus, isLoading, listingError, loadFolder, nextFolder]);
+
+  // Recheck a bounded set each tick so projects with many expanded folders stay responsive.
+  const folderRefreshOffset = useRef(0);
+  useEffect(() => {
+    if (!pollFolders || !loadExpandedFolders || listingError || !expandedRows.length) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden" || folderRequest.current) return;
+      const paths = new Set<string>();
+      for (let count = 0; count < Math.min(expandedRows.length, FOLDERS_PER_REFRESH); count += 1) {
+        paths.add(expandedRows[folderRefreshOffset.current % expandedRows.length]);
+        folderRefreshOffset.current += 1;
+      }
+      refreshFolders(paths);
+    }, FOLDER_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [expandedRows, listingError, loadExpandedFolders, pollFolders, refreshFolders]);
 
   const rowVirtualizer = useVirtualizer({
     count: flatNodes.length,
@@ -789,7 +877,7 @@ function WorkspaceFileTree({
             )}
           </span>
           <span className="file-tree-name">{node.name}</span>
-          {isFolder && isExpanded && folderStatus.get(node.path) && (
+          {loadExpandedFolders && isFolder && isExpanded && folderStatus.get(node.path) && (
             <small role="status">{folderStatus.get(node.path)}</small>
           )}
         </button>
@@ -824,31 +912,31 @@ function WorkspaceFileTree({
       headerRight={
         <PanelMeta className="file-tree-meta">
           <div className="file-tree-count">
-            {listingError ? (files.length ? "Cached files" : "Files unavailable") : visibleEntries.length
+            {displayedError ? (paths.length ? "Cached files" : "Files unavailable") : visibleEntries.length
               ? normalizedQuery
                 ? `${visibleEntries.length} match${visibleEntries.length === 1 ? "" : "es"}`
                 : filterMode === "modified"
                   ? `${visibleEntries.length} modified`
-                  : `${visibleEntries.length} ${lazy ? "item" : "file"}${visibleEntries.length === 1 ? "" : "s"}`
+                  : `${visibleEntries.length} ${loadExpandedFolders ? "item" : "file"}${visibleEntries.length === 1 ? "" : "s"}`
               : showLoading
                 ? "Loading files"
                 : filterMode === "modified"
                   ? "No modified"
                   : "No files"}
           </div>
-          {onRetry && (
+          {canRefresh && (
             <button
               type="button"
               className="ghost icon-button file-tree-toggle"
               onClick={refreshTree}
-              disabled={isLoading}
+              disabled={displayedLoading}
               aria-label="Refresh files"
               title="Refresh files"
             >
               <RefreshCw aria-hidden />
             </button>
           )}
-          {hasFolders && !lazy ? (
+          {hasFolders && !loadExpandedFolders ? (
             <button
               type="button"
               className="ghost icon-button file-tree-toggle"
@@ -865,7 +953,7 @@ function WorkspaceFileTree({
         <PanelSearchField
           className="file-tree-search"
           inputClassName="file-tree-search-input"
-          placeholder={lazy ? "Filter loaded items" : "Filter files and folders"}
+          placeholder={lazy && !searchListing ? "Filter loaded items" : "Filter files and folders"}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           aria-label="Filter files and folders"
@@ -901,10 +989,10 @@ function WorkspaceFileTree({
         />
       }
     >
-      {listingError && (
+      {displayedError && (
         <div role="status" className="file-tree-notice">
-          <span>{listingError}</span>
-          {onRetry && <button className="ghost" type="button" onClick={refreshTree} disabled={isLoading}>Retry</button>}
+          <span>{displayedError}</span>
+          {canRefresh && <button className="ghost" type="button" onClick={refreshTree} disabled={displayedLoading}>Retry</button>}
         </div>
       )}
       <div
@@ -936,7 +1024,7 @@ function WorkspaceFileTree({
               />
             ))}
           </div>
-        ) : listingError && !files.length ? null : nodes.length === 0 ? (
+        ) : displayedError && !paths.length ? null : nodes.length === 0 ? (
           <div className="file-tree-empty">
             {normalizedQuery
               ? filterMode === "modified"

@@ -8,7 +8,7 @@ mod runtime_codex_args;
 mod worktree;
 
 pub(crate) use codex_projects::fetch_codex_projects;
-pub(crate) use connect::connect_workspace_core;
+pub(crate) use connect::{account_session, connect_workspace_core};
 #[cfg(target_os = "macos")]
 pub(crate) use connect::{shutdown_local_sessions, workspace_session_spawn_lock};
 pub(crate) use crud_persistence::{

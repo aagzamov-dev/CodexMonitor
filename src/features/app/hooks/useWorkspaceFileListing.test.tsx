@@ -12,6 +12,7 @@ const options = {
     settings: { sidebarCollapsed: false },
   },
   activeWorkspaceId: "project",
+  backendMode: "remote" as const,
   filePanelMode: "files" as const,
   isCompact: false,
   isTablet: false,
@@ -42,7 +43,7 @@ it("does not suggest internal path components, even while they are shown in File
   expect(result.current.files).toEqual(["file.txt", ".codex-attachments-backup/"]);
 });
 
-it("waits for focus, pauses polling in the background, and refreshes on demand", async () => {
+it("loads while unfocused, pauses background polling, and refreshes on demand", async () => {
   vi.useFakeTimers();
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   list.mockResolvedValue(["file.txt"]);
@@ -50,10 +51,10 @@ it("waits for focus, pauses polling in the background, and refreshes on demand",
     ...options, isProcessing: processing,
   }), { initialProps: false });
   await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(list).not.toHaveBeenCalled();
-  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(result.current.treeFiles).toEqual(["file.txt"]);
   expect(list).toHaveBeenCalledOnce();
   rerender(true);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(list).toHaveBeenCalledOnce();
   await act(async () => { await result.current.retryListing?.(); });
@@ -78,4 +79,38 @@ it("reuses a fresh tree on a quick panel reopen and still honors manual refresh"
   expect(list).toHaveBeenCalledOnce();
   await act(async () => { await result.current.retryListing?.(); });
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("loads a shallow local root before fetching an index on demand", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  list.mockResolvedValueOnce(["src/", "README.md"])
+    .mockResolvedValueOnce(["src/nested/file.ts", "README.md"]);
+  const { result } = renderHook(() => useWorkspaceFileListing({ ...options, backendMode: "local" }));
+  await waitFor(() => expect(result.current.treeFiles).toEqual(["src/", "README.md"]));
+  expect(result.current.files).toEqual([]);
+  expect(list.mock.calls).toEqual([["project", "", false, true]]);
+
+  act(() => result.current.setFileAutocompleteActive(true));
+  await waitFor(() => expect(result.current.files).toContain("src/nested/file.ts"));
+  expect(result.current.treeFiles).toEqual(["src/", "README.md"]);
+  expect(list.mock.calls).toEqual([["project", "", false, true], ["project", undefined, false]]);
+});
+
+it("refreshes an open local search index only while focused and idle", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let name = "old";
+  list.mockImplementation(async (_, __, ___, shallow) => shallow ? ["src/"] : ["src/" + name]);
+  const { result } = renderHook(() => useWorkspaceFileListing({ ...options, backendMode: "local" }));
+  await act(async () => result.current.searchListing?.onActiveChange(true));
+  expect(result.current.searchListing?.files).toEqual(["src/old"]);
+  name = "new";
+  act(() => { window.dispatchEvent(new Event("blur")); });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(result.current.searchListing?.files).toEqual(["src/old"]);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(result.current.searchListing?.files).toEqual(["src/new"]);
+  name = "later";
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(result.current.searchListing?.files).toEqual(["src/later"]);
 });

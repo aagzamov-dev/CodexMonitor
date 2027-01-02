@@ -548,6 +548,52 @@ fn should_skip_dir(name: &str) -> bool {
     )
 }
 
+fn skip_folder(name: &str, show_internal: bool) -> bool {
+    should_skip_dir(name) || (!show_internal && name.eq_ignore_ascii_case(".codex-attachments"))
+}
+
+fn list_workspace_folder(root: &Path, path: &str, show_internal: bool) -> Result<Vec<String>, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut folder = root.clone();
+    for part in Path::new(path).components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err("Invalid workspace folder".into());
+        };
+        if skip_folder(&name.to_string_lossy(), show_internal) {
+            return Err("Excluded workspace folder".into());
+        }
+        folder.push(name);
+        if !folder.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+            return Err("Folder no longer available".into());
+        }
+    }
+    if !folder.canonicalize().map_err(|e| e.to_string())?.starts_with(&root) {
+        return Err("Invalid workspace folder".into());
+    }
+    let mut paths = Vec::new();
+    let walker = ignore::WalkBuilder::new(&folder)
+        .hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .max_depth(Some(1))
+        .build();
+    for item in walker {
+        let entry = item.map_err(|e| e.to_string())?;
+        if entry.depth() == 0 { continue; }
+        let Some(kind) = entry.file_type() else { continue; };
+        if !(kind.is_file() || kind.is_dir()) ||
+            (kind.is_dir() && skip_folder(&entry.file_name().to_string_lossy(), show_internal)) {
+            continue;
+        }
+        let relative = entry.path().strip_prefix(&root).map_err(|e| e.to_string())?;
+        let mut name = crate::utils::normalize_git_path(&relative.to_string_lossy());
+        if kind.is_dir() { name.push('/'); }
+        paths.push(name);
+    }
+    paths.sort();
+    Ok(paths)
+}
+
 fn list_workspace_paths(root: &Path, max_files: usize, show_internal: bool) -> Vec<String> {
     let mut results = Vec::new();
     let walker = ignore::WalkBuilder::new(root)
@@ -563,8 +609,7 @@ fn list_workspace_paths(root: &Path, max_files: usize, show_internal: bool) -> V
             }
             if entry.file_type().is_some_and(|ft| ft.is_dir()) {
                 let name = entry.file_name().to_string_lossy();
-                return !should_skip_dir(&name)
-                    && (show_internal || !name.eq_ignore_ascii_case(".codex-attachments"));
+                return !skip_folder(&name, show_internal);
             }
             true
         })
@@ -598,11 +643,15 @@ pub(crate) async fn list_workspace_files_core(
     workspace_id: &str,
     max_files: usize,
     show_internal: bool,
+    folder: Option<String>,
 ) -> Result<Vec<String>, String> {
     let root = resolve_workspace_root(workspaces, workspace_id).await?;
-    tokio::task::spawn_blocking(move || list_workspace_paths(&root, max_files, show_internal))
-        .await
-        .map_err(|error| error.to_string())
+    tokio::task::spawn_blocking(move || match folder {
+        Some(path) => list_workspace_folder(&root, &path, show_internal),
+        None => Ok(list_workspace_paths(&root, max_files, show_internal)),
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 pub(crate) async fn read_workspace_file_core<F, T>(
@@ -628,4 +677,24 @@ fn explorer_skips_internal_folders_before_counting_files() {
     std::fs::write(root.join("src/visible"), "").unwrap();
     assert_eq!(list_workspace_paths(&root, 1, false), ["src/visible"]);
     assert_eq!(list_workspace_paths(&root, 10, true).len(), 2);
+}
+
+#[test]
+fn shallow_workspace_listing_is_bounded_and_project_relative() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["src/lib", "src/.codex-attachments", "src/target", "src/generated"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join(".gitignore"), "src/generated/\n").unwrap();
+    std::fs::write(root.join("src/main.rs"), "").unwrap();
+    std::fs::write(root.join("src/lib/items.rs"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("src/lib"), root.join("src/link")).unwrap();
+    assert_eq!(list_workspace_folder(root, "", false).unwrap(), [".gitignore", "src/"]);
+    assert_eq!(list_workspace_folder(root, "src", false).unwrap(), ["src/lib/", "src/main.rs"]);
+    assert_eq!(list_workspace_folder(root, "src", true).unwrap().len(), 3);
+    for invalid in ["../", "src/../src", "/tmp", "src/main.rs", "src/link", "src/.codex-attachments"] {
+        assert!(list_workspace_folder(root, invalid, false).is_err());
+    }
 }

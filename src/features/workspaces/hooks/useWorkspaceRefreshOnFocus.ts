@@ -50,7 +50,10 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
     const previousConnections = new Set<string>();
     setReconnecting(false);
 
-    const canRefresh = () => document.visibilityState === "visible" || (canReopenBackend && recovering);
+    let blurred = false;
+    const canRefresh = () =>
+      (document.visibilityState === "visible" && (!blurred || recovering)) ||
+      (canReopenBackend && recovering);
 
     function schedule(delay: number) {
       window.clearTimeout(timer);
@@ -167,7 +170,14 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       }
     }
 
-    const focus = () => schedule(recovering ? 0 : 500);
+    const focus = () => {
+      blurred = false;
+      schedule(recovering ? 0 : 500);
+    };
+    const blur = () => {
+      blurred = true;
+      if (!recovering) window.clearTimeout(timer);
+    };
     const online = () => schedule(0);
     const visibility = () => {
       if (document.visibilityState === "visible") focus();
@@ -176,6 +186,7 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
     const unsubscribe = canRecover ? subscribeRemoteBackendDisconnected(disconnected) : undefined;
     retryRef.current = disconnected;
     window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
     if (canRecover) window.addEventListener("online", online);
     document.addEventListener("visibilitychange", visibility);
     if (remote) schedule(pollIntervalMs);
@@ -184,6 +195,7 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
       unsubscribe?.();
       window.clearTimeout(timer);
       window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
       window.removeEventListener("online", online);
       document.removeEventListener("visibilitychange", visibility);
     };

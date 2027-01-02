@@ -808,7 +808,9 @@ pub(crate) async fn account_rate_limits_core(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     workspace_id: String,
 ) -> Result<Value, String> {
-    let session = get_session_clone(sessions, &workspace_id).await?;
+    let session = crate::shared::workspaces_core::account_session(sessions, &workspace_id)
+        .await
+        .ok_or("workspace not connected")?;
     session
         .send_request_for_workspace(&workspace_id, "account/rateLimits/read", Value::Null)
         .await
@@ -819,10 +821,7 @@ pub(crate) async fn account_read_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,
 ) -> Result<Value, String> {
-    let session = {
-        let sessions = sessions.lock().await;
-        sessions.get(&workspace_id).cloned()
-    };
+    let session = crate::shared::workspaces_core::account_session(sessions, &workspace_id).await;
     let response = if let Some(session) = session {
         session
             .send_request_for_workspace(&workspace_id, "account/read", Value::Null)

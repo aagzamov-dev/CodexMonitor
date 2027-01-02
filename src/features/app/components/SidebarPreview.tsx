@@ -1,3 +1,4 @@
+import { pairedPrefix } from "@services/pairedStorage";
 import { useEffect, useMemo, useRef } from "react";
 import { useMachinePrefix } from "../hooks/machineSession";
 import type { ThreadSummary } from "@/types";
@@ -5,7 +6,7 @@ import type { WorkspaceGroupSection } from "./sidebarTypes";
 
 type Preview = { id: string; name: string; titles: string[] };
 
-export function readPreview(key: string): Preview[] {
+function readPreview(key: string): Preview[] {
   try {
     const rows: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     if (!Array.isArray(rows)) return [];
@@ -71,6 +72,25 @@ export function PreviewTitles({ titles }: { titles: string[] }) {
         <div className="thread-row sidebar-preview" key={index}>
           <span className="thread-status" aria-hidden="true" />
           <span className="thread-name">{title}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PairedStartupPreview({ scope, host }: {
+  scope: string;
+  host: { environmentId: string; name: string };
+}) {
+  const key = pairedPrefix(scope, host.environmentId) + "codexmonitor.sidebarPreview.v1";
+  const projects = useMemo(() => readPreview(key).slice(0, 4), [key]);
+  return (
+    <div className="machine-preview" role="status">
+      <strong>Connecting to {host.name}…</strong>
+      {projects.map(project => (
+        <div key={project.id}>
+          <span>{project.name}</span>
+          {project.titles.slice(0, 2).map((title, index) => <small key={index}>{title}</small>)}
         </div>
       ))}
     </div>

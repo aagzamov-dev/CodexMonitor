@@ -20,6 +20,22 @@ pub(crate) fn workspace_session_spawn_lock() -> &'static Mutex<()> {
     CONNECT_WORKSPACE_SPAWN_LOCK.get_or_init(|| Mutex::new(()))
 }
 
+// The server can emit account events just before connect_workspace_core publishes
+// its session. Wait for that registration only on a miss, never for a live session.
+pub(crate) async fn account_session(
+    sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
+    workspace_id: &str,
+) -> Option<Arc<WorkspaceSession>> {
+    if let Some(session) = sessions.lock().await.get(workspace_id).cloned() {
+        return Some(session);
+    }
+    let _registration = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        workspace_session_spawn_lock().lock(),
+    ).await;
+    sessions.lock().await.get(workspace_id).cloned()
+}
+
 async fn session_process_is_alive(session: &Arc<WorkspaceSession>) -> bool {
     let mut child = session.child.lock().await;
     matches!(child.try_wait(), Ok(None))
@@ -266,6 +282,23 @@ mod tests {
 
             assert_eq!(spawn_calls.load(Ordering::SeqCst), 0);
             kill_session_by_id(&sessions, &entry.id).await;
+        });
+    }
+
+    #[test]
+    fn account_reads_wait_for_session_registration_only_during_spawn() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let sessions = Mutex::new(HashMap::new());
+            let spawning = workspace_session_spawn_lock().lock().await;
+            let read = account_session(&sessions, "ws");
+            tokio::pin!(read);
+            assert!(tokio::time::timeout(std::time::Duration::from_millis(10), &mut read).await.is_err());
+            let session = make_session(make_workspace_entry("ws"));
+            sessions.lock().await.insert("ws".into(), session.clone());
+            drop(spawning);
+            assert!(Arc::ptr_eq(&session, &read.await.unwrap()));
+            kill_session_by_id(&sessions, "ws").await;
+            assert!(account_session(&sessions, "ws").await.is_none());
         });
     }
 

@@ -242,6 +242,21 @@ describe("useWorkspaceRefreshOnFocus", () => {
     );
   });
 
+  it("pauses background polling after blur and resumes on focus", async () => {
+    const refreshWorkspaces = vi.fn().mockResolvedValue([]);
+    const { unmount } = renderHook(() => useWorkspaceRefreshOnFocus({
+      workspaces: [], refreshWorkspaces, backendMode: "remote",
+      pollIntervalMs: 2000, listThreadsForWorkspaces: async () => {},
+    }));
+    window.dispatchEvent(new Event("blur"));
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    expect(refreshWorkspaces).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(refreshWorkspaces).toHaveBeenCalledOnce();
+    unmount();
+  });
+
   it("polls automatically in remote mode", async () => {
     const refreshWorkspaces = vi.fn().mockResolvedValue([
       {

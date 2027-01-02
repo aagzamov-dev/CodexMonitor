@@ -778,7 +778,7 @@ export default function MainApp({
       invalidateThreadConnections();
       const updates = workspaces
         .filter((workspace) => workspace.connected)
-        .flatMap(({ id }) => [refreshAccountInfo(id), refreshAccountRateLimits(id)]);
+        .flatMap(({ id }) => [refreshAccountInfo(id, true), refreshAccountRateLimits(id, true)]);
       if (activeWorkspace?.connected && activeThreadId) {
         await Promise.all([...updates, refreshThread(activeWorkspace.id, activeThreadId)]);
         return;
@@ -825,11 +825,32 @@ export default function MainApp({
     });
   }, [addDebugEntry, hasLoaded, startupMs, startupSource]);
 
-  const pendingOpen = useRef<{ id: string; start: number } | null>(null);
+  const restoringThread = useRef<string | null>(null);
+  const pendingOpen = useRef<{ id: string; start: number; painted?: boolean } | null>(null);
   const setActiveThreadId = useCallback((id: string | null, workspaceId?: string) => {
-    pendingOpen.current = id ? { id, start: performance.now() } : null;
+    const restore = id && id === restoringThread.current;
+    if (id) restoringThread.current = null;
+    pendingOpen.current = id ? { id, start: restore ? 0 : performance.now() } : null;
     selectThread(id, workspaceId);
   }, [selectThread]);
+
+  // History may be readable well before the writer is ready, especially on a paired PC.
+  const hasVisibleHistory = activeItems.length > 0;
+  useEffect(() => {
+    const request = pendingOpen.current;
+    if (!request || request.id !== activeThreadId || request.painted || activeDraftId || !hasVisibleHistory) return;
+    const frame = requestAnimationFrame(() => {
+      if (pendingOpen.current !== request) return;
+      request.painted = true;
+      const timestamp = Date.now();
+      const elapsed = request.start === 0 ? timestamp - startupMs : performance.now() - request.start;
+      addDebugEntry({
+        id: timestamp + "-thread-history", timestamp, source: "client",
+        label: `thread/open history ${Math.round(elapsed)} ms (${startupSource})`,
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeDraftId, activeThreadId, addDebugEntry, hasVisibleHistory, startupMs, startupSource]);
 
   // Measure through the first frame with a confirmed writer, including React rendering.
   useEffect(() => {
@@ -1305,6 +1326,7 @@ export default function MainApp({
       userInputRequests,
     },
     settings: {
+      backendMode: appSettings.backendMode,
       steerEnabled: appSettings.steerEnabled,
       followUpMessageBehavior: appSettings.followUpMessageBehavior,
       experimentalAppsEnabled: appSettings.experimentalAppsEnabled,
@@ -1677,11 +1699,8 @@ export default function MainApp({
     }
     didRestoreChatTabsRef.current = true;
     if (restoredTab && !activeWorkspaceId) {
+      restoringThread.current = restoredTab.threadId ?? null;
       selectDesktopChatTab(restoredTab);
-      // Measure automatic restoration from native startup, including shell and webview setup.
-      if (pendingOpen.current && pendingOpen.current.id === restoredTab.threadId) {
-        pendingOpen.current.start = 0;
-      }
     }
   }, [activeWorkspaceId, hasLoaded, isCompact, restoredTab, selectDesktopChatTab]);
 

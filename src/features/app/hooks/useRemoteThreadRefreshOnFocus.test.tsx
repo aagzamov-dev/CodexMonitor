@@ -308,6 +308,42 @@ describe("useRemoteThreadRefreshOnFocus", () => {
     expect(refreshThread).toHaveBeenCalledTimes(1);
   });
 
+  it("cancels queued reads on blur and ignores a reconnect after leaving the chat", async () => {
+    const refreshThread = vi.fn();
+    let finish!: () => void;
+    const reconnectWorkspace = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const { unmount } = renderHook(() => useRemoteThreadRefreshOnFocus({
+      backendMode: "remote", activeThreadId: "one", refreshThread, reconnectWorkspace,
+      activeWorkspace: { id: "ws", name: "ws", path: "/ws", connected: false, settings: { sidebarCollapsed: false } },
+    }));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("blur"));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(reconnectWorkspace).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(reconnectWorkspace).toHaveBeenCalledOnce();
+    unmount();
+    await act(async () => { finish(); });
+    expect(refreshThread).not.toHaveBeenCalled();
+  });
+
+  it("stays paused when a turn finishes after blur", async () => {
+    const refreshThread = vi.fn();
+    const { rerender, unmount } = renderHook((processing: boolean) => useRemoteThreadRefreshOnFocus({
+      backendMode: "remote", activeThreadId: "one", refreshThread, activeThreadIsProcessing: processing,
+      activeWorkspace: { id: "ws", name: "ws", path: "/ws", connected: true, settings: { sidebarCollapsed: false } },
+    }), { initialProps: true });
+    window.dispatchEvent(new Event("blur"));
+    rerender(false);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(refreshThread).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(refreshThread).toHaveBeenCalledOnce();
+    unmount();
+  });
+
   it("keeps a low-frequency poll for active remote threads when not processing", async () => {
     const refreshThread = vi.fn().mockResolvedValue(undefined);
 

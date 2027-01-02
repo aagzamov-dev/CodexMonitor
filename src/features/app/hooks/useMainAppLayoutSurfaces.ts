@@ -241,6 +241,7 @@ type MainAppLayoutSurfacesContext = UseMainAppLayoutSurfacesArgs & {
   chatTitle: string | undefined;
   sidebarRateLimits: SidebarProps["accountRateLimits"];
   sidebarAccount: SidebarProps["accountInfo"];
+  modifiedFiles: string[];
 };
 
 function buildPrimarySurface({
@@ -723,6 +724,7 @@ function buildGitSurface({
   activeWorkspace,
   gitState,
   composerWorkspaceState,
+  modifiedFiles,
   promptActions,
   worktreeState,
   pullRequestComposer,
@@ -739,16 +741,16 @@ function buildGitSurface({
       ? {
           workspaceId: activeWorkspace.id,
           workspacePath: activeWorkspace.path,
+          // Paired Git uses the scoped repository path or the project directory.
+          gitRoot: gitState.repositories.selected ?? (pairedHost ? null : gitState.activeGitRoot?.trim()),
           files: composerWorkspaceState.treeFiles,
           showInternal: composerWorkspaceState.showInternal,
           onShowInternalChange: composerWorkspaceState.setShowInternal,
           canLoadFolders: composerWorkspaceState.canLoadFolders,
-          modifiedFiles: [
-            ...new Set([
-              ...gitState.gitStatus.stagedFiles.map((file) => file.path),
-              ...gitState.gitStatus.unstagedFiles.map((file) => file.path),
-            ]),
-          ],
+          shallow: composerWorkspaceState.shallow,
+          pollFolders: composerWorkspaceState.pollFolders,
+          searchListing: composerWorkspaceState.searchListing,
+          modifiedFiles,
           isLoading: composerWorkspaceState.isFilesLoading,
           listingError: composerWorkspaceState.listingError,
           onRetry: composerWorkspaceState.retryListing,
@@ -1191,7 +1193,12 @@ export function useMainAppLayoutSurfaces({
     () => activeThreadId ? activeThreads?.find(thread => thread.id === activeThreadId)?.name : undefined,
     [activeThreads, activeThreadId],
   );
+  const { stagedFiles, unstagedFiles } = gitState.gitStatus;
+  const modifiedFiles = useMemo(() => [
+    ...new Set([...stagedFiles, ...unstagedFiles].map((file) => file.path)),
+  ], [stagedFiles, unstagedFiles]);
   const context: MainAppLayoutSurfacesContext = {
+    modifiedFiles,
     chatTitle,
     machineSelector,
     appSettings,

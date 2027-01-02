@@ -113,6 +113,13 @@
   font-size: 12px;
 }
 
+.paired-startup .machine-preview {
+  position: static;
+  margin: 42px 12px 0;
+  background: transparent;
+  border: none;
+}
+
 .machine-preview div {
   margin-top: 8px;
 }

@@ -607,7 +607,7 @@ impl DaemonState {
     }
 
     async fn list_workspace_files(&self, workspace_id: String, show_internal: bool) -> Result<Vec<String>, String> {
-        workspaces_core::list_workspace_files_core(&self.workspaces, &workspace_id, 20000, show_internal).await
+        workspaces_core::list_workspace_files_core(&self.workspaces, &workspace_id, 20000, show_internal, None).await
     }
 
     async fn read_workspace_file(

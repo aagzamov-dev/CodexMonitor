@@ -24,6 +24,7 @@ export function useRemoteThreadRefreshOnFocus({
   refreshThread,
 }: UseRemoteThreadRefreshOnFocusOptions) {
   const workspaceId = activeWorkspace?.id ?? null;
+  const windowFocused = useRef(true);
   const refreshThreadRef = useRef(refreshThread);
   const reconnectWorkspaceRef = useRef(reconnectWorkspace);
   const activeWorkspaceRef = useRef(activeWorkspace);
@@ -48,8 +49,6 @@ export function useRemoteThreadRefreshOnFocus({
     let refreshInFlight = false;
     let reconnectInFlight = false;
     let didCleanup = false;
-    let windowFocused =
-      typeof document === "undefined" ? true : document.visibilityState === "visible";
     let unlistenWindowFocus: (() => void) | null = null;
     let unlistenWindowBlur: (() => void) | null = null;
 
@@ -79,8 +78,10 @@ export function useRemoteThreadRefreshOnFocus({
         });
     };
 
+    const visible = () => !didCleanup && windowFocused.current && document.visibilityState === "visible";
+
     const runRefresh = () => {
-      if (!canRefresh() || !workspaceId || !activeThreadId || refreshInFlight) {
+      if (!visible() || !canRefresh() || !workspaceId || !activeThreadId || refreshInFlight) {
         return;
       }
       refreshInFlight = true;
@@ -88,6 +89,7 @@ export function useRemoteThreadRefreshOnFocus({
         const reconnectPromise = ensureWorkspaceConnected();
         if (reconnectPromise) {
           await reconnectPromise;
+          if (!visible()) return;
         }
         await Promise.resolve(
           refreshThreadRef.current(workspaceId, activeThreadId),
@@ -119,7 +121,7 @@ export function useRemoteThreadRefreshOnFocus({
         !canRefresh() ||
         suspendPolling ||
         activeThreadIsProcessing ||
-        !windowFocused ||
+        !windowFocused.current ||
         document.visibilityState !== "visible"
       ) {
         return;
@@ -131,7 +133,7 @@ export function useRemoteThreadRefreshOnFocus({
     };
 
     const handleFocus = () => {
-      windowFocused = true;
+      windowFocused.current = true;
       if (!suspendPolling) {
         refreshActiveThread();
       }
@@ -139,13 +141,14 @@ export function useRemoteThreadRefreshOnFocus({
     };
 
     const handleBlur = () => {
-      windowFocused = false;
+      windowFocused.current = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
       updatePolling();
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        windowFocused = true;
+        windowFocused.current = true;
         if (!suspendPolling) {
           refreshActiveThread();
         }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FileTreePanel } from "./FileTreePanel";
 import { MachinePrefix } from "@app/hooks/machineSession";
@@ -22,6 +22,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   vi.mocked(getWorkspaceFiles).mockReset();
   localStorage.clear();
 });
@@ -182,4 +183,105 @@ it("rechecks an empty remote folder and removes stale files when reopened", asyn
   expect(screen.getByText("new.txt")).toBeTruthy();
   await screen.findByText("replacement.txt");
   expect(screen.queryByText("new.txt")).toBeNull();
+});
+
+it("filters a shallow local tree against the full index without expanding its browsing view", async () => {
+  const onActiveChange = vi.fn();
+  render(<FileTreePanel {...props} files={["Web/", "Mobile/"]} shallow
+    searchListing={{ files: ["Web/src/hidden.ts"], isLoading: false, error: null, onActiveChange }}
+  />);
+  expect(getWorkspaceFiles).not.toHaveBeenCalled();
+  expect(screen.queryByText("hidden.ts")).toBeNull();
+  const input = screen.getByLabelText("Filter files and folders");
+  fireEvent.change(input, { target: { value: "hidden" } });
+  expect(onActiveChange).toHaveBeenLastCalledWith(true);
+  expect(await screen.findByText("hidden.ts")).toBeTruthy();
+  expect(getWorkspaceFiles).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "" } });
+  expect(onActiveChange).toHaveBeenLastCalledWith(false);
+  await screen.findByText("Mobile");
+  expect(screen.queryByText("hidden.ts")).toBeNull();
+  expect(screen.getByRole("button", { name: /Web/ }).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("rechecks expanded project folders for changes reported by a nested repository", async () => {
+  vi.mocked(getWorkspaceFiles)
+    .mockResolvedValueOnce(["Web/src/", "Web/old.txt"])
+    .mockResolvedValueOnce(["Web/src/old.ts"])
+    .mockResolvedValueOnce(["Mobile/cached.txt"])
+    .mockResolvedValueOnce(["Web/src/", "Web/old.txt"])
+    .mockResolvedValueOnce(["Web/src/new.ts"]);
+  const tree = { ...props, files: ["Web/", "Mobile/"], shallow: true, gitRoot: "/project/Web" };
+  const { rerender } = render(<FileTreePanel {...tree} />);
+  fireEvent.click(screen.getByText("Web"));
+  await screen.findByText("src");
+  fireEvent.click(screen.getByText("src"));
+  await screen.findByText("old.ts");
+  fireEvent.click(screen.getByText("Mobile"));
+  await screen.findByText("cached.txt");
+  rerender(<FileTreePanel {...tree} modifiedFiles={["src/new.ts"]} />);
+  await screen.findByText("new.ts");
+  expect(getWorkspaceFiles).toHaveBeenCalledTimes(5);
+  expect(vi.mocked(getWorkspaceFiles).mock.calls).toEqual([
+    ["project", "Web", false, true], ["project", "Web/src", false, true],
+    ["project", "Mobile", false, true], ["project", "Web", false, true],
+    ["project", "Web/src", false, true],
+  ]);
+});
+
+it("shows the modified nested-repository file instead of a same-named project file", async () => {
+  const onActiveChange = vi.fn();
+  render(<FileTreePanel {...props} files={["Web/", "src/"]} shallow gitRoot="Web"
+    modifiedFiles={["src/edited.ts", "src/deleted.ts"]}
+    searchListing={{
+      files: ["Web/src/edited.ts", "src/edited.ts"], isLoading: false, error: null, onActiveChange,
+    }}
+  />);
+  fireEvent.click(screen.getByRole("button", { name: "Show modified files only" }));
+  expect(onActiveChange).toHaveBeenLastCalledWith(true);
+  expect(screen.getByText("Web")).toBeTruthy();
+  expect(await screen.findByText("edited.ts")).toBeTruthy();
+  expect(screen.queryByText("deleted.ts")).toBeNull();
+  expect(getWorkspaceFiles).not.toHaveBeenCalled();
+});
+
+it("excludes changes from a worktree outside the project with a shared path prefix", () => {
+  const tree = { ...props, files: ["src/edited.ts"], modifiedFiles: ["src/edited.ts"] };
+  const { rerender } = render(<FileTreePanel {...tree} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show modified files only" }));
+  expect(screen.getByText("edited.ts")).toBeTruthy();
+  rerender(<FileTreePanel {...tree} gitRoot="/project-copy/Worktrees/chat" />);
+  expect(screen.getByText("No modified files.")).toBeTruthy();
+});
+
+it("matches Windows worktree paths with mixed separators and drive casing", () => {
+  render(<FileTreePanel {...props} workspacePath={"C:\\project\\"}
+    gitRoot="c:/project/Worktrees/chat"
+    files={["Worktrees/chat/src/edited.ts", "src/edited.ts"]} modifiedFiles={["src/edited.ts"]}
+  />);
+  fireEvent.click(screen.getByRole("button", { name: "Show modified files only" }));
+  expect(screen.getByText("Worktrees")).toBeTruthy();
+  expect(screen.getByText("edited.ts")).toBeTruthy();
+});
+
+it("polls expanded local folders at most once a minute while enabled", async () => {
+  vi.useFakeTimers();
+  vi.mocked(getWorkspaceFiles)
+    .mockResolvedValueOnce(["Web/old.txt"])
+    .mockResolvedValueOnce(["Web/new.txt"]);
+  const tree = { ...props, files: ["Web/", "Mobile/"], shallow: true };
+  const { rerender } = render(<FileTreePanel {...tree} pollFolders />);
+  await act(async () => fireEvent.click(screen.getByText("Web")));
+  expect(screen.getByText("old.txt")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(59_999));
+  expect(getWorkspaceFiles).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByText("new.txt")).toBeTruthy();
+  expect(vi.mocked(getWorkspaceFiles).mock.calls).toEqual([
+    ["project", "Web", false, true], ["project", "Web", false, true],
+  ]);
+
+  rerender(<FileTreePanel {...tree} />);
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(getWorkspaceFiles).toHaveBeenCalledTimes(2);
 });

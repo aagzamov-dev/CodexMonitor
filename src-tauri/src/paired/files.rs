@@ -437,6 +437,7 @@ mod tests {
                     tx,
                     retire: tokio::sync::mpsc::channel(1).0,
                     branch_operation: Default::default(),
+                    startup: Default::default(),
                 })
             };
             let request = json!({"offset":1234});

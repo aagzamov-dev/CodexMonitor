@@ -276,8 +276,8 @@ export function useThreads({
 
   const handleAccountUpdated = useCallback(
     (workspaceId: string) => {
-      void refreshAccountRateLimits(workspaceId);
-      void refreshAccountInfo(workspaceId);
+      void refreshAccountRateLimits(workspaceId, true);
+      void refreshAccountInfo(workspaceId, true);
     },
     [refreshAccountRateLimits, refreshAccountInfo],
   );

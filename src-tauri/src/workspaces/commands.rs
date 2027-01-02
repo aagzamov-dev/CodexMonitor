@@ -627,6 +627,8 @@ pub(crate) async fn connect_workspace(
 pub(crate) async fn list_workspace_files(
     workspace_id: String,
     show_internal: Option<bool>,
+    shallow: Option<bool>,
+    path: Option<String>,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
@@ -645,6 +647,7 @@ pub(crate) async fn list_workspace_files(
 
     workspaces_core::list_workspace_files_core(
         &state.workspaces, &workspace_id, usize::MAX, show_internal,
+        shallow.unwrap_or(false).then(|| path.unwrap_or_default()),
     ).await
 }
 

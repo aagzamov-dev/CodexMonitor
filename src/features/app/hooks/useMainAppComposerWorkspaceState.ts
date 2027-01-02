@@ -52,6 +52,7 @@ type UseMainAppComposerWorkspaceStateArgs = {
   };
   settings: Pick<
     AppSettings,
+    | "backendMode"
     | "steerEnabled"
     | "followUpMessageBehavior"
     | "experimentalAppsEnabled"
@@ -168,11 +169,12 @@ export function useMainAppComposerWorkspaceState({
     (activeThreadId ? threadStatusById[activeThreadId]?.isProcessing ?? false : false) ||
     isStartingDraftThread;
   const {
-    files, treeFiles, showInternal, setShowInternal, canLoadFolders,
+    files, treeFiles, showInternal, setShowInternal, canLoadFolders, shallow, pollFolders, searchListing,
     isLoading: isFilesLoading, setFileAutocompleteActive, listingError, retryListing,
   } =
     useWorkspaceFileListing({
       reconnecting: thread.reconnecting,
+      backendMode: settings.backendMode,
       activeWorkspace,
       activeWorkspaceId,
       filePanelMode,
@@ -331,6 +333,9 @@ export function useMainAppComposerWorkspaceState({
     showInternal,
     setShowInternal,
     canLoadFolders,
+    shallow,
+    pollFolders,
+    searchListing,
     isFilesLoading,
     listingError,
     retryListing,

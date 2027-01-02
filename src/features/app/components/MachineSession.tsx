@@ -1,3 +1,4 @@
+import { PairedStartupPreview } from "./SidebarPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
 import type { AppSettings } from "@/types";
@@ -53,7 +54,13 @@ export default function MachineSession() {
     }
   }, [guard, save]);
 
-  if (settings.appSettingsLoading) return null;
+  if (settings.appSettingsLoading) {
+    return pairedHost ? (
+      <div className="paired-startup">
+        <PairedStartupPreview scope={pairedHost.scope} host={pairedHost} />
+      </div>
+    ) : null;
+  }
   const switchMachine = async (targetId: string | null) => {
     if (pairedHost) return paired.returnToMain(false);
     const next = selectMachine(settings.appSettings, targetId);

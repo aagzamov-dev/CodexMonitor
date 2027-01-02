@@ -17,6 +17,7 @@ import {
   getGitSummaries,
   getGitStatus,
   getOpenAppIcon,
+  getWorkspaceFiles,
   listThreads,
   listMcpServerStatus,
   readThread,
@@ -89,6 +90,20 @@ describe("tauri invoke wrappers", () => {
         return false;
       }
       return undefined;
+    });
+  });
+
+  it("keeps full workspace listings compatible and sends paths for shallow listings", async () => {
+    await getWorkspaceFiles("ws");
+    await getWorkspaceFiles("ws", undefined, true, true);
+    await getWorkspaceFiles("ws", "src", false, true);
+
+    expect(invoke).toHaveBeenCalledWith("list_workspace_files", { workspaceId: "ws" });
+    expect(invoke).toHaveBeenCalledWith("list_workspace_files", {
+      workspaceId: "ws", path: "", showInternal: true, shallow: true,
+    });
+    expect(invoke).toHaveBeenCalledWith("list_workspace_files", {
+      workspaceId: "ws", path: "src", shallow: true,
     });
   });
 

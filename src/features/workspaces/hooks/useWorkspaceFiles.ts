@@ -9,7 +9,7 @@ type UseWorkspaceFilesOptions = {
   onDebug?: (entry: DebugEntry) => void;
   enabled?: boolean;
   pollingEnabled?: boolean;
-  automaticRefreshEnabled?: boolean;
+  shallow?: boolean;
   showInternal?: boolean;
   reconnecting?: boolean;
 };
@@ -40,7 +40,7 @@ export function useWorkspaceFiles({
   onDebug,
   enabled = true,
   pollingEnabled,
-  automaticRefreshEnabled = true,
+  shallow = false,
   showInternal = false,
   reconnecting = false,
 }: UseWorkspaceFilesOptions) {
@@ -60,8 +60,8 @@ export function useWorkspaceFiles({
   useEffect(() => { debug.current = onDebug; }, [onDebug]);
 
   const workspaceId = activeWorkspace?.id ?? null;
-  const key = JSON.stringify([machinePrefix, workspaceId, activeWorkspace?.path, showInternal]);
-  const alternateKey = JSON.stringify([machinePrefix, workspaceId, activeWorkspace?.path, !showInternal]);
+  const key = JSON.stringify([machinePrefix, workspaceId, activeWorkspace?.path, shallow, showInternal]);
+  const alternateKey = JSON.stringify([machinePrefix, workspaceId, activeWorkspace?.path, shallow, !showInternal]);
   const isConnected = Boolean(activeWorkspace?.connected) && !reconnecting;
   const isPollingEnabled = pollingEnabled ?? enabled;
 
@@ -76,7 +76,9 @@ export function useWorkspaceFiles({
       label: "files/list", payload: { workspaceId },
     });
     try {
-      const response = await getWorkspaceFiles(workspaceId, undefined, showInternal);
+      const response = await (shallow
+        ? getWorkspaceFiles(workspaceId, "", showInternal, true)
+        : getWorkspaceFiles(workspaceId, undefined, showInternal));
       if (inFlight.current !== request) return;
       lastSuccess.current = Date.now();
       const visible = showInternal ? response : withoutInternalWorkspaceFiles(response);
@@ -84,6 +86,12 @@ export function useWorkspaceFiles({
       const files = previous && areStringArraysEqual(previous, visible) ? previous : visible;
       cache.current.delete(key);
       cache.current.set(key, files);
+      // Retain the active index even if it alone exceeds the history budget.
+      let retainedPaths = 0;
+      for (const [storedKey, paths] of [...cache.current].reverse()) {
+        retainedPaths += paths.length;
+        if (storedKey !== key && retainedPaths > 100_000) cache.current.delete(storedKey);
+      }
       if (cache.current.size > 8) cache.current.delete(cache.current.keys().next().value!);
       setListing(prev => prev.key === key && prev.files === files && !prev.error
         ? prev : { key, files, error: null });
@@ -106,7 +114,7 @@ export function useWorkspaceFiles({
         setIsLoading(false);
       }
     }
-  }, [enabled, isConnected, key, showInternal, workspaceId]);
+  }, [enabled, isConnected, key, shallow, showInternal, workspaceId]);
 
   useEffect(() => {
     lastSuccess.current = null;
@@ -135,21 +143,19 @@ export function useWorkspaceFiles({
     };
   }, []);
 
-  const canAutoRefresh = automaticRefreshEnabled && isDocumentVisible;
   const files = listing.key === key ? listing.files : EMPTY_FILES;
   const refreshInterval =
-    files.length > LARGE_FILE_COUNT ? LARGE_REFRESH_INTERVAL_MS : REFRESH_INTERVAL_MS;
+    shallow || files.length > LARGE_FILE_COUNT ? LARGE_REFRESH_INTERVAL_MS : REFRESH_INTERVAL_MS;
 
   useEffect(() => {
-    if (!canAutoRefresh) return;
     if (lastRequestAt.current === null
-        || (isPollingEnabled && Date.now() - lastRequestAt.current >= refreshInterval)) {
+        || (isDocumentVisible && isPollingEnabled && Date.now() - lastRequestAt.current >= refreshInterval)) {
       void refreshFiles();
     }
-  }, [canAutoRefresh, isPollingEnabled, refreshFiles, refreshInterval]);
+  }, [isDocumentVisible, isPollingEnabled, refreshFiles, refreshInterval]);
 
   useEffect(() => {
-    if (!workspaceId || !isConnected || !isPollingEnabled || !canAutoRefresh) {
+    if (!workspaceId || !isConnected || !isPollingEnabled || !isDocumentVisible) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -163,10 +169,16 @@ export function useWorkspaceFiles({
     return () => {
       window.clearInterval(interval);
     };
-  }, [canAutoRefresh, isConnected, isPollingEnabled, refreshFiles, refreshInterval, workspaceId]);
+  }, [isDocumentVisible, isConnected, isPollingEnabled, refreshFiles, refreshInterval, workspaceId]);
 
   const error = reconnecting || (workspaceId && !isConnected)
     ? "Waiting for connection…"
     : listing.key === key ? listing.error : null;
-  return { files, isLoading, error, refreshFiles, canRetry: isConnected && enabled };
+  return {
+    files,
+    isLoading: isLoading || (enabled && isConnected && listing.key !== key),
+    error,
+    refreshFiles,
+    canRetry: isConnected && enabled,
+  };
 }

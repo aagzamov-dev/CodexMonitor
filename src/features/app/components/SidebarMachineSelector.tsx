@@ -1,5 +1,4 @@
-import { pairedPrefix } from "@services/pairedStorage";
-import { readPreview } from "./SidebarPreview";
+import { PairedStartupPreview } from "./SidebarPreview";
 import { pairedHost } from "@services/pairedHost";
 import { paired, type PairedHost } from "@services/tauri";
 import { PairedScope } from "../hooks/usePairedScope";
@@ -147,16 +146,7 @@ export function SidebarMachineSelector({
         <ChevronsUpDown size={14} aria-hidden />
       </MenuTrigger>
       {destination && scope && (
-        <div className="machine-preview" role="status">
-          <strong>Connecting to {destination.name}…</strong>
-          {readPreview(pairedPrefix(scope, destination.environmentId) + "codexmonitor.sidebarPreview.v1")
-            .slice(0, 4).map(project => (
-              <div key={project.id}>
-                <span>{project.name}</span>
-                {project.titles.slice(0, 2).map((title, index) => <small key={index}>{title}</small>)}
-              </div>
-            ))}
-        </div>
+        <PairedStartupPreview scope={scope} host={destination} />
       )}
       {menu.isOpen && (
         <PopoverSurface

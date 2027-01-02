@@ -167,6 +167,7 @@ pub(crate) async fn paired_window(
             config.title = format!("Codex Monitor — {}", host.name);
             let data = json!({"startupMs": startup_ms, "connectedMs": connected_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
             sessions.profiles.lock().await.insert(label.clone(), profile);
+            window_client(&sessions, &label, &host.environment_id).await?.prefetch_indexes().await;
             tauri::WebviewWindowBuilder::from_config(&app, &config)
                 .map_err(|e| e.to_string())?
                 .initialization_script(format!("window.__PAIRED_HOST__ = {data};"))
@@ -293,6 +294,11 @@ pub(crate) async fn paired_request(
     } else {
         None
     };
+    if matches!(method.as_str(), "project/list" | "thread/list") {
+        if let Some(result) = client.take_index(&method, &params).await {
+            return result;
+        }
+    }
     client.request(&method, params).await
 }
 
@@ -580,6 +586,7 @@ impl Broker {
             tx,
             retire,
             branch_operation: Arc::default(),
+            startup: Default::default(),
         };
         tauri::async_runtime::spawn(self.serve(rx, retired, emit));
         let initialized = client
@@ -746,8 +753,16 @@ enum Operation {
     Close(oneshot::Sender<()>),
 }
 
+struct StartupIndex {
+    method: &'static str,
+    params: Value,
+    started: std::time::Instant,
+    result: tauri::async_runtime::JoinHandle<Result<Value, String>>,
+}
+
 #[derive(Clone)]
 struct Client {
+    startup: Arc<Mutex<Vec<StartupIndex>>>,
     tx: mpsc::Sender<Operation>,
     retire: mpsc::Sender<()>,
     branch_operation: Arc<Mutex<()>>,
@@ -766,6 +781,42 @@ fn request_timeout(method: &str, params: &Value) -> Duration {
 }
 
 impl Client {
+    // Overlap the two read-only pairedAdapter discovery calls with webview creation.
+    // A different query or a reconnected client always makes its own request.
+    async fn prefetch_indexes(&self) {
+        let mut indexes = self.startup.lock().await;
+        for (method, params) in [
+            ("project/list", json!({"cursor": null})),
+            ("thread/list", json!({
+                "cursor": null, "limit": 40, "sortKey": "updated_at",
+                "sourceKinds": ["cli", "vscode", "appServer", "subAgentReview",
+                    "subAgentCompact", "subAgentThreadSpawn", "unknown"],
+                "archived": false, "useStateDbOnly": true
+            })),
+        ] {
+            let client = self.clone();
+            let query = params.clone();
+            indexes.push(StartupIndex {
+                method,
+                params,
+                started: std::time::Instant::now(),
+                result: tauri::async_runtime::spawn(async move {
+                    client.request(method, query).await
+                }),
+            });
+        }
+    }
+
+    async fn take_index(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
+        let index = {
+            let mut indexes = self.startup.lock().await;
+            indexes.retain(|i| i.started.elapsed() < Duration::from_secs(5));
+            let position = indexes.iter().position(|i| i.method == method && i.params == *params)?;
+            indexes.swap_remove(position)
+        };
+        index.result.await.ok()
+    }
+
     async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         let (reply, receiver) = oneshot::channel();
         let deadline = request_timeout(method, &params);
@@ -880,6 +931,29 @@ mod tests {
     use super::*;
     use std::sync::mpsc as sync_mpsc;
     use tokio::process::Command;
+
+    #[test]
+    fn startup_index_is_one_shot_and_requires_exact_params() {
+        tauri::async_runtime::block_on(async {
+            let (tx, mut rx) = mpsc::channel(4);
+            let client = Client {
+                tx,
+                retire: mpsc::channel(1).0,
+                branch_operation: Default::default(),
+                startup: Default::default(),
+            };
+            client.prefetch_indexes().await;
+            for _ in 0..2 {
+                let Some(Operation::Request { method, reply, .. }) = rx.recv().await else { panic!() };
+                let _ = reply.send(Ok(json!(method)));
+            }
+            let params = json!({"cursor":null});
+            assert!(client.take_index("project/list", &json!({"cursor":"next"})).await.is_none());
+            assert_eq!(client.take_index("project/list", &params).await.unwrap().unwrap(), "project/list");
+            assert!(client.take_index("project/list", &params).await.is_none());
+            assert!(rx.try_recv().is_err());
+        });
+    }
 
     fn fake_broker() -> Command {
         let mut command = Command::new("/bin/sh");
