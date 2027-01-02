@@ -66,3 +66,14 @@ it("does not duplicate the current host and leaves disconnect explicit", () => {
   fireEvent.click(screen.getByRole("menuitem", { name: "Disconnect" }));
   expect(api.returnToMain).toHaveBeenCalledWith(true);
 });
+
+it("shows only the destination's saved project and chat labels while switching", async () => {
+  localStorage.setItem("codexmonitor.paired.pc.codexmonitor.sidebarPreview.v1",
+    JSON.stringify([{id:"p", name:"Lucid", titles:["Remote history"]}]));
+  api.window.mockImplementationOnce(() => new Promise(() => {}));
+  openMenu();
+  fireEvent.click(await screen.findByRole("menuitemradio", {name: /cachyos-work/}));
+  expect(screen.getByText("Lucid")).toBeTruthy();
+  expect(screen.getByText("Remote history")).toBeTruthy();
+  expect(screen.queryByRole("button", {name: "Remote history"})).toBeNull();
+});

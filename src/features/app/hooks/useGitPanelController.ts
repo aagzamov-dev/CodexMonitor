@@ -23,6 +23,7 @@ export function useGitPanelController({
   splitChatDiffView,
   rightPanelCollapsed = false,
   isWindowFocused = true,
+  chatBusy = false,
   isCompact,
   isTablet,
   activeTab,
@@ -40,6 +41,7 @@ export function useGitPanelController({
   splitChatDiffView: boolean;
   rightPanelCollapsed?: boolean;
   isWindowFocused?: boolean;
+  chatBusy?: boolean;
   isCompact: boolean;
   isTablet: boolean;
   activeTab: "home" | "projects" | "codex" | "git" | "log";
@@ -77,7 +79,7 @@ export function useGitPanelController({
   const changesVisible = panelVisible && gitPanelMode === "diff";
   const viewerVisible = (!isCompact || panelVisible) && (centerMode === "diff" || splitChatDiffView);
   const diffUiVisible = isWindowFocused && (changesVisible || viewerVisible);
-  const pollStatus = isWindowFocused &&
+  const pollStatus = isWindowFocused && (!chatBusy || viewerVisible) &&
     (changesVisible || filesVisible || (viewerVisible && diffSource === "local"));
   // The folder picker or paired webview can receive a selection before native focus returns.
   const loadOnce = (isWindowFocused && (!isCompact || compactTab === "codex" || panelVisible)) ||
@@ -125,12 +127,12 @@ export function useGitPanelController({
   }, [pollStatus, refreshGitStatus]);
 
   const shouldLoadLocalDiffs = gitStatus.isRepository && diffUiVisible &&
-    (gitDiffPreloadEnabled || (viewerVisible && diffSource === "local" && (splitChatDiffView || Boolean(selectedDiffPath))));
+    ((gitDiffPreloadEnabled && !chatBusy) || (viewerVisible && diffSource === "local" && (splitChatDiffView || Boolean(selectedDiffPath))));
   const shouldLoadDiffs =
     Boolean(activeWorkspace) &&
     (diffSource === "local" ? shouldLoadLocalDiffs : diffUiVisible);
   const shouldLoadGitLog = gitStatus.isRepository && isWindowFocused &&
-    panelVisible && (gitPanelMode === "log" || gitPanelMode === "diff");
+    panelVisible && (gitPanelMode === "log" || (!chatBusy && gitPanelMode === "diff"));
 
   // Only fetch one paired patch. A project switch or commit may remove the
   // selected file while the diff viewer is still open.

@@ -1,3 +1,5 @@
+import { pairedPrefix } from "@services/pairedStorage";
+import { readPreview } from "./SidebarPreview";
 import { pairedHost } from "@services/pairedHost";
 import { paired, type PairedHost } from "@services/tauri";
 import { PairedScope } from "../hooks/usePairedScope";
@@ -42,6 +44,7 @@ export function SidebarMachineSelector({
   const menu = useMenuController();
   const menuId = useId();
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [destination, setDestination] = useState<PairedHost | null>(null);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +69,7 @@ export function SidebarMachineSelector({
       return;
     }
     setError(null);
+    setDestination(pc ?? null);
     setSwitching(true);
     try {
       if (pc && scope) await paired.window(pc, false, scope);
@@ -75,6 +79,7 @@ export function SidebarMachineSelector({
       const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
       setError(message || "Unable to switch machines.");
     } finally {
+      setDestination(null);
       setSwitching(false);
     }
   };
@@ -141,6 +146,18 @@ export function SidebarMachineSelector({
         <span className="sidebar-machine-name">{switching ? "Switching machine…" : activeName}</span>
         <ChevronsUpDown size={14} aria-hidden />
       </MenuTrigger>
+      {destination && scope && (
+        <div className="machine-preview" role="status">
+          <strong>Connecting to {destination.name}…</strong>
+          {readPreview(pairedPrefix(scope, destination.environmentId) + "codexmonitor.sidebarPreview.v1")
+            .slice(0, 4).map(project => (
+              <div key={project.id}>
+                <span>{project.name}</span>
+                {project.titles.slice(0, 2).map((title, index) => <small key={index}>{title}</small>)}
+              </div>
+            ))}
+        </div>
+      )}
       {menu.isOpen && (
         <PopoverSurface
           ref={popoverRef}

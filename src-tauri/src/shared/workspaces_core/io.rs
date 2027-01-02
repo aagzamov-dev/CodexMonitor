@@ -541,16 +541,68 @@ where
     Ok(None)
 }
 
-pub(crate) async fn list_workspace_files_core<F>(
+fn should_skip_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".git" | "node_modules" | "dist" | "target" | "release-artifacts"
+    )
+}
+
+fn list_workspace_paths(root: &Path, max_files: usize, show_internal: bool) -> Vec<String> {
+    let mut results = Vec::new();
+    let walker = ignore::WalkBuilder::new(root)
+        // Allow hidden entries.
+        .hidden(false)
+        // Avoid crawling symlink targets.
+        .follow_links(false)
+        // Don't require git to be present to apply git-related ignore rules.
+        .require_git(false)
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                let name = entry.file_name().to_string_lossy();
+                return !should_skip_dir(&name)
+                    && (show_internal || !name.eq_ignore_ascii_case(".codex-attachments"));
+            }
+            true
+        })
+        .build();
+
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Ok(rel_path) = entry.path().strip_prefix(root) {
+            let normalized = crate::utils::normalize_git_path(&rel_path.to_string_lossy());
+            if !normalized.is_empty() {
+                results.push(normalized);
+            }
+        }
+        if results.len() >= max_files {
+            break;
+        }
+    }
+
+    results.sort();
+    results
+}
+
+pub(crate) async fn list_workspace_files_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: &str,
-    list_files: F,
-) -> Result<Vec<String>, String>
-where
-    F: Fn(&PathBuf) -> Vec<String>,
-{
+    max_files: usize,
+    show_internal: bool,
+) -> Result<Vec<String>, String> {
     let root = resolve_workspace_root(workspaces, workspace_id).await?;
-    Ok(list_files(&root))
+    tokio::task::spawn_blocking(move || list_workspace_paths(&root, max_files, show_internal))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn read_workspace_file_core<F, T>(
@@ -564,4 +616,16 @@ where
 {
     let root = resolve_workspace_root(workspaces, workspace_id).await?;
     read_file(&root, path)
+}
+
+#[test]
+fn explorer_skips_internal_folders_before_counting_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let private = root.join("src/.CODEX-attachments");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(private.join("secret.png"), "").unwrap();
+    std::fs::write(root.join("src/visible"), "").unwrap();
+    assert_eq!(list_workspace_paths(&root, 1, false), ["src/visible"]);
+    assert_eq!(list_workspace_paths(&root, 10, true).len(), 2);
 }

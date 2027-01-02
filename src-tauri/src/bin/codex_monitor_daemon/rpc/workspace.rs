@@ -178,8 +178,8 @@ pub(super) async fn try_handle(
             )
         }
         "list_workspace_files" => {
-            let request = parse_request_or_err!(params, workspace_rpc::WorkspaceIdRequest);
-            Some(serialize_result(state.list_workspace_files(request.workspace_id)).await)
+            let request = parse_request_or_err!(params, workspace_rpc::ListWorkspaceFilesRequest);
+            Some(serialize_result(state.list_workspace_files(request.workspace_id, request.show_internal)).await)
         }
         "read_workspace_file" => {
             let request = parse_request_or_err!(params, workspace_rpc::ReadWorkspaceFileRequest);

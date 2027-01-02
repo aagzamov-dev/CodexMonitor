@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMachinePrefix } from "@app/hooks/machineSession";
+import { withoutInternalWorkspaceFiles } from "@utils/workspaceFilePaths";
 import type { DebugEntry, WorkspaceInfo } from "../../../types";
+import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
 import { useWorkspaceFiles } from "../../workspaces/hooks/useWorkspaceFiles";
 
 type FilePanelMode = "git" | "files" | "prompts";
@@ -17,11 +20,16 @@ type UseWorkspaceFileListingArgs = {
   rightPanelCollapsed: boolean;
   hasComposerSurface: boolean;
   reconnecting?: boolean;
+  isProcessing?: boolean;
   onDebug?: (entry: DebugEntry) => void;
 };
 
 type UseWorkspaceFileListingResult = {
   files: string[];
+  treeFiles: string[];
+  showInternal: boolean;
+  setShowInternal: (show: boolean) => void;
+  canLoadFolders: boolean;
   isLoading: boolean;
   listingError: string | null;
   retryListing?: () => void;
@@ -39,16 +47,25 @@ export function useWorkspaceFileListing({
   rightPanelCollapsed,
   hasComposerSurface,
   reconnecting,
+  isProcessing,
   onDebug,
 }: UseWorkspaceFileListingArgs): UseWorkspaceFileListingResult {
   const [fileAutocompleteActive, setFileAutocompleteActive] = useState(false);
+  const machinePrefix = useMachinePrefix();
+  const projectKey = JSON.stringify([machinePrefix, activeWorkspaceId, activeWorkspace?.path]);
+  const [internalFilesProject, setInternalFilesProject] = useState<string | null>(null);
+  const showInternal = internalFilesProject === projectKey;
+  const setShowInternal = useCallback((show: boolean) => {
+    setInternalFilesProject(show ? projectKey : null);
+  }, [projectKey]);
+  const windowFocused = useWindowFocusState();
 
   const compactTab = isTablet ? tabletTab : activeTab;
   const filePanelVisible =
     filePanelMode === "files" &&
     (isCompact ? compactTab === "git" : !rightPanelCollapsed);
   const shouldFetchFiles =
-    Boolean(activeWorkspace) && (filePanelVisible || fileAutocompleteActive);
+    Boolean(activeWorkspace) && (filePanelVisible || (hasComposerSurface && fileAutocompleteActive));
 
   useEffect(() => {
     if (!activeWorkspaceId) {
@@ -67,11 +84,17 @@ export function useWorkspaceFileListing({
     activeWorkspace,
     onDebug,
     enabled: shouldFetchFiles,
-    pollingEnabled: filePanelVisible,
+    pollingEnabled: filePanelVisible && !isProcessing,
+    automaticRefreshEnabled: windowFocused,
+    showInternal: filePanelVisible && showInternal,
   });
+  const autocompleteFiles = useMemo(() => withoutInternalWorkspaceFiles(files), [files]);
 
   return {
-    files, isLoading, setFileAutocompleteActive,
+    files: autocompleteFiles,
+    treeFiles: files,
+    showInternal, setShowInternal, isLoading, setFileAutocompleteActive,
+    canLoadFolders: filePanelVisible && windowFocused,
     listingError: error,
     retryListing: canRetry ? refreshFiles : undefined,
   };

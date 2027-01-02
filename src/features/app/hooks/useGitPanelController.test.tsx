@@ -360,3 +360,14 @@ it("surfaces a failed status check in Git Log and loads history after recovery",
   expect(useGitLogMock).toHaveBeenLastCalledWith(workspace, true);
   expect(result.current.gitLogError).toBeNull();
 });
+
+it("pauses background status polling and speculative diffs during active chat work", () => {
+  const {rerender} = renderHook((busy: boolean) =>
+    useGitPanelController(makeProps({ chatBusy: busy, gitDiffPreloadEnabled: true })),
+    {initialProps:true});
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, "once");
+  expect(getLastEnabledArg()).toBe(false);
+  rerender(false);
+  expect(useGitStatusMock).toHaveBeenLastCalledWith(workspace, true);
+  expect(getLastEnabledArg()).toBe(true);
+});

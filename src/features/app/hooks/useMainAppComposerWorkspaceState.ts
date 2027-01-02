@@ -162,7 +162,15 @@ export function useMainAppComposerWorkspaceState({
       ? centerMode === "chat" || centerMode === "diff"
       : (isTablet ? tabletTab : activeTab) === "codex") && !showWorkspaceHome;
 
-  const { files, isLoading: isFilesLoading, setFileAutocompleteActive, listingError, retryListing } =
+  const isStartingDraftThread =
+    Boolean(activeWorkspaceId) && startingDraftThreadWorkspaceId === activeWorkspaceId;
+  const isProcessing =
+    (activeThreadId ? threadStatusById[activeThreadId]?.isProcessing ?? false : false) ||
+    isStartingDraftThread;
+  const {
+    files, treeFiles, showInternal, setShowInternal, canLoadFolders,
+    isLoading: isFilesLoading, setFileAutocompleteActive, listingError, retryListing,
+  } =
     useWorkspaceFileListing({
       reconnecting: thread.reconnecting,
       activeWorkspace,
@@ -174,17 +182,13 @@ export function useMainAppComposerWorkspaceState({
       tabletTab,
       rightPanelCollapsed,
       hasComposerSurface: showComposer || showWorkspaceHome,
+      isProcessing,
       onDebug: addDebugEntry,
     });
 
   const canInterrupt = activeThreadId
     ? threadStatusById[activeThreadId]?.isProcessing ?? false
     : false;
-  const isStartingDraftThread =
-    Boolean(activeWorkspaceId) && startingDraftThreadWorkspaceId === activeWorkspaceId;
-  const isProcessing =
-    (activeThreadId ? threadStatusById[activeThreadId]?.isProcessing ?? false : false) ||
-    isStartingDraftThread;
   const isReviewing = activeThreadId
     ? threadStatusById[activeThreadId]?.isReviewing ?? false
     : false;
@@ -323,6 +327,10 @@ export function useMainAppComposerWorkspaceState({
     showComposer,
     reconnecting: thread.reconnecting,
     files,
+    treeFiles,
+    showInternal,
+    setShowInternal,
+    canLoadFolders,
     isFilesLoading,
     listingError,
     retryListing,

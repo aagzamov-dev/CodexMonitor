@@ -620,7 +620,7 @@ export default function MainApp({
   const chatName = useMemo(() => chatFolder(projectThreads, activeThreadId), [projectThreads, activeThreadId]);
   const gitState = useMainAppGitState({
     chatName,
-    processing: Boolean(activeThreadId && threadStatusById[activeThreadId]?.isProcessing),
+    processing: activeThreadOpening || Boolean(activeThreadId && threadStatusById[activeThreadId]?.isProcessing),
     activeDraftId,
     rightPanelCollapsed,
     activeWorkspace,
@@ -800,6 +800,18 @@ export default function MainApp({
     alertError,
   });
   const startupSource = pairedHost ? "paired" : appSettings.backendMode === "remote" ? "tcp" : "local";
+  const measuredConnection = useRef(false);
+  useEffect(() => {
+    if (measuredConnection.current) return;
+    const ready = pairedHost?.connectedMs ??
+      (workspaces.some(workspace => workspace.connected) ? Date.now() : null);
+    if (!ready) return;
+    measuredConnection.current = true;
+    addDebugEntry({
+      id: ready + "-startup-connection", timestamp: ready, source: "client",
+      label: `startup ${startupSource} connected ${Math.round(ready - startupMs)} ms`,
+    });
+  }, [addDebugEntry, startupMs, startupSource, workspaces]);
   const measuredProjects = useRef(false);
   useEffect(() => {
     if (!hasLoaded || measuredProjects.current) return;

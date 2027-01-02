@@ -208,3 +208,26 @@ it("keeps the created worktree when the draft becomes a thread before Git finish
   expect(result.current.selected).toBe("/repo");
   unmount();
 });
+
+it("reuses fresh project rows on return and defers background checks during a turn", async () => {
+  vi.mocked(listGitRoots).mockReset().mockResolvedValue([".", "api"]);
+  vi.mocked(getGitSummaries).mockReset().mockImplementation(async (_, paths) =>
+    paths.map(path => ({ path, branch: "dev", changes: 2 })));
+  const { result, rerender, unmount } = renderHook(({ id, busy }) =>
+    useChatRepositories({ ...project, id }, "chat", [], busy, true),
+    { initialProps: { id: "first", busy: true } });
+  act(() => result.current.setView("list"));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  expect(getGitSummaries).not.toHaveBeenCalled();
+  rerender({ id: "first", busy: false });
+  await waitFor(() => expect(result.current.summaries.size).toBe(1));
+  rerender({ id: "second", busy: false });
+  expect(result.current.summaries.size).toBe(0);
+  rerender({ id: "first", busy: false });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 390)); });
+  expect(getGitSummaries).toHaveBeenCalledTimes(1);
+  expect(listGitRoots).toHaveBeenCalledTimes(1);
+  await act(async () => { await result.current.rescan(); });
+  await waitFor(() => expect(getGitSummaries).toHaveBeenCalledTimes(2));
+  unmount();
+});

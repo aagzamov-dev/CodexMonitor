@@ -327,6 +327,7 @@ export function useMainAppGitState({
     rightPanelCollapsed,
     filePanelMode,
     isWindowFocused: focused,
+    chatBusy: processing,
     activeWorkspace,
     activeItems,
     gitDiffPreloadEnabled: appSettings.preloadGitDiffs,

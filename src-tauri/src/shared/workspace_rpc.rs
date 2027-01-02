@@ -61,6 +61,14 @@ pub(crate) struct WorkspaceIdRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListWorkspaceFilesRequest {
+    pub(crate) workspace_id: String,
+    #[serde(default)]
+    pub(crate) show_internal: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct IdRequest {
     pub(crate) id: String,
 }

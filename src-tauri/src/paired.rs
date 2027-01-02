@@ -155,13 +155,17 @@ pub(crate) async fn paired_window(
     } else {
         // A live webview already owns a session and handles reconnect itself.
         open_host(app.clone(), &sessions, &profile, host.environment_id.clone()).await?;
+        let connected_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_millis());
         let build = async {
             checked_profile(&source, &sessions, &scope).await?;
             let mut config = app.config().app.windows.iter().find(|w| w.label == "main")
                 .cloned().ok_or("Missing main window configuration")?;
             config.label = label.clone();
             config.title = format!("Codex Monitor — {}", host.name);
-            let data = json!({"startupMs": startup_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
+            let data = json!({"startupMs": startup_ms, "connectedMs": connected_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
             sessions.profiles.lock().await.insert(label.clone(), profile);
             tauri::WebviewWindowBuilder::from_config(&app, &config)
                 .map_err(|e| e.to_string())?

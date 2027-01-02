@@ -54,7 +54,7 @@ export function transferDraftTargets(workspace: string, draft: string, thread: s
 
 export function useChatRepositories(project: WorkspaceInfo | null, chat: string | null, items: ConversationItem[], processing = false,
   visible = false, chatName?: string | null) {
-  const scanState = useGitRepoScan(project, visible);
+  const scanState = useGitRepoScan(project, visible && !processing);
   const projectKey = scanState.key + ".selected";
   const savedProject = usePreference(projectKey);
   const viewKey = scanState.key + ".view";
@@ -75,7 +75,7 @@ export function useChatRepositories(project: WorkspaceInfo | null, chat: string 
   const currentPath = preferred && paths.includes(preferred) ? preferred : paths[0] ?? "";
   const selected = currentPath && currentPath !== primary ? currentPath : null;
   const { summaries, rememberSummary } = useRepositorySummaries(scanState.key,project?.id,paths,currentPath,
-    visible && (view === "list" || pickerOpen),scanState.updated);
+    visible && (pickerOpen || (!processing && view === "list")),scanState.updated);
   const setScope = useCallback((value:Scope) => {
     store(key,{...readTargets(localStorage.getItem(key)),scope:value});
   },[key]);
@@ -119,7 +119,7 @@ export function useChatRepositories(project: WorkspaceInfo | null, chat: string 
   // A saved chat identity wins over its display name, including an explicit removal.
   const id = project?.id;
   useEffect(() => {
-    if (!visible || !id || !chat || !chatName || state.removed || state.paths.length || !base) return;
+    if (processing || !visible || !id || !chat || !chatName || state.removed || state.paths.length || !base) return;
     const folder = absoluteRoots(base,["Worktrees/" + chatName])[0];
     if (!folder) return;
     let cancelled = false;
@@ -132,7 +132,7 @@ export function useChatRepositories(project: WorkspaceInfo | null, chat: string 
       }).catch(() => { /* Optional folder may be unavailable while reconnecting. */ });
     },150);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  },[visible,id,base,key,chat,chatName,state.removed,state.paths.length,project?.connected]);
+  },[processing,visible,id,base,key,chat,chatName,state.removed,state.paths.length,project?.connected]);
 
   const add = useCallback(async (paths: string[], pending?: string, create?: () => Promise<void>) => {
     if (!project) return;

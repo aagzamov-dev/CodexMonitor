@@ -4,7 +4,7 @@ import type { PairedHost } from "./tauri";
 declare global {
   interface Window {
     __MONITOR_LAUNCH_MS__?: number;
-    __PAIRED_HOST__?: PairedHost & { scope: string; startupMs?: number | null };
+    __PAIRED_HOST__?: PairedHost & { scope: string; startupMs?: number | null; connectedMs?: number | null };
   }
 }
 export const pairedHost = typeof window === "undefined" ? undefined : window.__PAIRED_HOST__;

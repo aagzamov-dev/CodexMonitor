@@ -11,19 +11,37 @@ const PATH_OUTPUT_CAP: usize = 512 * 1024;
 // Bound expanded data separately from the relay frame, including on untrusted hosts.
 const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
 const PACK_LIST: &str = r#"if ! command -v python3 >/dev/null 2>&1; then
-  shift
+  shift 2
   exec "$@"
 fi
 exec python3 -I -B -c '
 import base64, gzip, subprocess, sys
 limit = int(sys.argv[1])
-with subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE) as child:
+with subprocess.Popen(sys.argv[3:], stdout=subprocess.PIPE) as child:
     data = child.stdout.read(limit)
     if len(data) >= limit:
         child.terminate()
         sys.exit("Remote Git output exceeds the preview limit")
     if child.wait():
         sys.exit(child.returncode)
+# Only the name list is versioned. Content changes do not change the tree.
+if sys.argv[2] and data.endswith(b"\0"):
+    import hashlib, json
+    previous = set(json.loads(sys.argv[2]))
+    groups = {}
+    for path in data[:-1].split(b"\0"):
+        groups.setdefault(path.partition(b"/")[0] if b"/" in path else b"", []).append(path)
+    if len(groups) <= 512:
+        rows = []
+        for files in groups.values():
+            version = hashlib.sha256(b"\0".join(files)).hexdigest()
+            row = [version]
+            if version not in previous:
+                row.append([path.decode("utf-8") for path in files])
+            rows.append(row)
+        delta = b"\0" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode() + b"\0"
+        if len(delta) < limit:
+            data = delta
 if len(data) > 8192:
     data = b"gzip:" + base64.b64encode(gzip.compress(data, compresslevel=1))
 sys.stdout.buffer.write(data)
@@ -143,7 +161,7 @@ done"#;
 fn path_output(op: &str) -> bool {
     matches!(
         op,
-        "roots" | "files" | "status" | "stats" | "stagedStats" | "newStats"
+        "roots" | "files" | "filesDelta" | "filesAllDelta" | "status" | "stats" | "stagedStats" | "newStats"
     )
 }
 
@@ -155,8 +173,13 @@ fn output_cap(op: &str) -> usize {
     }
 }
 
-async fn execute(client: &super::Client, mut request: Value, op: &str) -> Result<String, String> {
+fn pack_paths(request: &mut Value, op: &str, value: Option<&str>) -> Result<(), String> {
     if path_output(op) {
+        let previous = if matches!(op, "filesDelta" | "filesAllDelta") {
+            value.unwrap_or("[]")
+        } else {
+            ""
+        };
         let argv = request["command"]
             .as_array_mut()
             .ok_or("Missing Git command")?;
@@ -168,9 +191,14 @@ async fn execute(client: &super::Client, mut request: Value, op: &str) -> Result
                 json!(PACK_LIST),
                 json!("_"),
                 json!(MAX_LIST_BYTES.to_string()),
+                json!(previous),
             ],
         );
     }
+    Ok(())
+}
+
+async fn execute(client: &super::Client, request: Value, op: &str) -> Result<String, String> {
     output(op, client.request("command/exec", request).await?)
 }
 
@@ -293,6 +321,7 @@ pub(super) async fn run(
         let argv = req["command"].as_array_mut().ok_or("Missing Git command")?;
         argv.splice(..0, [json!("sh"), json!("-c"), json!(r#"test -e .git || { echo 'Selected Git repository is missing' >&2; exit 1; }; exec "$@""#), json!("_")]);
     }
+    pack_paths(&mut req, op, value)?;
     let result = execute(client, req, op).await?;
     if op == "summary" {
         return Ok(crate::shared::git_ui_core::parse_git_summary(result.as_bytes())?.to_string());
@@ -653,7 +682,11 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
         }
         "branches" => &["for-each-ref", "--format=%(refname)%09%(upstream)%09%(symref)", "refs/heads", "refs/remotes"],
         "worktrees" => &["worktree", "list", "--porcelain"],
-        "files" => &[
+        "filesDelta" => &[
+            "--no-literal-pathspecs", "ls-files", "-z", "--cached", "--others",
+            "--exclude-standard", "--", ATTACHMENT_PATHS[0], ATTACHMENT_PATHS[1],
+        ],
+        "filesAllDelta" | "files" => &[
             "ls-files",
             "-z",
             "--cached",
@@ -744,8 +777,8 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
         _ => return Err("Unsupported remote Git operation".into()),
     };
     let mut req = git_request(cwd, args, write, network);
-    if op == "files" {
-        let folder = if value.is_empty() { "" } else { path()? };
+    if matches!(op, "files" | "filesDelta" | "filesAllDelta") {
+        let folder = if op != "files" || value.is_empty() { "" } else { path()? };
         if folder.split('/').any(|part| part == ".git") {
             return Err("Git metadata is not a project folder".into());
         }
@@ -801,7 +834,7 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
     let output = result["stdout"]
         .as_str()
         .ok_or("Missing remote Git output")?;
-    let limit_error = if op == "files" {
+    let limit_error = if matches!(op, "files" | "filesDelta" | "filesAllDelta") {
         "File list incomplete. Open a smaller folder or retry."
     } else {
         "Remote Git output exceeds the preview limit"
@@ -839,6 +872,37 @@ pub(super) fn output(op: &str, result: Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn file_refresh_reuses_unchanged_folders_and_skips_private_paths() {
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git2::Repository::init(root).unwrap();
+        for name in ["app/a", "web/b", "app/.codex-attachments/private"] {
+            fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            fs::write(root.join(name), "").unwrap();
+        }
+        let run = |op: &str, hashes: &str| {
+            let mut req = request(root.to_str().unwrap(), op, Some(hashes)).unwrap();
+            pack_paths(&mut req, op, Some(hashes)).unwrap();
+            let args: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+            let result = Command::new(&args[0]).args(&args[1..]).current_dir(root).output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            let text = String::from_utf8(result.stdout).unwrap();
+            serde_json::from_str::<Vec<Value>>(text.trim_matches('\0')).unwrap()
+        };
+        let rows = run("filesDelta", "[]");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][1], json!(["app/a"]));
+        let hashes = json!([rows[0][0], rows[1][0]]).to_string();
+        fs::write(root.join("web/c"), "").unwrap();
+        let updated = run("filesDelta", &hashes);
+        assert_eq!(updated[0], json!([rows[0][0]]));
+        assert_eq!(updated[1][1], json!(["web/b", "web/c"]));
+        assert!(run("filesAllDelta", "[]")[0].to_string().contains("private"));
+    }
 
     #[test]
     fn remote_branch_arguments_are_literal_and_scoped() {

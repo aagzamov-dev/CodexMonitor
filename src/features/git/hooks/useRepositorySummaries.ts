@@ -7,17 +7,20 @@ const freshForMs = 30_000;
 const batchSize = 12;
 const maxRows = 256;
 
-function readRows(key: string) {
+function readRows(key: string, checked: Map<string, number>) {
   const rows = new Map<string, Summary>();
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     if (Array.isArray(entries)) {
       for (const entry of entries.slice(-maxRows)) {
         if (!Array.isArray(entry)) continue;
-        const [path, row] = entry;
+        const [path, row, timestamp] = entry;
         if (typeof path === "string" && validRoot(path) && typeof row?.branch === "string" &&
             row.branch && Number.isSafeInteger(row.changes) && row.changes >= 0) {
           rows.set(path, { branch: row.branch, changes: row.changes });
+          if (Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= Date.now()) {
+            checked.set(path, timestamp);
+          }
         }
       }
     }
@@ -31,7 +34,8 @@ export function useRepositorySummaries(
 ) {
   const cache = useMemo(() => {
     const storageKey = key + ".summaries";
-    return { storageKey, rows: readRows(storageKey), checked: new Map<string, number>(), retryAfter: 0 };
+    const checked = new Map<string, number>();
+    return { storageKey, rows: readRows(storageKey, checked), checked, retryAfter: 0 };
   }, [key]);
   const [snapshot, setSnapshot] = useState({ cache, rows: cache.rows });
 
@@ -52,9 +56,12 @@ export function useRepositorySummaries(
         }
       }
     }
-    if (!changed) return;
-    setSnapshot({cache, rows:cache.rows});
-    try { localStorage.setItem(cache.storageKey, JSON.stringify([...cache.rows])); }
+    if (changed) setSnapshot({cache, rows:cache.rows});
+    if (!results.length) return;
+    try {
+      const saved = [...cache.rows].map(([path, row]) => [path, row, cache.checked.get(path)]);
+      localStorage.setItem(cache.storageKey, JSON.stringify(saved));
+    }
     catch { /* Keep the in-memory rows if storage is full. */ }
   }, [cache]);
 

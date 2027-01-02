@@ -105,6 +105,53 @@ function parseSnapshot(raw: string) {
   return { fingerprint, result: { ...pairedStatus(status, staged, work, counts), diffVersion: fingerprint } };
 }
 
+// One paired webview belongs to a single account and host. Keep filenames in memory only.
+type FileGroup = { files: string[]; bytes: number };
+const directoryLists = new Map<string, { groups: Map<string, FileGroup>; paths: string[] }>();
+const maxListBytes = 2 * 1024 * 1024;
+
+async function listRemoteFiles(
+  cwd: string, showInternal: boolean, run: (op: string, value?: string) => Promise<string>,
+) {
+  const key = JSON.stringify([cwd, showInternal]);
+  const previous = directoryLists.get(key);
+  const response = await run(showInternal ? "filesAllDelta" : "filesDelta",
+    JSON.stringify([...(previous?.groups.keys() ?? [])]));
+  // Older hosts and oversized directory manifests use the original NUL list.
+  if (!response.startsWith("\0")) return response.split("\0").filter(Boolean);
+  const rows: unknown = JSON.parse(response.slice(1, -1));
+  const next = new Map<string, FileGroup>();
+  let bytes = 0;
+  let unchanged = true;
+  if (!Array.isArray(rows) || rows.length > 512) throw new Error("Invalid file listing");
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 1 || row.length > 2 ||
+        typeof row[0] !== "string" || !/^[0-9a-f]{64}$/.test(row[0]) || next.has(row[0])) {
+      throw new Error("Invalid file listing");
+    }
+    let group = previous?.groups.get(row[0]);
+    if (row.length === 2) {
+      const files: unknown = row[1];
+      if (!Array.isArray(files) || !files.every(path => typeof path === "string" &&
+          path && !path.includes("\0") && !path.startsWith("/") && !path.split("/").includes(".."))) {
+        throw new Error("Invalid file listing");
+      }
+      unchanged = false;
+      group = { files, bytes: new TextEncoder().encode(files.join("\0")).length + 1 };
+    }
+    if (!group) throw new Error("Invalid file listing");
+    bytes += group.bytes;
+    if (bytes >= maxListBytes) throw new Error("File list incomplete. Open a smaller folder or retry.");
+    next.set(row[0], group);
+  }
+  if (unchanged && previous && next.size === previous.groups.size) return previous.paths;
+  const paths = Array.from(next.values()).flatMap(group => group.files).sort();
+  directoryLists.delete(key);
+  directoryLists.set(key, { groups: next, paths });
+  if (directoryLists.size > 8) directoryLists.delete(directoryLists.keys().next().value!);
+  return paths;
+}
+
 export async function pairedGit(
   command: string,
   cwd: string,
@@ -174,8 +221,8 @@ export async function pairedGit(
       return run(command === "create_git_branch" ? "create" : "checkout",
         typeof args.name === "string" ? args.name : undefined);
     case "list_workspace_files": {
+      if (!path) return listRemoteFiles(cwd, args.showInternal === true, run);
       const entries = (await run("files", path)).split("\0").filter(Boolean);
-      if (!path) return entries;
       const prefix = path + "/";
       for (const entry of entries) {
         const child = entry.slice(prefix.length).replace(/\/$/, "");

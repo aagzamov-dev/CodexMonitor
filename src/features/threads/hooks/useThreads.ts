@@ -1162,7 +1162,7 @@ export function useThreads({
             }
             request.historyTimer = setTimeout(() => {
               loadSavedThreadHistory(targetId, threadId);
-            }, pairedHost ? 1500 : SAVED_HISTORY_FALLBACK_DELAY_MS);
+            }, pairedHost ? 600 : SAVED_HISTORY_FALLBACK_DELAY_MS);
             if (!hasProcessingThreadInWorkspace(targetId)) {
               await ensureWorkspaceRuntimeCodexArgsBestEffort(targetId, threadId, "resume");
             }

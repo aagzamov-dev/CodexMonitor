@@ -172,3 +172,28 @@ it("sends the exact upstream, new name and worktree location to the paired Git o
   }, options);
   expect(calls).toEqual(["openRemote"]);
 });
+
+it("reuses unchanged remote directory listings, drops deleted ones and isolates internal files", async () => {
+  const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
+  const files = (rows: unknown[], previous: string[], showInternal = false) =>
+    pairedGit("list_workspace_files", "/delta", async (op, value) => {
+      expect(op).toBe(showInternal ? "filesAllDelta" : "filesDelta");
+      expect(JSON.parse(value ?? "[]")).toEqual(previous);
+      return "\0" + JSON.stringify(rows) + "\0";
+    }, {showInternal});
+  expect(await files([[a,["app/a"]],[b,["web/b"]]], [])).toEqual(["app/a","web/b"]);
+  expect(await files([[a],[c,["web/c"]]], [a,b])).toEqual(["app/a","web/c"]);
+  expect(await files([[a]], [a,c])).toEqual(["app/a"]);
+  await expect(files([[b]], [a])).rejects.toThrow();
+  expect(await files([[b,[".codex-attachments/n"]]], [], true)).toEqual([".codex-attachments/n"]);
+});
+
+it("bounds reconstructed file lists and keeps the previous cache on overflow", async () => {
+  const a = "a".repeat(64), b = "b".repeat(64);
+  const path = "é".repeat(524288);
+  const files = (rows: unknown[]) => pairedGit("list_workspace_files", "/bounded",
+    async () => "\0" + JSON.stringify(rows) + "\0", {});
+  await files([[a, [path]]]);
+  await expect(files([[a], [b, ["b/" + path]]])).rejects.toThrow("File list incomplete");
+  expect(await files([[a]])).toEqual([path]);
+});

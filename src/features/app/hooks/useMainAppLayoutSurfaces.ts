@@ -739,7 +739,10 @@ function buildGitSurface({
       ? {
           workspaceId: activeWorkspace.id,
           workspacePath: activeWorkspace.path,
-          files: composerWorkspaceState.files,
+          files: composerWorkspaceState.treeFiles,
+          showInternal: composerWorkspaceState.showInternal,
+          onShowInternalChange: composerWorkspaceState.setShowInternal,
+          canLoadFolders: composerWorkspaceState.canLoadFolders,
           modifiedFiles: [
             ...new Set([
               ...gitState.gitStatus.stagedFiles.map((file) => file.path),

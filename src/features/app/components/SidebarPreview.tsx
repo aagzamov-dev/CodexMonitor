@@ -5,7 +5,7 @@ import type { WorkspaceGroupSection } from "./sidebarTypes";
 
 type Preview = { id: string; name: string; titles: string[] };
 
-function readPreview(key: string): Preview[] {
+export function readPreview(key: string): Preview[] {
   try {
     const rows: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     if (!Array.isArray(rows)) return [];

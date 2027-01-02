@@ -72,7 +72,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ignore::WalkBuilder;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
@@ -607,11 +606,8 @@ impl DaemonState {
         agents_config_core::write_agent_config_toml_core(agent_name.as_str(), content.as_str())
     }
 
-    async fn list_workspace_files(&self, workspace_id: String) -> Result<Vec<String>, String> {
-        workspaces_core::list_workspace_files_core(&self.workspaces, &workspace_id, |root| {
-            list_workspace_files_inner(root, 20000)
-        })
-        .await
+    async fn list_workspace_files(&self, workspace_id: String, show_internal: bool) -> Result<Vec<String>, String> {
+        workspaces_core::list_workspace_files_core(&self.workspaces, &workspace_id, 20000, show_internal).await
     }
 
     async fn read_workspace_file(
@@ -1343,17 +1339,6 @@ impl DaemonState {
     }
 }
 
-fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        ".git" | "node_modules" | "dist" | "target" | "release-artifacts"
-    )
-}
-
-fn normalize_git_path(path: &str) -> String {
-    path.replace('\\', "/")
-}
-
 fn emit_background_thread_hide(event_sink: &DaemonEventSink, workspace_id: &str, thread_id: &str) {
     event_sink.emit_app_server_event(AppServerEvent {
         workspace_id: workspace_id.to_string(),
@@ -1394,47 +1379,6 @@ fn send_notification_fallback_inner(title: String, body: String) -> Result<(), S
         let _ = (title, body);
         Err("Notification fallback is only available on macOS debug builds.".to_string())
     }
-}
-
-fn list_workspace_files_inner(root: &PathBuf, max_files: usize) -> Vec<String> {
-    let mut results = Vec::new();
-    let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .require_git(false)
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                let name = entry.file_name().to_string_lossy();
-                return !should_skip_dir(&name);
-            }
-            true
-        })
-        .build();
-
-    for entry in walker {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
-        if let Ok(rel_path) = entry.path().strip_prefix(root) {
-            let normalized = normalize_git_path(&rel_path.to_string_lossy());
-            if !normalized.is_empty() {
-                results.push(normalized);
-            }
-        }
-        if results.len() >= max_files {
-            break;
-        }
-    }
-
-    results.sort();
-    results
 }
 
 const MAX_WORKSPACE_FILE_BYTES: u64 = 400_000;

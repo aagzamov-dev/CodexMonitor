@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -9,10 +9,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import Plus from "lucide-react/dist/esm/icons/plus";
 import ChevronsUpDown from "lucide-react/dist/esm/icons/chevrons-up-down";
+import Eye from "lucide-react/dist/esm/icons/eye";
 import File from "lucide-react/dist/esm/icons/file";
 import Folder from "lucide-react/dist/esm/icons/folder";
 import GitBranch from "lucide-react/dist/esm/icons/git-branch";
+import RefreshCw from "lucide-react/dist/esm/icons/refresh-cw";
 import Search from "lucide-react/dist/esm/icons/search";
+import { useMachinePrefix } from "@app/hooks/machineSession";
+import { isInternalWorkspacePath, withoutInternalWorkspaceFiles } from "@utils/workspaceFilePaths";
 import type { PanelTabId } from "../../layout/components/PanelTabs";
 import { PanelShell } from "../../layout/components/PanelShell";
 import {
@@ -44,6 +48,9 @@ type FileTreePanelProps = {
   isLoading: boolean;
   listingError?: string | null;
   onRetry?: () => void;
+  showInternal?: boolean;
+  onShowInternalChange?: (show: boolean) => void;
+  canLoadFolders?: boolean;
   filePanelMode: PanelTabId;
   onFilePanelModeChange: (mode: PanelTabId) => void;
   onInsertText?: (text: string) => void;
@@ -75,6 +82,23 @@ type FileTreeRowEntry = {
 };
 
 const FILE_TREE_ROW_HEIGHT = 28;
+
+function readTreeView(key: string) {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (saved && typeof saved === "object") {
+      const paths = "expanded" in saved && Array.isArray(saved.expanded)
+        ? new Set(saved.expanded.filter((path: unknown): path is string => typeof path === "string"))
+        : null;
+      const scrollTop = "scrollTop" in saved && typeof saved.scrollTop === "number"
+        && Number.isFinite(saved.scrollTop) ? Math.max(0, saved.scrollTop) : 0;
+      return { paths, scrollTop };
+    }
+  } catch {
+    // Storage may be disabled or hold invalid data.
+  }
+  return { paths: null, scrollTop: 0 };
+}
 
 function buildTree(entries: FileEntry[]): { nodes: FileTreeNode[]; folderPaths: Set<string> } {
   const root = new Map<string, FileTreeBuildNode>();
@@ -165,11 +189,13 @@ function isImagePath(path: string) {
 }
 
 export function FileTreePanel(props: FileTreePanelProps) {
-  const key = JSON.stringify([props.workspaceId, props.workspacePath]);
-  return <WorkspaceFileTree key={key} {...props} />;
+  const machinePrefix = useMachinePrefix();
+  const key = machinePrefix + "codexmonitor.fileTree." + JSON.stringify([props.workspaceId, props.workspacePath]);
+  return <WorkspaceFileTree key={key} viewKey={key} {...props} />;
 }
 
 function WorkspaceFileTree({
+  viewKey,
   workspaceId,
   workspacePath,
   files,
@@ -177,6 +203,9 @@ function WorkspaceFileTree({
   isLoading,
   listingError,
   onRetry,
+  showInternal = false,
+  onShowInternalChange,
+  canLoadFolders = true,
   filePanelMode,
   onFilePanelModeChange,
   onInsertText,
@@ -185,9 +214,14 @@ function WorkspaceFileTree({
   openAppIconById,
   selectedOpenAppId,
   onSelectOpenAppId,
-}: FileTreePanelProps) {
+}: FileTreePanelProps & { viewKey: string }) {
   const [filterMode, setFilterMode] = useState<"all" | "modified">("all");
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [savedView] = useState(() => readTreeView(viewKey));
+  const [projectExpansion, setProjectExpansion] = useState(savedView.paths);
+  const [filteredExpansion, setFilteredExpansion] = useState<Set<string> | null>(null);
+  const scrollTop = useRef(savedView.scrollTop);
+  const restoringScroll = useRef(savedView.scrollTop > 0);
+  const scrollSaveTimer = useRef<number | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [previewAnchor, setPreviewAnchor] = useState<{
@@ -207,26 +241,27 @@ function WorkspaceFileTree({
   const [isDragSelecting, setIsDragSelecting] = useState(false);
   const dragAnchorLineRef = useRef<number | null>(null);
   const dragMovedRef = useRef(false);
-  const hasManualToggle = useRef(false);
   const showLoading = isLoading && files.length === 0;
   const listRef = useRef<HTMLDivElement | null>(null);
   const debouncedQuery = useDebouncedValue(query, 150);
   const normalizedQuery = debouncedQuery.trim().toLowerCase();
+  const isFiltered = Boolean(normalizedQuery) || filterMode === "modified";
   const modifiedPathSet = useMemo(() => new Set(modifiedFiles), [modifiedFiles]);
   // Ordinary paired folders carry a trailing slash and load one level on demand.
   const [folders, setFolders] = useState<Map<string, string[]>>(new Map());
   const [folderStatus, setFolderStatus] = useState<Map<string, string>>(new Map());
   const lazy = useMemo(() => Boolean(pairedHost && files.some(file => file.endsWith("/"))), [files]);
   const paths = useMemo(() => {
-    if (!lazy) return files;
-    const result = [...files];
+    if (!lazy) return showInternal ? files : withoutInternalWorkspaceFiles(files);
+    const result = new Set(files);
     for (const path of result) {
       if (!path.endsWith("/")) continue;
-      const children = folders.get(path.slice(0, -1));
-      if (children) result.push(...children);
+      if (!showInternal && isInternalWorkspacePath(path)) continue;
+      folders.get(path.slice(0, -1))?.forEach((child) => result.add(child));
     }
-    return result;
-  }, [files, folders, lazy]);
+    const loaded = Array.from(result);
+    return showInternal ? loaded : withoutInternalWorkspaceFiles(loaded);
+  }, [files, folders, lazy, showInternal]);
   const fileEntries = useMemo(
     () =>
       paths.map((path) => ({
@@ -260,32 +295,58 @@ function WorkspaceFileTree({
     [visibleEntries],
   );
 
-  const visibleFolderPaths = folderPaths;
-  const hasFolders = visibleFolderPaths.size > 0;
+  const expandedFolders = useMemo(() => {
+    if (isFiltered) {
+      return filteredExpansion ?? (lazy
+        ? new Set([...folderPaths].filter((path) => folders.has(path)))
+        : folderPaths);
+    }
+    return projectExpansion ?? new Set(lazy ? [] : nodes.filter((node) => node.type === "folder").map((node) => node.path));
+  }, [filteredExpansion, folderPaths, folders, isFiltered, lazy, nodes, projectExpansion]);
+  const hasFolders = folderPaths.size > 0;
   const allVisibleExpanded =
-    hasFolders && Array.from(visibleFolderPaths).every((path) => expandedFolders.has(path));
+    hasFolders && Array.from(folderPaths).every((path) => expandedFolders.has(path));
 
   useEffect(() => {
-    setExpandedFolders((prev) => {
-      if (normalizedQuery || filterMode === "modified") {
-        return lazy ? new Set([...folderPaths].filter(path => folders.has(path))) : new Set(folderPaths);
+    setFilteredExpansion(null);
+  }, [filterMode, normalizedQuery]);
+
+  const persistView = useCallback(() => {
+    try {
+      localStorage.setItem(viewKey, JSON.stringify({
+        expanded: projectExpansion ? [...projectExpansion] : null,
+        scrollTop: scrollTop.current,
+      }));
+    } catch {
+      // The tree still works when storage is unavailable.
+    }
+  }, [projectExpansion, viewKey]);
+
+  useEffect(() => {
+    if (projectExpansion) persistView();
+    return () => {
+      if (scrollSaveTimer.current !== undefined) {
+        window.clearTimeout(scrollSaveTimer.current);
+        scrollSaveTimer.current = undefined;
+        persistView();
       }
-      const next = new Set<string>();
-      prev.forEach((path) => {
-        if (folderPaths.has(path)) {
-          next.add(path);
-        }
-      });
-      if (!lazy && next.size === 0 && !hasManualToggle.current) {
-        nodes.forEach((node) => {
-          if (node.type === "folder") {
-            next.add(node.path);
-          }
-        });
+    };
+  }, [persistView, projectExpansion]);
+
+  const updateExpansion = (next: Set<string>) => {
+    if (lazy && folderStatus.size) {
+      const status = new Map(folderStatus);
+      for (const path of next) {
+        if (!expandedFolders.has(path) && status.get(path) !== "Loading…") status.delete(path);
       }
-      return next;
-    });
-  }, [filterMode, folderPaths, folders, lazy, nodes, normalizedQuery]);
+      if (status.size !== folderStatus.size) setFolderStatus(status);
+    }
+    if (isFiltered) {
+      setFilteredExpansion(next);
+    } else {
+      setProjectExpansion(next);
+    }
+  };
 
   useEffect(() => {
     setPreviewPath(null);
@@ -314,6 +375,10 @@ function WorkspaceFileTree({
   }, []);
 
   useEffect(() => {
+    if (!showInternal && previewPath && isInternalWorkspacePath(previewPath)) closePreview();
+  }, [closePreview, previewPath, showInternal]);
+
+  useEffect(() => {
     if (!previewPath) {
       return;
     }
@@ -328,72 +393,56 @@ function WorkspaceFileTree({
   }, [previewPath, closePreview]);
 
   const toggleAllFolders = () => {
-    if (!hasFolders) {
-      return;
+    const next = new Set(expandedFolders);
+    if (allVisibleExpanded) {
+      folderPaths.forEach((path) => next.delete(path));
+    } else {
+      folderPaths.forEach((path) => next.add(path));
     }
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (allVisibleExpanded) {
-        visibleFolderPaths.forEach((path) => next.delete(path));
-      } else {
-        visibleFolderPaths.forEach((path) => next.add(path));
-      }
-      return next;
-    });
-    hasManualToggle.current = true;
+    updateExpansion(next);
   };
 
-  const folderRequests = useRef(new Map<string, symbol>());
+  const folderRequest = useRef<symbol | null>(null);
+  const refreshFolders = useCallback(() => {
+    folderRequest.current = null;
+    setFolderStatus((previous) => previous.size ? new Map() : previous);
+  }, []);
   const loadFolder = useCallback(async (path: string) => {
     const request = Symbol();
-    folderRequests.current.set(path, request);
+    folderRequest.current = request;
     setFolderStatus(prev => new Map(prev).set(path, "Loading…"));
     try {
-      const children = await getWorkspaceFiles(workspaceId, path);
-      if (folderRequests.current.get(path) !== request) return;
+      const response = await getWorkspaceFiles(workspaceId, path, showInternal);
+      if (folderRequest.current !== request) return;
+      const children = showInternal ? response : withoutInternalWorkspaceFiles(response);
       setFolders(prev => new Map(prev).set(path, children));
       setFolderStatus(prev => new Map(prev).set(path, children.length ? "" : "Empty"));
     } catch {
-      if (folderRequests.current.get(path) !== request) return;
+      if (folderRequest.current !== request) return;
       setFolderStatus(prev => new Map(prev).set(path, "Failed · reopen to retry"));
     } finally {
-      if (folderRequests.current.get(path) === request) folderRequests.current.delete(path);
+      if (folderRequest.current === request) folderRequest.current = null;
     }
-  }, [workspaceId]);
-
-  const pendingRefresh = useRef<string[]>([]);
-  useEffect(() => {
-    if (listingError && lazy) pendingRefresh.current = [...expandedFolders];
-  }, [listingError, lazy, expandedFolders]);
+  }, [showInternal, workspaceId]);
 
   useEffect(() => {
-    if (listingError || !lazy) return;
-    const pending = pendingRefresh.current;
-    pendingRefresh.current = [];
-    let cancelled = false;
-    // Revalidate one folder at a time so recovery leaves room for chat requests.
-    void (async () => {
-      for (const path of pending) {
-        if (cancelled) return;
-        await loadFolder(path);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [listingError, lazy, loadFolder]);
+    refreshFolders();
+    return () => { folderRequest.current = null; };
+  }, [listingError, refreshFolders, showInternal]);
+
+  const refreshTree = () => {
+    if (lazy) refreshFolders();
+    onRetry?.();
+  };
 
   const toggleFolder = (path: string) => {
-    if (lazy && !listingError && !expandedFolders.has(path) && !folderRequests.current.has(path)) {
-      void loadFolder(path);
+    const next = new Set(expandedFolders);
+    if (next.has(path)) {
+      next.delete(path);
+    } else {
+      next.add(path);
     }
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) {
-        next.delete(path);
-      } else {
-        next.add(path);
-      }
-      return next;
-    });
+    updateExpansion(next);
   };
 
   const resolvePath = useCallback(
@@ -521,6 +570,17 @@ function WorkspaceFileTree({
     return rows;
   }, [nodes, expandedFolders]);
 
+  // Load one visible, expanded folder at a time, starting at the root.
+  const nextFolder = lazy
+    ? flatNodes.find(({ node, isExpanded }) => isExpanded && !folderStatus.has(node.path))?.node.path
+    : undefined;
+  useEffect(() => {
+    if (nextFolder && canLoadFolders && !listingError && !isLoading
+        && !folderRequest.current && document.visibilityState !== "hidden") {
+      void loadFolder(nextFolder);
+    }
+  }, [canLoadFolders, folderStatus, isLoading, listingError, loadFolder, nextFolder]);
+
   const rowVirtualizer = useVirtualizer({
     count: flatNodes.length,
     getScrollElement: () => listRef.current,
@@ -528,6 +588,18 @@ function WorkspaceFileTree({
     overscan: 8,
   });
   const virtualRows = rowVirtualizer.getVirtualItems();
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (isFiltered || !flatNodes.length) {
+      restoringScroll.current = true;
+      return;
+    }
+    if (!list || !restoringScroll.current) return;
+    list.scrollTop = scrollTop.current;
+    const moreRowsPending = isLoading || Boolean(nextFolder) || Boolean(folderRequest.current);
+    if (list.scrollTop === scrollTop.current || !moreRowsPending) restoringScroll.current = false;
+  }, [flatNodes.length, folderStatus, isFiltered, isLoading, nextFolder]);
 
   useEffect(() => {
     if (!isDragSelecting) {
@@ -681,6 +753,7 @@ function WorkspaceFileTree({
         <button
           type="button"
           className={`file-tree-row${isFolder ? " is-folder" : " is-file"}`}
+          aria-expanded={isFolder ? isExpanded : undefined}
           style={{ paddingLeft: `${depth * 10}px` }}
           onClick={(event) => {
             if (isFolder) {
@@ -763,6 +836,18 @@ function WorkspaceFileTree({
                   ? "No modified"
                   : "No files"}
           </div>
+          {onRetry && (
+            <button
+              type="button"
+              className="ghost icon-button file-tree-toggle"
+              onClick={refreshTree}
+              disabled={isLoading}
+              aria-label="Refresh files"
+              title="Refresh files"
+            >
+              <RefreshCw aria-hidden />
+            </button>
+          )}
           {hasFolders && !lazy ? (
             <button
               type="button"
@@ -785,7 +870,19 @@ function WorkspaceFileTree({
           onChange={(event) => setQuery(event.target.value)}
           aria-label="Filter files and folders"
           icon={<Search aria-hidden />}
-          trailing={
+          trailing={<>
+            {onShowInternalChange && (
+              <button
+                type="button"
+                className={`ghost icon-button file-tree-search-filter${showInternal ? " is-active" : ""}`}
+                onClick={() => onShowInternalChange(!showInternal)}
+                aria-pressed={showInternal}
+                aria-label="Show internal files"
+                title="Show internal files"
+              >
+                <Eye size={14} aria-hidden />
+              </button>
+            )}
             <button
               type="button"
               className={`ghost icon-button file-tree-search-filter${filterMode === "modified" ? " is-active" : ""}`}
@@ -800,19 +897,33 @@ function WorkspaceFileTree({
             >
               <GitBranch size={14} aria-hidden />
             </button>
-          }
+          </>}
         />
       }
     >
       {listingError && (
         <div role="status" className="file-tree-notice">
           <span>{listingError}</span>
-          {onRetry && <button className="ghost" type="button" onClick={onRetry}>Retry</button>}
+          {onRetry && <button className="ghost" type="button" onClick={refreshTree} disabled={isLoading}>Retry</button>}
         </div>
       )}
       <div
         className="file-tree-list"
         ref={listRef}
+        onScroll={(event) => {
+          if (isFiltered || !flatNodes.length) return;
+          const list = event.currentTarget;
+          // A partially loaded tree may clamp the offset until more rows arrive.
+          if (restoringScroll.current && list.scrollTop < scrollTop.current
+              && list.scrollTop === Math.max(0, list.scrollHeight - list.clientHeight)) return;
+          restoringScroll.current = false;
+          scrollTop.current = list.scrollTop;
+          window.clearTimeout(scrollSaveTimer.current);
+          scrollSaveTimer.current = window.setTimeout(() => {
+            scrollSaveTimer.current = undefined;
+            persistView();
+          }, 150);
+        }}
         style={{ ["--file-tree-row-height" as string]: `${FILE_TREE_ROW_HEIGHT}px` }}
       >
         {showLoading ? (
