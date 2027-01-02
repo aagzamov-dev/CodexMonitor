@@ -4,6 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import {
+  cancelAppUpdateDownload,
+  discardAppUpdateDownload,
+  downloadAppUpdate,
+  installAppUpdate,
+} from "@services/tauri";
 import type { DebugEntry } from "../../../types";
 import { useUpdater } from "./useUpdater";
 import { STORAGE_KEY_PENDING_POST_UPDATE_VERSION } from "../utils/postUpdateRelease";
@@ -24,13 +30,36 @@ vi.mock("@tauri-apps/plugin-process", () => ({
   relaunch: vi.fn(),
 }));
 
+vi.mock("@services/tauri", async () => ({
+  checkAppUpdate: (await import("@tauri-apps/plugin-updater")).check,
+  openExternalUrl: (await import("@tauri-apps/plugin-opener")).openUrl,
+  relaunchApp: (await import("@tauri-apps/plugin-process")).relaunch,
+  downloadAppUpdate: vi.fn(),
+  cancelAppUpdateDownload: vi.fn(),
+  discardAppUpdateDownload: vi.fn(),
+  installAppUpdate: vi.fn(),
+  getAppUpdateInstallBlocker: vi.fn(),
+}));
+
 const checkMock = vi.mocked(check);
 const relaunchMock = vi.mocked(relaunch);
 const fetchMock = vi.fn();
+const downloadMock = vi.mocked(downloadAppUpdate);
+const cancelMock = vi.mocked(cancelAppUpdateDownload);
+const installMock = vi.mocked(installAppUpdate);
+
+function availableUpdate(version = "1.2.3", body = "Release notes") {
+  return { rid: 42, version, body, close: vi.fn().mockResolvedValue(undefined) } as unknown as
+    NonNullable<Awaited<ReturnType<typeof check>>>;
+}
 
 describe("useUpdater", () => {
   beforeEach(() => {
+    vi.stubEnv("VITE_MANUAL_UPDATES", "false");
     vi.clearAllMocks();
+    cancelMock.mockReset();
+    installMock.mockReset();
+    downloadMock.mockResolvedValue(13);
     window.localStorage.clear();
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
@@ -42,8 +71,8 @@ describe("useUpdater", () => {
     vi.unstubAllEnvs();
   });
 
-  it("opens the fork release only on request in manual update builds", async () => {
-    vi.stubEnv("VITE_MANUAL_UPDATES", "true");
+  it.each(["true", undefined])("opens the fork release only on request for manual mode %s", async (mode) => {
+    vi.stubEnv("VITE_MANUAL_UPDATES", mode);
     vi.stubEnv("DEV", false);
     const { result } = renderHook(() => useUpdater({}));
 
@@ -65,7 +94,7 @@ describe("useUpdater", () => {
     const { result } = renderHook(() => useUpdater({ onDebug }));
 
     await act(async () => {
-      await result.current.startUpdate();
+      await result.current.checkForUpdates();
     });
 
     expect(result.current.state.stage).toBe("error");
@@ -86,7 +115,7 @@ describe("useUpdater", () => {
     const { result } = renderHook(() => useUpdater({}));
 
     await act(async () => {
-      await result.current.startUpdate();
+      await result.current.checkForUpdates({ announceNoUpdate: false });
     });
 
     expect(result.current.state.stage).toBe("idle");
@@ -110,107 +139,131 @@ describe("useUpdater", () => {
     expect(result.current.state.stage).toBe("idle");
   });
 
-  it("downloads and restarts when update is available", async () => {
-    const close = vi.fn();
-    const downloadAndInstall = vi.fn(async (onEvent) => {
-      onEvent({ event: "Started", data: { contentLength: 100 } });
-      onEvent({ event: "Progress", data: { chunkLength: 40 } });
-      onEvent({ event: "Progress", data: { chunkLength: 60 } });
-      onEvent({ event: "Finished", data: {} });
-    });
-    checkMock.mockResolvedValue({
-      version: "1.2.3",
-      downloadAndInstall,
-      close,
-    } as any);
-
+  it("downloads and defers installation until an explicit restart request", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
     const { result } = renderHook(() => useUpdater({}));
+    await act(async () => result.current.checkForUpdates());
 
-    await act(async () => {
-      await result.current.startUpdate();
-    });
+    expect(result.current.dialogOpen).toBe(true);
+    expect(result.current.state.notes).toBe("Release notes");
+    await act(async () => result.current.startUpdate());
+    expect(result.current.state.stage).toBe("ready");
+    expect(installMock).not.toHaveBeenCalled();
+    expect(relaunchMock).not.toHaveBeenCalled();
 
-    expect(result.current.state.stage).toBe("available");
-    expect(result.current.state.version).toBe("1.2.3");
+    act(() => result.current.setDialogOpen(false));
+    expect(result.current.state.stage).toBe("ready");
+    await act(async () => result.current.installAndRestart(() => "Active chat"));
+    expect(result.current.state.error).toBe("Active chat");
+    expect(installMock).not.toHaveBeenCalled();
 
-    await act(async () => {
-      await result.current.startUpdate();
-    });
-
-    await waitFor(() => expect(result.current.state.stage).toBe("restarting"));
-    expect(result.current.state.progress?.totalBytes).toBe(100);
-    expect(result.current.state.progress?.downloadedBytes).toBe(100);
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.installAndRestart(() => null));
+    expect(installMock).toHaveBeenCalledWith(42, 13);
     expect(relaunchMock).toHaveBeenCalledTimes(1);
-    expect(
-      window.localStorage.getItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION),
-    ).toBe("1.2.3");
+    expect(result.current.state.stage).toBe("restarting");
+    expect(window.localStorage.getItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION)).toBe("1.2.3");
   });
 
-  it("resets to idle and closes update on dismiss", async () => {
-    const close = vi.fn();
-    checkMock.mockResolvedValue({
-      version: "1.0.0",
-      downloadAndInstall: vi.fn(),
-      close,
-    } as any);
+  it("keeps verified bytes for a retry when installation is blocked", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
+    installMock.mockRejectedValueOnce("Disconnect paired windows");
     const { result } = renderHook(() => useUpdater({}));
+    await act(async () => result.current.checkForUpdates());
+    await act(async () => result.current.startUpdate());
+    await act(async () => result.current.installAndRestart(() => null));
 
-    await act(async () => {
-      await result.current.startUpdate();
-    });
+    expect(result.current.state).toMatchObject({ stage: "ready", error: "Disconnect paired windows" });
+    expect(relaunchMock).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION)).toBeNull();
 
-    await act(async () => {
-      await result.current.dismiss();
-    });
-
-    expect(result.current.state.stage).toBe("idle");
-    expect(close).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.installAndRestart(() => null));
+    expect(downloadMock).toHaveBeenCalledTimes(1);
+    expect(installMock).toHaveBeenNthCalledWith(2, 42, 13);
+    expect(relaunchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces download errors and keeps progress", async () => {
-    const close = vi.fn();
-    const downloadAndInstall = vi.fn(async (onEvent) => {
+  it("cancels a transfer and discards bytes when the download completes during cancellation", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
+    let finish!: (id: number) => void;
+    downloadMock.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { result } = renderHook(() => useUpdater({}));
+    await act(async () => result.current.checkForUpdates());
+
+    act(() => { void result.current.startUpdate(); });
+    expect(result.current.state.stage).toBe("downloading");
+    act(() => { void result.current.cancelDownload(); });
+    expect(result.current.state.stage).toBe("cancelling");
+    expect(cancelMock).toHaveBeenCalledWith(42);
+    await act(async () => finish(13));
+
+    expect(discardAppUpdateDownload).toHaveBeenCalledWith(13);
+    expect(result.current.state.stage).toBe("available");
+    expect(installMock).not.toHaveBeenCalled();
+  });
+
+  it("reports progress and keeps the update available after a download failure", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
+    downloadMock.mockImplementation(async (_id, onEvent) => {
       onEvent({ event: "Started", data: { contentLength: 50 } });
       onEvent({ event: "Progress", data: { chunkLength: 20 } });
       throw new Error("download failed");
     });
-    checkMock.mockResolvedValue({
-      version: "2.0.0",
-      downloadAndInstall,
-      close,
-    } as any);
-    const onDebug = vi.fn();
-    const { result } = renderHook(() => useUpdater({ onDebug }));
+    const { result } = renderHook(() => useUpdater({}));
+    await act(async () => result.current.checkForUpdates());
+    await act(async () => result.current.startUpdate());
 
-    await act(async () => {
-      await result.current.startUpdate();
+    expect(result.current.state).toMatchObject({
+      stage: "available",
+      error: "download failed",
+      progress: { downloadedBytes: 20 },
     });
+  });
 
-    await act(async () => {
-      await result.current.startUpdate();
-    });
+  it("uses the installed version’s saved notes offline without offering it again", async () => {
+    window.localStorage.setItem("codexmonitor.availableAppUpdate", JSON.stringify({
+      currentVersion: __APP_VERSION__, version: __APP_VERSION__, notes: "Offline notes",
+    }));
+    window.localStorage.setItem(STORAGE_KEY_PENDING_POST_UPDATE_VERSION, __APP_VERSION__);
+    const { result } = renderHook(() => useUpdater({ automaticChecks: false }));
+    expect(result.current.state.stage).toBe("idle");
+    expect(result.current.postUpdateNotice).toMatchObject({ stage: "ready", body: "Offline notes" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
-    await waitFor(() => expect(result.current.state.stage).toBe("error"));
-    expect(result.current.state.error).toBe("download failed");
-    expect(result.current.state.progress?.downloadedBytes).toBe(20);
-    expect(onDebug).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: expect.any(String),
-        timestamp: expect.any(Number),
-        label: "updater/error",
-        source: "error",
-        payload: "download failed",
-      } satisfies Partial<DebugEntry>),
-    );
+  it("remembers an available update after relaunch and verifies its metadata before downloading", async () => {
+    checkMock.mockResolvedValue(availableUpdate());
+    const first = renderHook(() => useUpdater({}));
+    await act(async () => first.result.current.checkForUpdates({ announceNoUpdate: false }));
+    expect(first.result.current.dialogOpen).toBe(false);
+    first.unmount();
+    const next = renderHook(() => useUpdater({}));
+    expect(next.result.current.state).toMatchObject({ stage: "available", version: "1.2.3" });
+    await act(async () => next.result.current.startUpdate());
+    expect(checkMock).toHaveBeenCalledTimes(2);
+    expect(downloadMock).toHaveBeenCalledTimes(1);
+    expect(next.result.current.state.stage).toBe("ready");
+  });
+
+  it("only checks once every 24 hours across relaunches and when left open", async () => {
+    vi.stubEnv("DEV", false);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+    checkMock.mockRejectedValue(new Error("offline"));
+    const first = renderHook(() => useUpdater({}));
+    await act(async () => {});
+    expect(checkMock).toHaveBeenCalledTimes(1);
+    first.unmount();
+    const next = renderHook(() => useUpdater({}));
+    await act(async () => vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000 - 1));
+    expect(checkMock).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(checkMock).toHaveBeenCalledTimes(2);
+    expect(next.result.current.state.stage).toBe("idle");
+    expect(downloadMock).not.toHaveBeenCalled();
   });
 
   it("does not run updater workflow when disabled", async () => {
-    checkMock.mockResolvedValue({
-      version: "9.9.9",
-      downloadAndInstall: vi.fn(),
-      close: vi.fn(),
-    } as any);
+    checkMock.mockResolvedValue(availableUpdate("9.9.9"));
     const { result } = renderHook(() => useUpdater({ enabled: false }));
 
     await act(async () => {
@@ -226,7 +279,7 @@ describe("useUpdater", () => {
     checkMock.mockResolvedValue(null);
 
     const { result } = renderHook(() =>
-      useUpdater({ autoCheckOnMount: false }),
+      useUpdater({ automaticChecks: false }),
     );
 
     expect(checkMock).not.toHaveBeenCalled();
@@ -249,7 +302,7 @@ describe("useUpdater", () => {
       status: 200,
       json: async () => ({
         tag_name: `v${__APP_VERSION__}`,
-        html_url: `https://github.com/Dimillian/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
+        html_url: `https://github.com/aagzamov-dev/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
         body: "## New\n- Added updater notes",
       }),
     } as Response);
@@ -263,7 +316,7 @@ describe("useUpdater", () => {
     expect(result.current.postUpdateNotice).toMatchObject({
       stage: "ready",
       version: __APP_VERSION__,
-      htmlUrl: `https://github.com/Dimillian/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
+      htmlUrl: `https://github.com/aagzamov-dev/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
       body: "## New\n- Added updater notes",
     });
 
@@ -292,7 +345,7 @@ describe("useUpdater", () => {
     expect(result.current.postUpdateNotice).toMatchObject({
       stage: "fallback",
       version: __APP_VERSION__,
-      htmlUrl: `https://github.com/Dimillian/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
+      htmlUrl: `https://github.com/aagzamov-dev/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
     });
     expect(onDebug).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -337,7 +390,7 @@ describe("useUpdater", () => {
         status: 200,
         json: async () => ({
           tag_name: `v${__APP_VERSION__}`,
-          html_url: `https://github.com/Dimillian/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
+          html_url: `https://github.com/aagzamov-dev/CodexMonitor/releases/tag/v${__APP_VERSION__}`,
           body: "## Notes",
         }),
       } as Response);

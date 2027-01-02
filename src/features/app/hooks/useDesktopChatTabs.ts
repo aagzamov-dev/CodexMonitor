@@ -174,16 +174,22 @@ export function useDesktopChatTabs({
     ? activeTabId && openTabs.some((tab) => openTabId(tab) === activeTabId) ? activeTabId : null
     : initialSession.activeTabId;
 
-  useEffect(() => {
+  const persistOpenTabs = useCallback(() => {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify({
         tabs: openTabs,
         activeTabId: savedActiveId,
       }));
+      return true;
     } catch {
       // Tabs still work for the current session when storage is unavailable.
+      return false;
     }
   }, [openTabs, savedActiveId, storageKey]);
+
+  useEffect(() => {
+    persistOpenTabs();
+  }, [persistOpenTabs]);
 
   const tabs: DesktopChatTab[] = [];
   if (enabled) {
@@ -259,5 +265,12 @@ export function useDesktopChatTabs({
   const restoredTab = hasLoaded
     ? tabs.find((tab) => tab.id === initialSession.activeTabId)
     : undefined;
-  return { tabs, activeTabId, restoredTab, closeTab, convertDraft };
+  return {
+    persistOpenTabs,
+    tabs,
+    activeTabId,
+    restoredTab,
+    closeTab,
+    convertDraft,
+  };
 }

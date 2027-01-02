@@ -3,7 +3,10 @@ import { pairedPrefix } from "./pairedStorage";
 import { pairedHost } from "./pairedHost";
 import { createPairedAdapter } from "./pairedAdapter";
 import { pairedGit } from "./pairedGit";
-import { invoke as nativeInvoke } from "@tauri-apps/api/core";
+import { Channel, Resource, invoke as nativeInvoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Options as NotificationOptions } from "@tauri-apps/plugin-notification";
 import type {
@@ -1228,6 +1231,31 @@ export type AppBuildType = "debug" | "release";
 
 export async function getAppBuildType(): Promise<AppBuildType> {
   return invoke<AppBuildType>("app_build_type");
+}
+
+export const checkAppUpdate = check;
+export const relaunchApp = relaunch;
+export const openExternalUrl = openUrl;
+
+export function downloadAppUpdate(updateId: number, onProgress: (event: DownloadEvent) => void) {
+  const onEvent = new Channel<DownloadEvent>(onProgress);
+  return nativeInvoke<number>("download_update", { updateId, onEvent });
+}
+
+export function cancelAppUpdateDownload(updateId: number) {
+  return nativeInvoke<void>("cancel_update_download", { updateId });
+}
+
+export function discardAppUpdateDownload(bytesId: number) {
+  return new Resource(bytesId).close();
+}
+
+export function getAppUpdateInstallBlocker() {
+  return nativeInvoke<string | null>("get_update_install_blocker");
+}
+
+export function installAppUpdate(updateId: number, bytesId: number) {
+  return nativeInvoke<void>("install_update", { updateId, bytesId });
 }
 
 export async function sendNotification(

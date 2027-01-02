@@ -39,6 +39,8 @@ mod terminal;
 mod terminal;
 mod tray;
 mod types;
+#[cfg(desktop)]
+mod updates;
 mod utils;
 mod window;
 mod workspaces;
@@ -103,6 +105,7 @@ pub fn run_since(started: std::time::SystemTime) {
     let builder = tauri::Builder::default()
         .manage(menu::MenuItemRegistry::<tauri::Wry>::default())
         .manage(tray::TrayState::default())
+        .manage(updates::Downloads::default())
         .on_menu_event(menu::handle_menu_event)
         .enable_macos_default_menu(false)
         .menu(menu::build_menu);
@@ -195,6 +198,14 @@ pub fn run_since(started: std::time::SystemTime) {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(desktop)]
+            updates::get_update_install_blocker,
+            #[cfg(desktop)]
+            updates::download_update,
+            #[cfg(desktop)]
+            updates::cancel_update_download,
+            #[cfg(desktop)]
+            updates::install_update,
             remote_backend::probe_remote_workspaces,
             paired::profile::paired_scope,
             paired::paired_is_authorized,

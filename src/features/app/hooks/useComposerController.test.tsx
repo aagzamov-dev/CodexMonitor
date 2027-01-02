@@ -73,6 +73,25 @@ it("keeps existing thread edits out of app renders and flushes the latest drafts
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "last", two: "second" });
 });
 
+it("flushes a pending draft before restart and reports a storage failure", () => {
+  const { result, unmount } = setup(null, "one");
+  act(() => result.current.handleDraftChange("Unsaved message"));
+  const key = "codexmonitor.tabText";
+  expect(localStorage.getItem(key)).toBeNull();
+
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    expect(result.current.saveDraftsForRestart()).toBe(false);
+    expect(result.current.saveDraftsForRestart()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ one: "Unsaved message" });
+  } finally {
+    setItem.mockRestore();
+    unmount();
+  }
+});
+
 it("saves during sustained typing without publishing thread edits", () => {
   vi.useFakeTimers();
   const { result, unmount } = setup(null, "one");

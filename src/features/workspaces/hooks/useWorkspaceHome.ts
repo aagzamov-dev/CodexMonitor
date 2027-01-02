@@ -642,6 +642,8 @@ export function useWorkspaceHome({
   ]);
 
   return {
+    hasUnsavedDrafts: Object.values(state.draftsByWorkspace).some(Boolean),
+    hasSubmittingRun: Object.values(state.submittingByWorkspace).some(Boolean),
     runs,
     draft,
     runMode,

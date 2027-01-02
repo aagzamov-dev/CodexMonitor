@@ -6,7 +6,9 @@ import { paired } from "@services/tauri";
 import { pairedHost } from "@services/pairedHost";
 import { subscribePaired } from "@services/events";
 import { pairedPrefix } from "@services/pairedStorage";
-import { isMacPlatform } from "@utils/platformPaths";
+import { isMacPlatform, isMobilePlatform } from "@utils/platformPaths";
+import { UpdaterContext } from "@/features/update/hooks/UpdaterContext";
+import { useUpdater } from "@/features/update/hooks/useUpdater";
 import { accountChanged, PairedScope, usePairedScope } from "../hooks/usePairedScope";
 import { PairDialog } from "./PairedRemote";
 import MainApp from "./MainApp";
@@ -25,6 +27,10 @@ export default function MachineSession() {
   const showPairing = useCallback(() => setPairing(true), []);
   const { scope, failed } = usePairedScope(isMacPlatform());
   const settings = useAppSettingsController();
+  const updater = useUpdater({
+    enabled: !pairedHost && !isMobilePlatform(),
+    automaticChecks: !settings.appSettingsLoading && settings.appSettings.automaticAppUpdateChecksEnabled,
+  });
   const id = machineId(settings.appSettings);
   const guard = useMemo(() => ({ active: true, id }), [id]);
   const save = settings.queueSaveSettings;
@@ -57,7 +63,9 @@ export default function MachineSession() {
       <MachinePrefix.Provider value={pairedHost ? pairedPrefix(pairedHost.scope, pairedHost.environmentId) : storagePrefix(id)}>
         <PairedScope.Provider value={scope}>
           <ShowPairDialog.Provider value={showPairing}>
-            <MainApp startupMs={startup.current} settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
+            <UpdaterContext.Provider value={updater}>
+              <MainApp startupMs={startup.current} settings={{ ...settings, queueSaveSettings }} onSwitchMachine={switchMachine} />
+            </UpdaterContext.Provider>
           </ShowPairDialog.Provider>
         </PairedScope.Provider>
         {pairedHost && declined && <div role="alert" className="pair-status">

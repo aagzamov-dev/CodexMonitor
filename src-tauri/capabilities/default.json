@@ -12,7 +12,7 @@
         "opener:default",
         "dialog:default",
         "process:default",
-        "updater:default",
+        "updater:allow-check",
         "window-state:default",
         "liquid-glass:default",
         "notification:default",

@@ -1,0 +1,122 @@
+.sidebar-bottom-rail > button.sidebar-update-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #262626;
+}
+
+.sidebar-bottom-rail > button.sidebar-update-button:is(:hover, :focus-visible) {
+  background: #e7e7e7;
+}
+
+.sidebar-bottom-rail > button.sidebar-update-button:focus-visible {
+  outline: 2px solid var(--ds-modal-focus-ring);
+  outline-offset: 2px;
+}
+
+.sidebar-bottom-rail > button.sidebar-update-button--downloading {
+  background: transparent;
+  color: var(--text-strong);
+}
+
+.sidebar-bottom-rail > button.sidebar-update-button--downloading:is(:hover, :focus-visible) {
+  background: var(--surface-control-hover);
+}
+
+.sidebar-update-ring {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+}
+
+.sidebar-update-track {
+  opacity: 0.25;
+}
+
+.sidebar-update-arc {
+  stroke-linecap: round;
+}
+
+@keyframes update-ring-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-update-arc--indeterminate {
+    transform-origin: center;
+    animation: update-ring-spin 1.1s linear infinite;
+  }
+}
+
+.update-dialog-overlay {
+  z-index: calc(var(--ds-layer-modal, 40) + 1);
+}
+
+.update-dialog {
+  width: min(480px, calc(100vw - 32px));
+  border-radius: 16px;
+  padding: 24px;
+}
+
+.update-dialog-content {
+  display: grid;
+  gap: 16px;
+}
+
+.update-dialog-content h2,
+.update-dialog-content h3 {
+  margin: 0;
+}
+
+.update-dialog-content h2:focus {
+  outline: none;
+}
+
+.update-dialog-content header .ds-modal-subtitle {
+  margin-top: 4px;
+}
+
+.update-dialog-release {
+  max-height: min(280px, 40vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.update-dialog-release h3 {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.update-dialog-release p,
+.update-dialog-release ul,
+.update-dialog-release ol {
+  margin: 8px 0;
+}
+
+.update-dialog-release a {
+  color: var(--ds-text-strong);
+  text-decoration: underline;
+}
+
+.update-dialog-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-dialog-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 8px;
+}

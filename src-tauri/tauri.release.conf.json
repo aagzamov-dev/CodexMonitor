@@ -2,10 +2,5 @@
   "identifier": "dev.aagzamov.codexmonitor",
   "bundle": {
     "createUpdaterArtifacts": false
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": []
-    }
   }
 }

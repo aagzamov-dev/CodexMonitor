@@ -130,16 +130,31 @@ when starting another run. This changes only the build host. The DMG still targe
 | Windows x64 | NSIS EXE | Unsigned. Windows may display a trust warning. |
 
 These builds use `dev.aagzamov.codexmonitor` for app settings, separate from Preview.
-Install the Codex CLI for local sessions. **Check for Updates** opens this fork's GitHub
-releases page for manual updates. Keep the same certificate between macOS releases so
-macOS can recognize the app across updates. The first launch after switching to this
-certificate may ask for folder access again.
+Install the Codex CLI for local sessions. Versions through 0.7.71 need one manual
+upgrade to an updater-enabled build. Starting with 0.7.72, the main desktop window
+checks the latest stable GitHub release on first launch and every 24 hours while
+visible. **Settings → About** includes the automatic check toggle and a manual check.
+Preview uses the manual GitHub link.
 
-To prepare a release, set a new matching version in the app manifests and lockfiles,
-then run the workflow on `main` with the draft option checked. The macOS job on `main`
-requires Actions secrets `MACOS_CERTIFICATE_P12` (the base64-encoded, password-protected
-PKCS#12 identity named `Codex Monitor Local Signing`) and `MACOS_CERTIFICATE_PASSWORD`
-(its export password). Manual runs on other branches produce ad-hoc signed Mac test builds.
+Open the sidebar download button to review the version and release notes. Choose
+**Download** to fetch and verify the update. You can hide the dialog or cancel the
+transfer. Finish active work, close terminals and disconnect paired windows before
+choosing **Install and restart**. The verified download stays in memory until restart
+or quit. Keep the same macOS signing certificate between updates to retain folder
+permissions. macOS may ask again when the certificate changes.
+
+To prepare a release, set a matching version in the app manifests and lockfiles,
+update `release-notes.md`, then run the workflow on `main` with the draft option checked.
+The macOS job requires Actions secrets `MACOS_CERTIFICATE_P12` (the base64-encoded,
+password-protected PKCS#12 identity named `Codex Monitor Local Signing`) and
+`MACOS_CERTIFICATE_PASSWORD`. The packaging job uses `TAURI_SIGNING_PRIVATE_KEY`
+and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the final Mac app archive, Windows
+installer and Linux AppImage. Back up that key separately. Its public counterpart
+is embedded in the app. Replacing it without a migration breaks installed clients.
+
+Keep `latest.json` and its versioned assets together. The updater reads the latest
+published stable release, so drafts and test artifacts stay out of the feed.
+Manual runs on other branches produce ad-hoc signed Mac test builds without a feed.
 Only the draft job has release write access. Review the files and notes on GitHub before
 publishing manually.
 

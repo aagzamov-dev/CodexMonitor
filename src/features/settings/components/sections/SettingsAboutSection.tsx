@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { AppSettings } from "@/types";
 import {
   getAppBuildType,
-  isMobileRuntime,
   type AppBuildType,
 } from "@services/tauri";
-import { useUpdater } from "@/features/update/hooks/useUpdater";
+import { UpdaterContext } from "@/features/update/hooks/UpdaterContext";
+import { pairedHost } from "@services/pairedHost";
 import {
   SettingsSection,
   SettingsToggleRow,
@@ -17,30 +17,16 @@ type SettingsAboutSectionProps = {
   onToggleAutomaticAppUpdateChecks?: () => void;
 };
 
-function formatBytes(value: number) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "0 B";
-  }
-  const units = ["B", "KB", "MB", "GB"];
-  let size = value;
-  let unitIndex = 0;
-  while (size >= 1024 && unitIndex < units.length - 1) {
-    size /= 1024;
-    unitIndex += 1;
-  }
-  return `${size.toFixed(size >= 10 ? 0 : 1)} ${units[unitIndex]}`;
-}
-
 export function SettingsAboutSection({
   appSettings,
   onToggleAutomaticAppUpdateChecks,
 }: SettingsAboutSectionProps) {
   const [appBuildType, setAppBuildType] = useState<AppBuildType | "unknown">("unknown");
-  const [updaterEnabled, setUpdaterEnabled] = useState(false);
-  const { state: updaterState, checkForUpdates, startUpdate } = useUpdater({
-    enabled: updaterEnabled,
-    autoCheckOnMount: false,
-  });
+  const updater = useContext(UpdaterContext);
+  const state = updater?.state;
+  const enabled = Boolean(updater?.enabled);
+  const manualOnly = import.meta.env.VITE_MANUAL_UPDATES !== "false";
+  const checking = state?.stage === "checking";
 
   useEffect(() => {
     let active = true;
@@ -57,27 +43,6 @@ export function SettingsAboutSection({
       }
     };
     void loadBuildType();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const detectRuntime = async () => {
-      try {
-        const mobileRuntime = await isMobileRuntime();
-        if (active) {
-          setUpdaterEnabled(!mobileRuntime);
-        }
-      } catch {
-        if (active) {
-          // In non-Tauri previews we still want local desktop-like behavior.
-          setUpdaterEnabled(true);
-        }
-      }
-    };
-    void detectRuntime();
     return () => {
       active = false;
     };
@@ -112,9 +77,11 @@ export function SettingsAboutSection({
         <div className="settings-label">App Updates</div>
         <SettingsToggleRow
           title="Automatically check for app updates"
-          subtitle="When enabled, CodexMonitor checks for new app versions on launch."
+          subtitle="Checks on first launch and daily while the app is open."
         >
           <SettingsToggleSwitch
+            aria-label="Automatically check for app updates"
+            disabled={updater !== null && (!enabled || manualOnly)}
             pressed={appSettings.automaticAppUpdateChecksEnabled}
             onClick={() => {
               onToggleAutomaticAppUpdateChecks?.();
@@ -124,67 +91,33 @@ export function SettingsAboutSection({
         <div className="settings-help">
           Currently running version <code>{__APP_VERSION__}</code>
         </div>
-        {!updaterEnabled && (
+        {!enabled && (
           <div className="settings-help">
-            Updates are unavailable in this runtime.
+            {pairedHost ? "Manage app updates from the main window." : "Updates are unavailable in this runtime."}
           </div>
         )}
-
-        {updaterState.stage === "error" && (
-          <div className="settings-help ds-text-danger">
-            Update failed: {updaterState.error}
-          </div>
+        {manualOnly && enabled && (
+          <div className="settings-help">This build opens GitHub to check for releases.</div>
         )}
-
-        {updaterState.stage === "downloading" ||
-        updaterState.stage === "installing" ||
-        updaterState.stage === "restarting" ? (
-          <div className="settings-help">
-            {updaterState.stage === "downloading" ? (
-              <>
-                Downloading update...{" "}
-                {updaterState.progress?.totalBytes
-                  ? `${Math.round((updaterState.progress.downloadedBytes / updaterState.progress.totalBytes) * 100)}%`
-                  : formatBytes(updaterState.progress?.downloadedBytes ?? 0)}
-              </>
-            ) : updaterState.stage === "installing" ? (
-              "Installing update..."
-            ) : (
-              "Restarting..."
-            )}
-          </div>
-        ) : updaterState.stage === "available" ? (
-          <div className="settings-help">
-            Version <code>{updaterState.version}</code> is available.
-          </div>
-        ) : updaterState.stage === "latest" ? (
-          <div className="settings-help">You are on the latest version.</div>
-        ) : null}
-
+        {state?.stage === "error" && (
+          <div className="settings-help ds-text-danger" role="status">{state.error}</div>
+        )}
+        {state?.stage === "latest" && (
+          <div className="settings-help" role="status">You’re up to date.</div>
+        )}
+        {state?.version && <div className="settings-help">Update available: <code>v{state.version}</code></div>}
         <div className="settings-controls">
-          {updaterState.stage === "available" ? (
-            <button
-              type="button"
-              className="primary"
-              disabled={!updaterEnabled}
-              onClick={() => void startUpdate()}
-            >
-              Download & Install
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="ghost"
-              disabled={
-                !updaterEnabled ||
-                updaterState.stage === "checking" ||
-                updaterState.stage === "downloading" ||
-                updaterState.stage === "installing" ||
-                updaterState.stage === "restarting"
-              }
-              onClick={() => void checkForUpdates({ announceNoUpdate: true })}
-            >
-              {updaterState.stage === "checking" ? "Checking..." : "Check for updates"}
+          <button
+            type="button"
+            className="ghost"
+            disabled={!enabled || checking || Boolean(state?.version && state.stage !== "available")}
+            onClick={() => void updater?.checkForUpdates()}
+          >
+            {checking ? "Checking…" : "Check for updates"}
+          </button>
+          {state?.version && (
+            <button type="button" className="primary" onClick={() => updater?.setDialogOpen(true)}>
+              View update
             </button>
           )}
         </div>

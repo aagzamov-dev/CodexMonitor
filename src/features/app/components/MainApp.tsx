@@ -97,6 +97,8 @@ import { normalizeCodexArgsInput } from "@/utils/codexArgsInput";
 import { subscribeTrayOpenThread } from "@services/events";
 import { pairedHost } from "@services/pairedHost";
 
+import { UpdateDialog } from "@/features/update/components/UpdateDialog";
+
 const SettingsView = lazy(() =>
   import("@settings/components/SettingsView").then((module) => ({
     default: module.SettingsView,
@@ -207,7 +209,6 @@ export default function MainApp({
     queueSaveSettings,
     refreshWorkspaces,
   });
-  const updaterEnabled = !isMobileRuntime;
 
   const workspacesById = useMemo(
     () => new Map(workspaces.map((workspace) => [workspace.id, workspace])),
@@ -583,17 +584,10 @@ export default function MainApp({
       reconnectLive,
     });
   const {
-    updaterState,
-    startUpdate,
-    dismissUpdate,
-    postUpdateNotice,
-    dismissPostUpdateNotice,
+    updater,
     handleTestNotificationSound,
     handleTestSystemNotification,
   } = useUpdaterController({
-    enabled: updaterEnabled,
-    autoCheckOnMount:
-      !appSettingsLoading && appSettings.automaticAppUpdateChecksEnabled,
     notificationSoundsEnabled: appSettings.notificationSoundsEnabled,
     systemNotificationsEnabled: appSettings.systemNotificationsEnabled,
     subagentSystemNotificationsEnabled:
@@ -2126,11 +2120,10 @@ export default function MainApp({
     showMobilePollingFetchStatus,
     appModalsAboutOpen:
       appModalsProps.settingsOpen && appModalsProps.settingsSection === 'about',
-    updaterState,
-    startUpdate,
-    dismissUpdate,
-    postUpdateNotice,
-    dismissPostUpdateNotice,
+    updaterState: updater?.state ?? { stage: "idle" },
+    dismissUpdate: updater?.dismissStatus,
+    postUpdateNotice: updater?.postUpdateNotice,
+    dismissPostUpdateNotice: updater?.dismissPostUpdateNotice,
     errorToasts,
     dismissErrorToast,
     showDebugButton,
@@ -2245,10 +2238,37 @@ export default function MainApp({
     },
   });
 
+  const updateRestartBlocker =
+    startingDraftThreadWorkspaceId ||
+    pendingDrafts.size > 0 ||
+    composerWorkspaceState.workspaceHomeState.hasSubmittingRun ||
+    approvals.length > 0 ||
+    userInputRequests.length > 0 ||
+    Object.values(threadStatusById).some((status) => status.isProcessing || status.isReviewing) ||
+    Object.values(activeTurnIdByThread).some(Boolean)
+      ? "Finish active chats before restarting."
+      : composerWorkspaceState.hasQueuedMessages
+        ? "Send or edit queued messages before restarting."
+        : composerWorkspaceState.workspaceHomeState.hasUnsavedDrafts
+          ? "Finish or clear your workspace run drafts before restarting."
+          : null;
+
   return (
     <ChatPreferencesContext.Provider value={chatSettings}>
       <ActiveChatsContext.Provider value={{ ids: new Set(activeChats.items.map(item => item.id)), remove: activeChats.remove }}>
         <MainAppShell {...mainAppShellProps}>
+          {updater?.dialogOpen && updater.state.version && (
+            <UpdateDialog
+              updater={updater}
+              restartBlocker={updateRestartBlocker}
+              prepareRestart={() => {
+                if (updateRestartBlocker) return updateRestartBlocker;
+                return composerWorkspaceState.saveDraftsForRestart() && desktopChatTabs.persistOpenTabs()
+                  ? null
+                  : "Your drafts could not be saved.";
+              }}
+            />
+          )}
           {!isCompact && (
             <>
               {!preferences.showTabs && tabStrip}

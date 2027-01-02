@@ -26,15 +26,12 @@ jobs:
         include:
           - os: ${{ inputs.intel_runner && 'macos-15-intel' || 'macos-latest' }}
             target: macos-arm64
-            file: macos-arm64.dmg
           - os: ubuntu-24.04
             target: cachyos-x86_64
-            file: cachyos-x86_64.AppImage
           - os: windows-2025
             target: windows-x64
-            file: windows-x64.exe
     env:
-      VITE_MANUAL_UPDATES: "true"
+      VITE_MANUAL_UPDATES: "false"
       MONITOR_RELEASE_IDENTIFIER: dev.aagzamov.codexmonitor
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -177,6 +174,7 @@ jobs:
           fi
           mkdir dmg-root
           ditto "$app" "dmg-root/Codex Monitor.app"
+          COPYFILE_DISABLE=1 tar -czf installers/macos-arm64.app.tar.gz -C dmg-root "Codex Monitor.app"
           ln -s /Applications dmg-root/Applications
           hdiutil create -volname "Codex Monitor" -srcfolder dmg-root -format UDZO installers/macos-arm64.dmg
           hdiutil verify installers/macos-arm64.dmg
@@ -206,7 +204,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-${{ matrix.target }}
-          path: installers/${{ matrix.file }}
+          path: installers/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -225,18 +223,33 @@ jobs:
           pattern: installer-*
           path: installers
           merge-multiple: true
-      - name: Validate and checksum installers
+      - name: Stage installers and update packages
         run: |
           set -euo pipefail
           version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir packages
-          for file in macos-arm64.dmg cachyos-x86_64.AppImage windows-x64.exe; do
+          for file in macos-arm64.dmg macos-arm64.app.tar.gz cachyos-x86_64.AppImage windows-x64.exe; do
             test -s "installers/$file"
             mv "installers/$file" "packages/CodexMonitor-$version-$file"
           done
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.1.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          node-version: 22
+      - if: github.ref == 'refs/heads/main'
+        run: npm ci --ignore-scripts
+      - name: Sign final update packages and generate the stable feed
+        if: github.ref == 'refs/heads/main'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/update-manifest.mjs
+      - name: Checksum release assets
+        run: |
+          set -euo pipefail
           cd packages
-          sha256sum CodexMonitor-* > SHA256SUMS
+          sha256sum * > SHA256SUMS
           sha256sum --check SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -269,5 +282,5 @@ jobs:
           version="${BASH_REMATCH[1]}"
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --draft --title "Codex Monitor $version" --generate-notes \
-            --notes "Manual updates. macOS is signed with the Codex Monitor Local Signing certificate and unnotarized. Windows is unsigned. On CachyOS, mark the AppImage executable before running." \
-            CodexMonitor-* SHA256SUMS
+            --notes "In-app updates are available from version 0.7.72. macOS is signed with the Codex Monitor Local Signing certificate and unnotarized. Windows is unsigned. On CachyOS, mark the AppImage executable before running." \
+            CodexMonitor-* latest.json SHA256SUMS

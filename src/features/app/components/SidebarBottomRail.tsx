@@ -1,3 +1,4 @@
+import { UpdateButton } from "@/features/update/components/UpdateButton";
 import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import { useState } from "react";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
@@ -92,12 +93,13 @@ export function SidebarBottomRail(props: SidebarBottomRailProps) {
       <span className="profile-avatar">{name === "Account" ? <User size={14} /> : initials}</span>
       <span className="profile-name">{name}</span><ChevronUp size={13} />
     </button>
+    <UpdateButton />
     <button type="button" className="quota-trigger" aria-expanded={usage && menu.isOpen}
       aria-label={percent === null ? "Usage unavailable" : `Usage remaining, ${percent}% left`}
       onMouseEnter={() => { if (!menu.isOpen) openUsage(); }}
       onMouseLeave={() => { if (usage) menu.close(); }}
       onFocus={openUsage} onBlur={() => { if (usage) menu.close(); }} onClick={openUsage}>
-      <Ring percent={percent} />{percent === null ? "—" : `${percent}% left`}
+      {percent === null ? "—" : `${percent}%`}
     </button>
     {menu.isOpen && (usage ? (
       <PopoverSurface className="rail-popup rail-usage" role="tooltip">

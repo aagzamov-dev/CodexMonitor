@@ -480,6 +480,8 @@ describe("Sidebar", () => {
     );
 
     const remaining = screen.getByRole("button", { name: /38% left/ });
+    expect(remaining.textContent).toBe("38%");
+    expect(remaining.querySelector("svg")).toBeNull();
     fireEvent.mouseEnter(remaining);
     expect(screen.getByText(/Resets .*:/)).toBeTruthy();
     const creditsLabel = screen.getByText(/^Available credits:/);

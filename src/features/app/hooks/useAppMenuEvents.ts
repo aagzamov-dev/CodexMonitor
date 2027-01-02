@@ -1,4 +1,5 @@
-import type { MutableRefObject } from "react";
+import { useContext, type MutableRefObject } from "react";
+import { UpdaterContext } from "@/features/update/hooks/UpdaterContext";
 import { useTauriEvent } from "./useTauriEvent";
 import {
   subscribeMenuAddWorkspace,
@@ -59,62 +60,64 @@ export function useAppMenuEvents({
   onExpandRightPanel,
   onCollapseRightPanel,
 }: Params) {
+  const updater = useContext(UpdaterContext);
+  const eventOptions = { enabled: !updater?.dialogOpen };
   useTauriEvent(subscribeMenuNewAgent, () => {
     const workspace = activeWorkspaceRef.current;
     if (workspace) {
       onAddAgent(workspace);
     }
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuNewWorktreeAgent, () => {
     const workspace = baseWorkspaceRef.current;
     if (workspace) {
       onAddWorktreeAgent(workspace);
     }
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuNewCloneAgent, () => {
     const workspace = baseWorkspaceRef.current;
     if (workspace) {
       onAddCloneAgent(workspace);
     }
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuAddWorkspace, () => {
     onAddWorkspace();
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuAddWorkspaceFromUrl, () => {
     onAddWorkspaceFromUrl();
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuOpenSettings, () => {
     onOpenSettings();
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuNextAgent, () => {
     onCycleAgent("next");
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuPrevAgent, () => {
     onCycleAgent("prev");
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuNextWorkspace, () => {
     onCycleWorkspace("next");
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuPrevWorkspace, () => {
     onCycleWorkspace("prev");
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuToggleDebugPanel, () => {
     onToggleDebug();
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuToggleTerminal, () => {
     onToggleTerminal();
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuToggleProjectsSidebar, () => {
     if (sidebarCollapsed) {
@@ -122,7 +125,7 @@ export function useAppMenuEvents({
     } else {
       onCollapseSidebar();
     }
-  });
+  }, eventOptions);
 
   useTauriEvent(subscribeMenuToggleGitSidebar, () => {
     if (rightPanelCollapsed) {
@@ -130,5 +133,5 @@ export function useAppMenuEvents({
     } else {
       onCollapseRightPanel();
     }
-  });
+  }, eventOptions);
 }

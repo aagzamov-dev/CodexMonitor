@@ -56,8 +56,10 @@ export function useTabDrafts<T extends string | unknown[]>(
       if (key === "codexmonitor.tabText" && prefix.startsWith("codexmonitor.paired.")) {
         localStorage.removeItem(prefix + "drafts");
       }
+      return true;
     } catch {
       // Keep editing in memory when storage is full or disabled.
+      return false;
     }
   }, [storageKey, key, prefix]);
 
@@ -101,5 +103,5 @@ export function useTabDrafts<T extends string | unknown[]>(
       persist();
     }
   }, [key, persist]);
-  return [drafts.current, setDrafts] as const;
+  return [drafts.current, setDrafts, persist] as const;
 }

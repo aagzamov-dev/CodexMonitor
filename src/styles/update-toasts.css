@@ -32,43 +32,8 @@
   margin-bottom: 10px;
 }
 
-.update-toast-progress {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.update-toast-progress-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--surface-card-muted);
-  overflow: hidden;
-}
-
-.update-toast-progress-fill {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #4fb8ff, #3be082);
-}
-
-.update-toast-progress-meta {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 .update-toast-error {
   margin-bottom: 10px;
-}
-
-.update-toast-inline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.update-toast-body-inline {
-  margin-bottom: 0;
 }
 
 .update-toast-notes {

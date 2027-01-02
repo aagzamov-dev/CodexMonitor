@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { check } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
-import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
+import {
+  cancelAppUpdateDownload,
+  checkAppUpdate,
+  discardAppUpdateDownload,
+  downloadAppUpdate,
+  getAppUpdateInstallBlocker,
+  installAppUpdate,
+  openExternalUrl,
+  relaunchApp,
+} from "@services/tauri";
 import type { DebugEntry } from "../../../types";
 import {
   buildReleaseTagUrl,
+  LATEST_RELEASE_URL,
   clearPendingPostUpdateVersion,
   fetchReleaseNotesForVersion,
   loadPendingPostUpdateVersion,
@@ -19,6 +26,9 @@ type UpdateStage =
   | "checking"
   | "available"
   | "downloading"
+  | "cancelling"
+  | "ready"
+  | "restart-required"
   | "installing"
   | "restarting"
   | "latest"
@@ -32,6 +42,7 @@ type UpdateProgress = {
 export type UpdateState = {
   stage: UpdateStage;
   version?: string;
+  notes?: string;
   progress?: UpdateProgress;
   error?: string;
 };
@@ -58,24 +69,104 @@ export type PostUpdateNoticeState = PostUpdateNotice | null;
 
 type UseUpdaterOptions = {
   enabled?: boolean;
-  autoCheckOnMount?: boolean;
+  automaticChecks?: boolean;
   onDebug?: (entry: DebugEntry) => void;
 };
 
+const DAILY_CHECK_MS = 24 * 60 * 60 * 1000;
+const UPDATE_CHECK_RETRY_MS = 60 * 1000;
+const LAST_CHECK_KEY = "codexmonitor.lastAppUpdateCheck";
+const AVAILABLE_UPDATE_KEY = "codexmonitor.availableAppUpdate";
+
+function readCachedUpdate() {
+  try {
+    const raw = window.localStorage.getItem(AVAILABLE_UPDATE_KEY);
+    if (!raw) return null;
+    const update = JSON.parse(raw) as { currentVersion?: unknown; version?: unknown; notes?: unknown } | null;
+    if (typeof update?.version !== "string") return null;
+    return {
+      currentVersion: update.currentVersion,
+      version: normalizeReleaseVersion(update.version),
+      notes: typeof update.notes === "string" ? update.notes : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readAvailableUpdate(enabled: boolean): UpdateState {
+  if (!enabled || import.meta.env.VITE_MANUAL_UPDATES !== "false") return { stage: "idle" };
+  const cached = readCachedUpdate();
+  if (cached?.currentVersion === __APP_VERSION__ && cached.version !== __APP_VERSION__) {
+    return { stage: "available", version: cached.version, notes: cached.notes };
+  }
+  return { stage: "idle" };
+}
+
+function cacheAvailableUpdate(update: Awaited<ReturnType<typeof checkAppUpdate>>) {
+  try {
+    if (update) {
+      window.localStorage.setItem(AVAILABLE_UPDATE_KEY, JSON.stringify({
+        currentVersion: __APP_VERSION__,
+        version: update.version,
+        notes: update.body,
+      }));
+    } else {
+      window.localStorage.removeItem(AVAILABLE_UPDATE_KEY);
+    }
+  } catch {
+    // The checked release is still available for the current session.
+  }
+}
+
+function readLastCheck(): number {
+  try {
+    return Number(window.localStorage.getItem(LAST_CHECK_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function recordCheck(value: number) {
+  try {
+    window.localStorage.setItem(LAST_CHECK_KEY, String(value));
+  } catch {
+    // The in-memory timestamp still prevents repeat checks during this session.
+  }
+}
+
 export function useUpdater({
   enabled = true,
-  autoCheckOnMount = true,
+  automaticChecks = true,
   onDebug,
 }: UseUpdaterOptions) {
-  const [state, setState] = useState<UpdateState>({ stage: "idle" });
-  const [postUpdateNotice, setPostUpdateNotice] = useState<PostUpdateNoticeState>(
-    null,
-  );
-  const updateRef = useRef<Update | null>(null);
-  const hasAttemptedAutoCheckRef = useRef(false);
+  const [state, setState] = useState<UpdateState>(() => readAvailableUpdate(enabled));
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [postUpdateNotice, setPostUpdateNotice] = useState<PostUpdateNoticeState>(null);
+  const current = useRef(state);
+  const updateRef = useRef<Awaited<ReturnType<typeof checkAppUpdate>>>(null);
+  const bytesIdRef = useRef<number | null>(null);
+  const downloadRef = useRef<Promise<number> | null>(null);
+  const lastCheck = useRef(0);
   const postUpdateFetchGenerationRef = useRef(0);
   const latestTimeoutRef = useRef<number | null>(null);
-  const latestToastDurationMs = 2000;
+
+  const publish = useCallback((next: UpdateState) => {
+    current.current = next;
+    setState(next);
+  }, []);
+
+  const reportError = useCallback((error: unknown) => {
+    const errorText = error instanceof Error ? error.message : String(error);
+    onDebug?.({
+      id: `${Date.now()}-client-updater-error`,
+      timestamp: Date.now(),
+      source: "error",
+      label: "updater/error",
+      payload: errorText,
+    });
+    return errorText;
+  }, [onDebug]);
 
   const clearLatestTimeout = useCallback(() => {
     if (latestTimeoutRef.current !== null) {
@@ -84,154 +175,188 @@ export function useUpdater({
     }
   }, []);
 
-  const resetToIdle = useCallback(async () => {
-    clearLatestTimeout();
-    const update = updateRef.current;
-    updateRef.current = null;
-    setState({ stage: "idle" });
-    await update?.close();
-  }, [clearLatestTimeout]);
+  const dismissStatus = useCallback(() => {
+    if (current.current.stage === "latest" || current.current.stage === "error") {
+      clearLatestTimeout();
+      publish({ stage: "idle" });
+    }
+  }, [clearLatestTimeout, publish]);
 
-  const checkForUpdates = useCallback(async (options?: { announceNoUpdate?: boolean }) => {
-    if (!enabled) {
+  const checkForUpdates = useCallback(async ({ announceNoUpdate = true } = {}) => {
+    const previous = current.current;
+    if (!enabled || !["idle", "available", "latest", "error"].includes(previous.stage)) {
       return;
     }
-    let update: Awaited<ReturnType<typeof check>> | null = null;
+
+    clearLatestTimeout();
+    publish({ ...previous, stage: "checking", error: undefined });
     try {
-      if (import.meta.env.VITE_MANUAL_UPDATES === "true") {
-        await openUrl("https://github.com/aagzamov-dev/CodexMonitor/releases/latest");
-        setState({ stage: "idle" });
-        return;
-      }
-      clearLatestTimeout();
-      setState({ stage: "checking" });
-      update = await check();
-      if (!update) {
-        if (options?.announceNoUpdate) {
-          setState({ stage: "latest" });
-          latestTimeoutRef.current = window.setTimeout(() => {
-            latestTimeoutRef.current = null;
-            setState({ stage: "idle" });
-          }, latestToastDurationMs);
-        } else {
-          setState({ stage: "idle" });
-        }
+      if (import.meta.env.VITE_MANUAL_UPDATES !== "false") {
+        if (announceNoUpdate) await openExternalUrl(LATEST_RELEASE_URL);
+        publish({ stage: "idle" });
         return;
       }
 
+      lastCheck.current = Date.now();
+      recordCheck(lastCheck.current);
+      const update = await checkAppUpdate({ timeout: 15000 });
+      const previousUpdate = updateRef.current;
       updateRef.current = update;
-      setState({
-        stage: "available",
-        version: update.version,
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : JSON.stringify(error);
-      onDebug?.({
-        id: `${Date.now()}-client-updater-error`,
-        timestamp: Date.now(),
-        source: "error",
-        label: "updater/error",
-        payload: message,
-      });
-      setState({ stage: "error", error: message });
-    } finally {
-      if (!updateRef.current) {
-        await update?.close();
+      cacheAvailableUpdate(update);
+      void previousUpdate?.close().catch(reportError);
+
+      if (update) {
+        publish({ stage: "available", version: update.version, notes: update.body });
+        if (announceNoUpdate) setDialogOpen(true);
+      } else {
+        setDialogOpen(false);
+        publish({ stage: announceNoUpdate ? "latest" : "idle" });
+        if (announceNoUpdate) {
+          latestTimeoutRef.current = window.setTimeout(dismissStatus, 2000);
+        }
       }
+    } catch (error) {
+      const errorText = reportError(error);
+      publish({
+        ...previous,
+        stage: previous.version ? "available" : announceNoUpdate ? "error" : "idle",
+        error: announceNoUpdate ? errorText : undefined,
+      });
     }
-  }, [clearLatestTimeout, enabled, onDebug]);
+  }, [clearLatestTimeout, dismissStatus, enabled, publish, reportError]);
 
   const startUpdate = useCallback(async () => {
-    if (!enabled) {
-      return;
-    }
+    const previous = current.current;
+    if (!enabled || previous.stage !== "available") return;
+    // A cached notice can be shown immediately after launch. Resolve a fresh signed update
+    // before downloading, and let the user review it if the version has changed.
+    if (!updateRef.current) await checkForUpdates();
     const update = updateRef.current;
-    if (!update) {
-      await checkForUpdates();
-      return;
-    }
+    if (!update || update.version !== previous.version) return;
 
-    setState((prev) => ({
-      ...prev,
-      stage: "downloading",
-      progress: { totalBytes: undefined, downloadedBytes: 0 },
-      error: undefined,
-    }));
-
+    const info = { version: update.version, notes: update.body };
+    publish({ ...info, stage: "downloading", progress: { downloadedBytes: 0 } });
     try {
-      await update.downloadAndInstall((event: DownloadEvent) => {
+      const transfer = downloadAppUpdate(update.rid, (event) => {
+        const previous = current.current;
+        if (previous.stage !== "downloading") return;
         if (event.event === "Started") {
-          setState((prev) => ({
-            ...prev,
+          publish({
+            ...previous,
+            progress: { totalBytes: event.data.contentLength, downloadedBytes: 0 },
+          });
+        } else if (event.event === "Progress") {
+          publish({
+            ...previous,
             progress: {
-              totalBytes: event.data.contentLength,
-              downloadedBytes: 0,
+              totalBytes: previous.progress?.totalBytes,
+              downloadedBytes: (previous.progress?.downloadedBytes ?? 0) + event.data.chunkLength,
             },
-          }));
-          return;
-        }
-
-        if (event.event === "Progress") {
-          setState((prev) => ({
-            ...prev,
-            progress: {
-              totalBytes: prev.progress?.totalBytes,
-              downloadedBytes:
-                (prev.progress?.downloadedBytes ?? 0) + event.data.chunkLength,
-            },
-          }));
-          return;
-        }
-
-        if (event.event === "Finished") {
-          setState((prev) => ({
-            ...prev,
-            stage: "installing",
-          }));
+          });
         }
       });
-
-      setState((prev) => ({
-        ...prev,
-        stage: "restarting",
-      }));
-      savePendingPostUpdateVersion(update.version);
-      await relaunch();
+      downloadRef.current = transfer;
+      const bytesId = await transfer;
+      if (current.current.stage === "cancelling") {
+        await discardAppUpdateDownload(bytesId);
+        return;
+      }
+      bytesIdRef.current = bytesId;
+      publish({ ...current.current, stage: "ready" });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : JSON.stringify(error);
-      onDebug?.({
-        id: `${Date.now()}-client-updater-error`,
-        timestamp: Date.now(),
-        source: "error",
-        label: "updater/error",
-        payload: message,
-      });
-      setState((prev) => ({
-        ...prev,
-        stage: "error",
-        error: message,
-      }));
+      if (current.current.stage !== "cancelling") {
+        publish({ ...current.current, stage: "available", error: reportError(error) });
+      }
+    } finally {
+      downloadRef.current = null;
     }
-  }, [checkForUpdates, enabled, onDebug]);
+  }, [checkForUpdates, enabled, publish, reportError]);
+
+  const cancelDownload = useCallback(async () => {
+    const update = updateRef.current;
+    const transfer = downloadRef.current;
+    if (!update || !transfer || current.current.stage !== "downloading") return;
+
+    publish({ ...current.current, stage: "cancelling" });
+    let errorText: string | undefined;
+    try {
+      await cancelAppUpdateDownload(update.rid);
+    } catch (error) {
+      errorText = reportError(error);
+    }
+    await transfer.catch(() => undefined);
+    publish({ stage: "available", version: update.version, notes: update.body, error: errorText });
+  }, [publish, reportError]);
+
+  const installAndRestart = useCallback(async (prepareRestart: () => string | null) => {
+    const previous = current.current;
+    const update = updateRef.current;
+    const bytesId = bytesIdRef.current;
+    if (!enabled || !update || (previous.stage !== "ready" && previous.stage !== "restart-required")) return;
+    if (previous.stage === "ready" && bytesId === null) return;
+
+    const blocker = prepareRestart();
+    if (blocker) {
+      publish({ ...previous, error: blocker });
+      return;
+    }
+
+    publish({ ...previous, stage: "installing", error: undefined });
+    let installed = previous.stage === "restart-required";
+    try {
+      if (installed) {
+        const blocker = await getAppUpdateInstallBlocker();
+        if (blocker) throw new Error(blocker);
+      } else if (bytesId !== null) {
+        // Some installers can terminate the process before this call returns.
+        savePendingPostUpdateVersion(update.version);
+        await installAppUpdate(update.rid, bytesId);
+        bytesIdRef.current = null;
+        installed = true;
+      }
+      publish({ ...previous, stage: "restarting", error: undefined });
+      await relaunchApp();
+    } catch (error) {
+      if (!installed) clearPendingPostUpdateVersion();
+      publish({ ...previous, stage: installed ? "restart-required" : "ready", error: reportError(error) });
+    }
+  }, [enabled, publish, reportError]);
 
   useEffect(() => {
-    if (import.meta.env.VITE_MANUAL_UPDATES === "true") {
-      return;
-    }
-    if (!enabled || !autoCheckOnMount || import.meta.env.DEV || !isTauri()) {
-      return;
-    }
-    if (hasAttemptedAutoCheckRef.current) {
-      return;
-    }
-    hasAttemptedAutoCheckRef.current = true;
-    void checkForUpdates();
-  }, [autoCheckOnMount, checkForUpdates, enabled]);
+    if (!enabled || !automaticChecks || import.meta.env.DEV ||
+        import.meta.env.VITE_MANUAL_UPDATES !== "false" || !isTauri()) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    let running = false;
+    const schedule = async () => {
+      window.clearTimeout(timer);
+      if (cancelled || running || document.visibilityState === "hidden") return;
+      const now = Date.now();
+      const last = Math.max(lastCheck.current, readLastCheck());
+      const wait = last > 0 && last <= now ? DAILY_CHECK_MS - (now - last) : 0;
+      if (wait > 0) {
+        timer = window.setTimeout(schedule, wait);
+        return;
+      }
+      running = true;
+      await checkForUpdates({ announceNoUpdate: false });
+      running = false;
+      if (!cancelled) {
+        const nextCheck = lastCheck.current + DAILY_CHECK_MS - Date.now();
+        timer = window.setTimeout(schedule, nextCheck > 0 ? nextCheck : UPDATE_CHECK_RETRY_MS);
+      }
+    };
+    void schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [automaticChecks, checkForUpdates, enabled]);
 
   useEffect(() => {
-    if (import.meta.env.VITE_MANUAL_UPDATES === "true" || !enabled || !isTauri()) {
+    if (import.meta.env.VITE_MANUAL_UPDATES !== "false" || !enabled || !isTauri()) {
       return;
     }
     const pendingVersion = loadPendingPostUpdateVersion();
@@ -250,6 +375,16 @@ export function useUpdater({
     }
 
     const fallbackUrl = buildReleaseTagUrl(normalizedPendingVersion);
+    const cached = readCachedUpdate();
+    if (cached?.version === normalizedPendingVersion && cached.notes) {
+      setPostUpdateNotice({
+        stage: "ready",
+        version: normalizedPendingVersion,
+        body: cached.notes,
+        htmlUrl: fallbackUrl,
+      });
+      return;
+    }
     const generation = postUpdateFetchGenerationRef.current + 1;
     postUpdateFetchGenerationRef.current = generation;
     let cancelled = false;
@@ -326,7 +461,12 @@ export function useUpdater({
     state,
     startUpdate,
     checkForUpdates,
-    dismiss: resetToIdle,
+    cancelDownload,
+    installAndRestart,
+    enabled,
+    dialogOpen,
+    setDialogOpen,
+    dismissStatus,
     postUpdateNotice,
     dismissPostUpdateNotice,
   };

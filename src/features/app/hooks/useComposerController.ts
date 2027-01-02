@@ -77,12 +77,12 @@ export function useComposerController({
   startStatus: (text: string) => Promise<void>;
 }) {
   const draftKey = activeThreadId ?? (activeDraftId ? `draft:${activeDraftId}` : null);
-  const [composerDraftsByThread, setComposerDraftsByThread] = useTabDrafts(
+  const [composerDraftsByThread, setComposerDraftsByThread, persistDraftText] = useTabDrafts(
     "codexmonitor.tabText",
     (value): value is string => typeof value === "string",
     draftKey,
   );
-  const [mentions, setMentions] = useTabDrafts(
+  const [mentions, setMentions, persistDraftMentions] = useTabDrafts(
     "codexmonitor.tabMentions",
     (value): value is AppMentionBinding[] =>
       Array.isArray(value) && value.every((item) =>
@@ -98,6 +98,7 @@ export function useComposerController({
 
   const {
     imagesByThread,
+    persistDraftImages,
     activeImages,
     attachImages,
     pickImages,
@@ -108,6 +109,7 @@ export function useComposerController({
   } = useComposerImages({ activeThreadId, activeDraftId, activeWorkspaceId });
 
   const {
+    queuedByThread,
     activeQueue,
     handleSend,
     queueMessage,
@@ -229,6 +231,8 @@ export function useComposerController({
     getTabDraftText,
     draftTexts: composerDraftsByThread,
     draftImages: imagesByThread,
+    saveDraftsForRestart: () => persistDraftText() && persistDraftImages() && persistDraftMentions(),
+    hasQueuedMessages: Object.values(queuedByThread).some((messages) => messages.length > 0),
     clearTabDraft,
     activeImages,
     attachImages,

@@ -13,7 +13,7 @@ export function useComposerImages({
   activeDraftId,
   activeWorkspaceId,
 }: UseComposerImagesArgs) {
-  const [imagesByThread, setImagesByThread] = useTabDrafts(
+  const [imagesByThread, setImagesByThread, persistDraftImages] = useTabDrafts(
     "codexmonitor.tabImages",
     (value): value is string[] =>
       Array.isArray(value) && value.every((path) => typeof path === "string"),
@@ -86,6 +86,7 @@ export function useComposerImages({
 
   return {
     imagesByThread,
+    persistDraftImages,
     activeImages,
     attachImages,
     pickImages,

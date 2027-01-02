@@ -1,5 +1,5 @@
-import { useCallback, useRef } from "react";
-import { useUpdater } from "../../update/hooks/useUpdater";
+import { useCallback, useContext, useRef } from "react";
+import { UpdaterContext } from "../../update/hooks/UpdaterContext";
 import { useAgentSoundNotifications } from "../../notifications/hooks/useAgentSoundNotifications";
 import { useAgentSystemNotifications } from "../../notifications/hooks/useAgentSystemNotifications";
 import { useWindowFocusState } from "../../layout/hooks/useWindowFocusState";
@@ -10,8 +10,6 @@ import { sendNotification } from "../../../services/tauri";
 import type { DebugEntry } from "../../../types";
 
 type Params = {
-  enabled?: boolean;
-  autoCheckOnMount?: boolean;
   notificationSoundsEnabled: boolean;
   systemNotificationsEnabled: boolean;
   subagentSystemNotificationsEnabled: boolean;
@@ -24,8 +22,6 @@ type Params = {
 };
 
 export function useUpdaterController({
-  enabled = true,
-  autoCheckOnMount = true,
   notificationSoundsEnabled,
   systemNotificationsEnabled,
   subagentSystemNotificationsEnabled,
@@ -36,18 +32,7 @@ export function useUpdaterController({
   successSoundUrl,
   errorSoundUrl,
 }: Params) {
-  const {
-    state: updaterState,
-    startUpdate,
-    checkForUpdates,
-    dismiss,
-    postUpdateNotice,
-    dismissPostUpdateNotice,
-  } = useUpdater({
-    enabled,
-    autoCheckOnMount,
-    onDebug,
-  });
+  const updater = useContext(UpdaterContext);
   const isWindowFocused = useWindowFocusState();
   const nextTestSoundIsError = useRef(false);
 
@@ -70,9 +55,9 @@ export function useUpdaterController({
   useTauriEvent(
     subscribeUpdaterCheckEvent,
     () => {
-      void checkForUpdates({ announceNoUpdate: true });
+      void updater?.checkForUpdates();
     },
-    { enabled },
+    { enabled: Boolean(updater?.enabled) },
   );
 
   useAgentSoundNotifications({
@@ -118,12 +103,7 @@ export function useUpdaterController({
   }, [onDebug, systemNotificationsEnabled]);
 
   return {
-    updaterState,
-    startUpdate,
-    checkForUpdates,
-    dismissUpdate: dismiss,
-    postUpdateNotice,
-    dismissPostUpdateNotice,
+    updater,
     handleTestNotificationSound,
     handleTestSystemNotification,
   };
