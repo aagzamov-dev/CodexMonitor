@@ -67,6 +67,8 @@ pub(crate) fn collect_workspace_diff_core(repo_root: &Path) -> Result<String, St
     diff::collect_workspace_diff(repo_root)
 }
 
+const SUMMARY_OUTPUT_LIMIT: usize = 512 * 1024;
+
 pub(crate) const SUMMARY_ARGS: &[&str] = &[
     "status",
     "--porcelain=v2",
@@ -77,8 +79,12 @@ pub(crate) const SUMMARY_ARGS: &[&str] = &[
     "-z",
 ];
 
+fn is_untracked_attachment_record(record: &[u8]) -> bool {
+    record.strip_prefix(b"? ").is_some_and(is_attachment_path)
+}
+
 pub(crate) fn parse_git_summary(bytes: &[u8]) -> Result<Value, String> {
-    if !bytes.ends_with(&[0]) || bytes.len() >= 512 * 1024 {
+    if !bytes.ends_with(&[0]) || bytes.len() >= SUMMARY_OUTPUT_LIMIT {
         return Err("Git summary exceeds the preview limit".into());
     }
     let mut branch = None;
@@ -88,7 +94,7 @@ pub(crate) fn parse_git_summary(bytes: &[u8]) -> Result<Value, String> {
             branch = Some(String::from_utf8_lossy(name));
         } else if !record.is_empty()
             && !record.starts_with(b"# ")
-            && !record.strip_prefix(b"? ").is_some_and(is_attachment_path)
+            && !is_untracked_attachment_record(record)
         {
             changes += 1;
         }
@@ -100,7 +106,7 @@ pub(crate) async fn get_git_summary_core(
     workspaces: &Mutex<HashMap<String, WorkspaceEntry>>,
     workspace_id: String,
 ) -> Result<Value, String> {
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
     let root = context::resolve_repo_root_for_workspace(workspaces, workspace_id).await?;
     let git = crate::utils::resolve_git_binary().map_err(|e| e.to_string())?;
     let mut child = crate::shared::process_core::tokio_command(git)
@@ -113,16 +119,32 @@ pub(crate) async fn get_git_summary_core(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let mut data = Vec::new();
     tokio::time::timeout(std::time::Duration::from_secs(12), async {
-        child
-            .stdout
-            .take()
-            .ok_or("Missing Git output")?
-            .take(512 * 1024)
-            .read_to_end(&mut data)
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut stdout = BufReader::new(child.stdout.take().ok_or("Missing Git output")?);
+        let mut data = Vec::new();
+        let mut record = Vec::new();
+        loop {
+            record.clear();
+            let count = (&mut stdout)
+                .take(SUMMARY_OUTPUT_LIMIT as u64)
+                .read_until(0, &mut record)
+                .await
+                .map_err(|e| e.to_string())?;
+            if count == 0 {
+                break;
+            }
+            let path_record = record
+                .strip_suffix(&[0])
+                .ok_or("Git summary exceeds the preview limit")?;
+            // Untracked attachments can exhaust the budget before the summary sees real changes.
+            if is_untracked_attachment_record(path_record) {
+                continue;
+            }
+            if data.len() + count >= SUMMARY_OUTPUT_LIMIT {
+                return Err("Git summary exceeds the preview limit".into());
+            }
+            data.extend_from_slice(&record);
+        }
         let summary = parse_git_summary(&data)?;
         if !child.wait().await.map_err(|e| e.to_string())?.success() {
             return Err("Git summary failed".to_string());

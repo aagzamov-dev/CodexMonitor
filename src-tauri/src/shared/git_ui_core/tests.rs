@@ -20,6 +20,58 @@ fn create_temp_repo() -> (PathBuf, Repository) {
 }
 
 #[test]
+fn git_summary_ignores_attachment_paths_before_the_preview_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo = Repository::init(root).unwrap();
+    let workspace = WorkspaceEntry {
+        id: "project".into(),
+        name: "project".into(),
+        path: root.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let attachment_dir = Path::new("nested/.CoDeX-AtTaChMeNtS");
+    fs::create_dir_all(root.join(attachment_dir)).unwrap();
+    let tracked = attachment_dir.join("tracked.txt");
+    fs::write(root.join(&tracked), "tracked attachment").unwrap();
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(&tracked).unwrap();
+    index.add_path(Path::new(".gitignore")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
+        .unwrap();
+
+    let long_name = "a".repeat(200);
+    for number in 0..2500 {
+        fs::write(
+            root.join(attachment_dir).join(format!("{long_name}-{number}")),
+            "",
+        )
+        .unwrap();
+    }
+    fs::write(root.join(&tracked), "edited tracked attachment").unwrap();
+    fs::write(root.join("nested/ordinary.txt"), "ordinary file").unwrap();
+    fs::write(root.join("ignored.txt"), "ignored file").unwrap();
+
+    let runtime = Runtime::new().unwrap();
+    let summary = || runtime.block_on(super::get_git_summary_core(&workspaces, "project".into()));
+    assert_eq!(
+        summary().unwrap(),
+        json!({"branch": repo.head().unwrap().shorthand().unwrap(), "changes": 2})
+    );
+
+    fs::rename(root.join(attachment_dir), root.join("nested/ordinary")).unwrap();
+    assert_eq!(summary().unwrap_err(), "Git summary exceeds the preview limit");
+}
+
+#[test]
 fn git_bulk_actions_preserve_private_attachments_and_their_index_entries() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
