@@ -1,3 +1,4 @@
-Check for updates automatically once a day or anytime in Settings → About.
-Open the sidebar download button to see what’s new and download a signed update.
-Monitor waits for your confirmation before restarting. Finish active work and disconnect paired windows first.
+- Large local projects open folders on demand. Search and file mentions still cover the project.
+- Files keeps expanded folders and scroll position across refreshes. Modified files follow the selected repository, including nested repositories.
+- Chat attachments stay hidden by default and out of project-wide Git staging.
+- Faster startup and remote project loading, with fewer background requests when Monitor loses focus.

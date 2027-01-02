@@ -118,7 +118,7 @@ Standard builds can use a broker-compatible rcodex in `~/.cargo/bin`.
 ### Desktop installers on GitHub
 
 Run [Desktop release](https://github.com/aagzamov-dev/CodexMonitor/actions/workflows/release.yml)
-on `main`. Leave **Create a draft release** unchecked for a build-only run. Download
+on `main`. Leave both release options unchecked for a build-only run. Download
 `desktop-installers` from the run summary within 14 days. It includes SHA256SUMS and three installers.
 If GitHub cannot allocate an Apple Silicon runner, select **Cross-compile for Apple Silicon**
 when starting another run. This changes only the build host. The DMG still targets Apple Silicon.
@@ -145,6 +145,7 @@ permissions. macOS may ask again when the certificate changes.
 
 To prepare a release, set a matching version in the app manifests and lockfiles,
 update `release-notes.md`, then run the workflow on `main` with the draft option checked.
+Choose **Publish a stable release** to publish automatically after validation instead.
 The macOS job requires Actions secrets `MACOS_CERTIFICATE_P12` (the base64-encoded,
 password-protected PKCS#12 identity named `Codex Monitor Local Signing`) and
 `MACOS_CERTIFICATE_PASSWORD`. The packaging job uses `TAURI_SIGNING_PRIVATE_KEY`

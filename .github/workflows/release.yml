@@ -7,6 +7,10 @@ on:
         description: Cross-compile for Apple Silicon on an Intel Mac if ARM runners are busy
         type: boolean
         default: false
+      publish:
+        description: Publish a stable release after validation (overrides draft)
+        type: boolean
+        default: false
       draft:
         description: Create a draft release after all three installers pass validation
         type: boolean
@@ -261,7 +265,7 @@ jobs:
           retention-days: 14
 
   draft:
-    if: inputs.draft && github.ref == 'refs/heads/main'
+    if: (inputs.draft || inputs.publish) && github.ref == 'refs/heads/main'
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -271,8 +275,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-installers
-      - name: Create unpublished draft
+      - name: Create desktop release
         env:
+          DRAFT: ${{ inputs.publish && 'false' || 'true' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -281,6 +286,8 @@ jobs:
           [[ "${mac[0]}" =~ ^CodexMonitor-([0-9]+\.[0-9]+\.[0-9]+)-macos-arm64\.dmg$ ]]
           version="${BASH_REMATCH[1]}"
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --title "Codex Monitor $version" --generate-notes \
-            --notes "In-app updates are available from version 0.7.72. macOS is signed with the Codex Monitor Local Signing certificate and unnotarized. Windows is unsigned. On CachyOS, mark the AppImage executable before running." \
+            --draft="$DRAFT" --title "Codex Monitor $version" --generate-notes \
+            --notes "$(jq -er .notes latest.json)
+
+          In-app updates are available from version 0.7.72. macOS is signed with the Codex Monitor Local Signing certificate and unnotarized. Windows is unsigned. On CachyOS, mark the AppImage executable before running." \
             CodexMonitor-* latest.json SHA256SUMS
