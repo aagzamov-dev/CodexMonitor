@@ -197,6 +197,7 @@ pub(crate) enum DictationEvent {
 }
 
 pub(crate) struct DictationSessionHandle {
+    origin: String,
     pub(crate) stop: mpsc::Sender<()>,
     pub(crate) stopped: oneshot::Receiver<()>,
     pub(crate) audio: Arc<Mutex<Vec<f32>>>,
@@ -738,6 +739,7 @@ pub(crate) async fn dictation_remove_model(
 
 #[tauri::command]
 pub(crate) async fn dictation_start(
+    webview: tauri::Webview,
     preferred_language: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -841,6 +843,7 @@ pub(crate) async fn dictation_start(
         let mut dictation = state.dictation.lock().await;
         dictation.session_state = DictationSessionState::Listening;
         dictation.session = Some(DictationSessionHandle {
+            origin: webview.label().to_owned(),
             stop: stop_tx,
             stopped: stopped_rx,
             audio,
@@ -871,7 +874,7 @@ pub(crate) async fn dictation_stop(
     state: State<'_, AppState>,
 ) -> Result<DictationSessionState, String> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    let (audio, sample_rate, model_id, preferred_language, stopped, stop_tx) = {
+    let (audio, sample_rate, model_id, preferred_language, stopped, stop_tx, origin) = {
         let mut dictation = state.dictation.lock().await;
         if dictation.session_state != DictationSessionState::Listening {
             let message = "Dictation is not currently listening.".to_string();
@@ -896,6 +899,7 @@ pub(crate) async fn dictation_stop(
             session.preferred_language,
             session.stopped,
             session.stop,
+            session.origin,
         )
     };
 
@@ -1020,7 +1024,11 @@ pub(crate) async fn dictation_stop(
         match outcome {
             Ok(text) => {
                 if !text.trim().is_empty() {
-                    emit_event(&app_handle, DictationEvent::Transcript { text });
+                    let _ = app_handle.emit_to(
+                        origin.as_str(),
+                        "dictation-event",
+                        DictationEvent::Transcript { text },
+                    );
                 }
             }
             Err(message) => {

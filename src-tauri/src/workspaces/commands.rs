@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use super::files::{read_workspace_file_inner, WorkspaceFileResponse};
 use super::git::{
@@ -21,17 +21,18 @@ use crate::codex::spawn_workspace_session;
 use crate::git_utils::resolve_git_root;
 use crate::remote_backend;
 use crate::shared::{workspace_rpc, workspaces_core};
-use crate::state::AppState;
+use crate::session_views::ViewState;
 use crate::types::{WorkspaceEntry, WorkspaceInfo, WorkspaceSettings, WorktreeSetupStatus};
 
-fn spawn_with_app(
+fn spawn_with_app<'a>(
     app: &AppHandle,
+    state: &'a crate::state::AppState,
     entry: WorkspaceEntry,
     default_bin: Option<String>,
     codex_args: Option<String>,
     codex_home: Option<PathBuf>,
-) -> impl std::future::Future<Output = Result<Arc<WorkspaceSession>, String>> {
-    spawn_workspace_session(entry, default_bin, codex_args, app.clone(), codex_home)
+) -> impl std::future::Future<Output = Result<Arc<WorkspaceSession>, String>> + 'a {
+    spawn_workspace_session(entry, default_bin, codex_args, app.clone(), state, codex_home)
 }
 
 fn workspace_remote_params<T: serde::Serialize>(request: &T) -> Result<serde_json::Value, String> {
@@ -46,7 +47,7 @@ fn workspace_remote_empty_params() -> serde_json::Value {
 pub(crate) async fn read_workspace_file(
     workspace_id: String,
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceFileResponse, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -72,7 +73,7 @@ pub(crate) async fn read_workspace_file(
 
 #[tauri::command]
 pub(crate) async fn list_workspaces(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<WorkspaceInfo>, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -101,7 +102,7 @@ pub(crate) async fn list_workspaces(
 pub(crate) async fn set_workspace_runtime_codex_args(
     workspace_id: String,
     codex_args: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<workspaces_core::WorkspaceRuntimeCodexArgsResult, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -125,7 +126,7 @@ pub(crate) async fn set_workspace_runtime_codex_args(
         &state.workspaces,
         &state.sessions,
         &state.app_settings,
-        |entry, default_bin, args, home| spawn_with_app(&app, entry, default_bin, args, home),
+        |entry, default_bin, args, home| spawn_with_app(&app, &state, entry, default_bin, args, home),
     )
     .await
 }
@@ -133,7 +134,7 @@ pub(crate) async fn set_workspace_runtime_codex_args(
 #[tauri::command]
 pub(crate) async fn is_workspace_path_dir(
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<bool, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -153,7 +154,7 @@ pub(crate) async fn is_workspace_path_dir(
 #[tauri::command]
 pub(crate) async fn add_workspace(
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -176,7 +177,7 @@ pub(crate) async fn add_workspace(
         &state.app_settings,
         &state.storage_path,
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -187,7 +188,7 @@ pub(crate) async fn add_workspace_from_git_url(
     url: String,
     destination_path: String,
     target_folder_name: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -216,7 +217,7 @@ pub(crate) async fn add_workspace_from_git_url(
         &state.app_settings,
         &state.storage_path,
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -227,7 +228,7 @@ pub(crate) async fn add_clone(
     source_workspace_id: String,
     copy_name: String,
     copies_folder: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     workspaces_core::add_clone_core(
@@ -239,7 +240,7 @@ pub(crate) async fn add_clone(
         &state.app_settings,
         &state.storage_path,
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -251,7 +252,7 @@ pub(crate) async fn add_worktree(
     branch: String,
     name: Option<String>,
     copy_agents_md: Option<bool>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     let copy_agents_md = copy_agents_md.unwrap_or(true);
@@ -301,7 +302,7 @@ pub(crate) async fn add_worktree(
             })
         },
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -310,7 +311,7 @@ pub(crate) async fn add_worktree(
 #[tauri::command]
 pub(crate) async fn worktree_setup_status(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorktreeSetupStatus, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -335,7 +336,7 @@ pub(crate) async fn worktree_setup_status(
 #[tauri::command]
 pub(crate) async fn worktree_setup_mark_ran(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -360,7 +361,7 @@ pub(crate) async fn worktree_setup_mark_ran(
 #[tauri::command]
 pub(crate) async fn remove_workspace(
     id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -399,7 +400,7 @@ pub(crate) async fn remove_workspace(
 #[tauri::command]
 pub(crate) async fn remove_worktree(
     id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -437,7 +438,7 @@ pub(crate) async fn remove_worktree(
 pub(crate) async fn rename_worktree(
     id: String,
     branch: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -483,7 +484,7 @@ pub(crate) async fn rename_worktree(
             })
         },
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -494,7 +495,7 @@ pub(crate) async fn rename_worktree_upstream(
     id: String,
     old_branch: String,
     new_branch: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -552,7 +553,7 @@ pub(crate) async fn rename_worktree_upstream(
 #[tauri::command]
 pub(crate) async fn apply_worktree_changes(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<(), String> {
     workspaces_core::apply_worktree_changes_core(&state.workspaces, workspace_id).await
 }
@@ -561,7 +562,7 @@ pub(crate) async fn apply_worktree_changes(
 pub(crate) async fn update_workspace_settings(
     id: String,
     settings: WorkspaceSettings,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<WorkspaceInfo, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -587,7 +588,7 @@ pub(crate) async fn update_workspace_settings(
             apply_workspace_settings_update(workspaces, workspace_id, next_settings)
         },
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -596,7 +597,7 @@ pub(crate) async fn update_workspace_settings(
 #[tauri::command]
 pub(crate) async fn connect_workspace(
     id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -617,7 +618,7 @@ pub(crate) async fn connect_workspace(
         &state.sessions,
         &state.app_settings,
         |entry, default_bin, codex_args, codex_home| {
-            spawn_with_app(&app, entry, default_bin, codex_args, codex_home)
+            spawn_with_app(&app, &state, entry, default_bin, codex_args, codex_home)
         },
     )
     .await
@@ -629,7 +630,7 @@ pub(crate) async fn list_workspace_files(
     show_internal: Option<bool>,
     shallow: Option<bool>,
     path: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let show_internal = show_internal.unwrap_or(false);

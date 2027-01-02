@@ -1,7 +1,7 @@
 use super::{helper_command, PairedSessions};
 use crate::state::AppState;
 use std::{path::PathBuf, process::Stdio, time::Duration};
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{Manager, State, Webview};
 use tokio::{process::Command, time::timeout};
 
 const CHANGED: &str = "The Codex account changed. Select the computer again.";
@@ -18,9 +18,9 @@ pub(super) struct RemoteProfile {
     legacy: PathBuf,
 }
 
-fn selected(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+fn selected(window: &Webview) -> Result<Option<PathBuf>, String> {
     #[cfg(target_os = "macos")]
-    return Ok(crate::monitor_accounts::active_profile(window.app_handle())?.map(|(home, _)| home));
+    return crate::monitor_accounts::profile_for_view(window);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = window;
@@ -66,10 +66,10 @@ pub(super) fn valid_scope(scope: &str) -> bool {
 
 #[tauri::command]
 pub(crate) async fn paired_scope(
-    window: WebviewWindow,
+    window: Webview,
     state: State<'_, PairedSessions>,
 ) -> Result<String, String> {
-    if window.label() != "main" {
+    if window.label().starts_with("paired-") {
         return state
             .profiles
             .lock()
@@ -136,10 +136,9 @@ pub(crate) async fn paired_scope(
     Ok(scope.into())
 }
 
-// An existing remote window reconnects with the sign-in that opened it.
-// A main-window command must still match the currently selected profile.
+// Remote views reconnect with the sign-in that opened them.
 pub(super) async fn checked_profile(
-    window: &WebviewWindow,
+    window: &Webview,
     state: &PairedSessions,
     scope: &str,
 ) -> Result<RemoteProfile, String> {
@@ -150,7 +149,7 @@ pub(super) async fn checked_profile(
         .get(window.label())
         .cloned()
         .ok_or(CHANGED)?;
-    if profile.scope != scope || (window.label() == "main" && selected(window)? != profile.custom) {
+    if profile.scope != scope || (!window.label().starts_with("paired-") && selected(window)? != profile.custom) {
         return Err(CHANGED.into());
     }
     Ok(profile)

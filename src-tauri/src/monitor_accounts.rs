@@ -6,13 +6,9 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
     time::Duration,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 use tokio::{sync::Mutex, time::timeout};
 use uuid::Uuid;
 
@@ -22,15 +18,13 @@ use crate::{
         events::{AppServerEvent, EventSink, TerminalExit, TerminalOutput},
     },
     codex::home::resolve_default_codex_home,
-    event_sink::TauriEventSink,
-    shared::workspaces_core::workspace_session_spawn_lock,
+    session_views::ViewState,
     state::AppState,
     types::WorkspaceEntry,
 };
 
 const OFFICIAL: &str = "official";
 const KEYRING: &str = "cli_auth_credentials_store=\"keyring\"";
-const BUSY: &str = "Finish active turns before switching accounts.";
 static SWITCH: Mutex<()> = Mutex::const_new(());
 
 #[derive(Serialize, Deserialize)]
@@ -137,23 +131,50 @@ fn profile(root: &Path, id: &str) -> Result<Option<(PathBuf, Vec<String>)>, Stri
         ],
     )))
 }
-pub(crate) fn custom_selected(app: &AppHandle) -> Result<bool, String> {
-    Ok(load(&root(app)?)?.active_id != OFFICIAL)
+pub(crate) fn launch_account(app: &AppHandle) -> Result<String, String> {
+    Ok(load(&root(app)?)?.active_id)
 }
-pub(crate) fn active_profile(app: &AppHandle) -> Result<Option<(PathBuf, Vec<String>)>, String> {
+
+pub(crate) fn profile_for_view(view: &tauri::Webview) -> Result<Option<PathBuf>, String> {
+    let account = crate::session_views::account_for(view)?;
+    Ok(profile(&root(view.app_handle())?, &account)?.map(|(home, _)| home))
+}
+
+pub(crate) fn active_profile(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<Option<(PathBuf, Vec<String>)>, String> {
+    profile(&root(app)?, &state.account.clone()?)
+}
+
+pub(crate) fn account_label(app: &AppHandle, id: &str) -> Result<String, String> {
+    load(&root(app)?)?
+        .accounts
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.label)
+        .ok_or_else(|| "Unknown Monitor account".into())
+}
+
+pub(crate) async fn remember_account(app: &AppHandle, id: &str) -> Result<(), String> {
+    let _switch = SWITCH.lock().await;
     let root = root(app)?;
-    profile(&root, &load(&root)?.active_id)
+    let mut data = load(&root)?;
+    data.select(id)?;
+    save(&root, &data)
 }
 
 #[tauri::command]
-pub(crate) fn monitor_accounts(app: AppHandle) -> Result<Accounts, String> {
-    load(&root(&app)?)
+pub(crate) fn monitor_accounts(app: AppHandle, state: ViewState<'_>) -> Result<Accounts, String> {
+    let mut data = load(&root(&app)?)?;
+    data.select(&state.account.clone()?)?;
+    Ok(data)
 }
 
 #[tauri::command]
 pub(crate) async fn monitor_add_account(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<Accounts, String> {
     let _switch = SWITCH
         .try_lock()
@@ -184,38 +205,20 @@ pub(crate) async fn monitor_add_account(
     if !status.success() {
         return Err("Codex sign-in failed. Check the browser and try again.".into());
     }
-    data.accounts.push(Account {
-        id: id.clone(),
-        label: format!("Account {}", data.accounts.len() + 1),
-    });
-    activate(app, &state, data, id, true).await
+    let label = validate_account(&app, &state, &id)
+        .await?
+        .unwrap_or_else(|| format!("Account {}", data.accounts.len() + 1));
+    data.accounts.push(Account { id, label });
+    save(&root, &data)?;
+    data.select(&state.account.clone()?)?;
+    Ok(data)
 }
 
-#[tauri::command]
-pub(crate) async fn monitor_switch_account(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Accounts, String> {
-    let _switch = SWITCH
-        .try_lock()
-        .map_err(|_| "Account change in progress")?;
-    let data = load(&root(&app)?)?;
-    if data.active_id == id {
-        return Ok(data);
-    }
-    activate(app, &state, data, id, false).await
-}
-
-// A candidate server must not publish account or workspace events before validation.
+// Validation must never publish events into an existing session.
 #[derive(Clone)]
-struct PendingSink(TauriEventSink, Arc<AtomicBool>);
+struct PendingSink;
 impl EventSink for PendingSink {
-    fn emit_app_server_event(&self, event: AppServerEvent) {
-        if self.1.load(Ordering::Acquire) {
-            self.0.emit_app_server_event(event)
-        }
-    }
+    fn emit_app_server_event(&self, _: AppServerEvent) {}
     fn emit_terminal_output(&self, _: TerminalOutput) {}
     fn emit_terminal_exit(&self, _: TerminalExit) {}
 }
@@ -226,30 +229,19 @@ async fn stop(session: &WorkspaceSession) {
         let _ = child.kill().await;
     }
 }
-async fn activate(
-    app: AppHandle,
+pub(crate) async fn validate_account(
+    app: &AppHandle,
     state: &AppState,
-    mut data: Accounts,
-    id: String,
-    adding: bool,
-) -> Result<Accounts, String> {
-    let root = root(&app)?;
-    let previous = data.active_id.clone();
-    data.select(&id)?;
-    let _spawn = workspace_session_spawn_lock().lock().await;
-    let (home, args) = match profile(&root, &id)? {
+    id: &str,
+) -> Result<Option<String>, String> {
+    let root = root(app)?;
+    let (home, args) = match profile(&root, id)? {
         Some((path, args)) => (Some(path), args),
         None => (resolve_default_codex_home(), vec![]),
     };
-    let old = state.sessions.lock().await.values().next().cloned();
     let (bin, runtime) = {
         let settings = state.app_settings.lock().await;
-        (
-            settings.codex_bin.clone(),
-            old.as_ref()
-                .map(|s| s.codex_args.clone())
-                .unwrap_or_else(|| settings.codex_args.clone()),
-        )
+        (settings.codex_bin.clone(), settings.codex_args.clone())
     };
     let entry = WorkspaceEntry {
         id: "monitor-profile".into(),
@@ -260,14 +252,13 @@ async fn activate(
         parent_id: None,
         worktree: None,
     };
-    let ready = Arc::new(AtomicBool::new(false));
     let candidate = spawn_configured_session(
         entry,
         bin,
         runtime,
         home,
         app.package_info().version.to_string(),
-        PendingSink(TauriEventSink::new(app.clone()), ready.clone()),
+        PendingSink,
         args,
     )
     .await?;
@@ -287,53 +278,13 @@ async fn activate(
         if id != OFFICIAL && account["type"] != "chatgpt" {
             return Err("Expected a ChatGPT sign-in".to_string());
         }
-        if adding {
-            if let Some(label) = account["email"].as_str().filter(|s| !s.is_empty()) {
-                if let Some(new) = data.accounts.last_mut() {
-                    new.label = label.into();
-                }
-            }
-            // A turn may have started while the browser was open. Keep the new login in that case.
-            data.active_id = previous;
-            save(&root, &data)?;
-            data.select(&id)?;
-        }
-        let _gate = if let Some(session) = &old {
-            let gate = session.turn_gate.try_write().map_err(|_| BUSY)?;
-            if !session.active_turns.lock().await.is_empty()
-                || !session.background_thread_callbacks.lock().await.is_empty()
-            {
-                return Err(BUSY.into());
-            }
-            Some(gate)
-        } else {
-            None
-        };
-        let workspaces = state.workspaces.lock().await;
-        let mut sessions = state.sessions.lock().await;
-        for (key, session) in sessions.iter() {
-            if !old.as_ref().is_some_and(|s| Arc::ptr_eq(s, session)) {
-                return Err("Workspace connection changed. Try again.".into());
-            }
-            candidate
-                .register_workspace_with_path(key, workspaces.get(key).map(|w| w.path.as_str()))
-                .await;
-        }
-        candidate.unregister_workspace("monitor-profile").await;
-        save(&root, &data)?;
-        if let Some(s) = &old {
-            stop(s).await;
-        }
-        for session in sessions.values_mut() {
-            *session = candidate.clone();
-        }
-        ready.store(!sessions.is_empty(), Ordering::Release);
-        Ok(data)
+        Ok(account["email"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned))
     }
     .await;
-    if !ready.load(Ordering::Acquire) {
-        stop(&candidate).await;
-    }
+    stop(&candidate).await;
     result
 }
 #[cfg(test)]

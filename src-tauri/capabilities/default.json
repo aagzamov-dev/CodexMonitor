@@ -4,7 +4,7 @@
     {
       "identifier": "desktop-default",
       "description": "Capability for desktop windows",
-      "windows": ["main", "about", "paired-*"],
+      "windows": ["main", "about", "paired-*", "session-*"],
       "platforms": ["macOS", "windows", "linux"],
       "permissions": [
         "core:default",

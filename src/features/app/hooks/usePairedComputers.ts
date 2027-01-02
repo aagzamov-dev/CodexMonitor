@@ -7,7 +7,6 @@ import { pairedHost } from "@services/pairedHost";
 function shortcutKey(scope: string) {
   return (scope === "legacy" || scope.startsWith("legacy-")) ? "codexmonitor.machineShortcuts" : `codexmonitor.machineShortcuts.${encodeURIComponent(scope)}`;
 }
-const mainKey = "codexmonitor.mainMachineName";
 const changed = "codexmonitor:machines-changed";
 
 function readHosts(hostsKey: string): PairedHost[] {
@@ -31,27 +30,10 @@ export function rememberPairedComputers(hosts: PairedHost[], scope: string) {
   window.dispatchEvent(new CustomEvent(changed, { detail: { hostsKey, hosts } }));
 }
 
-export function usePairedComputers(enabled: boolean, tcpName: string | undefined, scope: string | null) {
+export function usePairedComputers(enabled: boolean, scope: string | null) {
   const hostsKey = scope ? shortcutKey(scope) : null;
   const [cache, setCache] = useState(() => ({ hostsKey, hosts: hostsKey ? readHosts(hostsKey) : [] }));
   const hosts = cache.hostsKey === hostsKey ? cache.hosts : [];
-  const [mainName, setMainName] = useState(() => {
-    try {
-      return pairedHost ? localStorage.getItem(mainKey) : null;
-    } catch {
-      return null;
-    }
-  });
-  useEffect(() => {
-    if (!enabled || pairedHost) return;
-    try {
-      if (tcpName) localStorage.setItem(mainKey, tcpName);
-      else localStorage.removeItem(mainKey);
-    } catch {
-      // Switching windows still works if the name cannot be stored.
-    }
-  }, [enabled, tcpName]);
-
   useEffect(() => {
     if (!enabled || !hostsKey || !scope) return;
     setCache({ hostsKey, hosts: readHosts(hostsKey) });
@@ -67,7 +49,6 @@ export function usePairedComputers(enabled: boolean, tcpName: string | undefined
         acceptDiscovery = false;
         setCache({ hostsKey, hosts: readHosts(hostsKey) });
       }
-      if (event.key === mainKey) setMainName(event.newValue);
     };
     window.addEventListener(changed, update);
     window.addEventListener("storage", sync);
@@ -84,7 +65,6 @@ export function usePairedComputers(enabled: boolean, tcpName: string | undefined
   }, [enabled, hostsKey, scope]);
   const current = pairedHost;
   return {
-    mainName: current ? mainName : null,
     computers: !enabled ? [] : current
       ? [current, ...hosts.filter(host => host.environmentId !== current.environmentId)]
       : hosts,

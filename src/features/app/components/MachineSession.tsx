@@ -3,8 +3,8 @@ import { PairedStartupPreview } from "./SidebarPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
 import type { AppSettings } from "@/types";
-import { MachineGuard, MachinePrefix, machineId, selectMachine, storagePrefix, ShowPairDialog } from "@app/hooks/machineSession";
-import { listWorkspaces, paired } from "@services/tauri";
+import { MachineGuard, MachinePrefix, accountPrefix, machineId, preserveMachine, selectMachine, storagePrefix, ShowPairDialog } from "@app/hooks/machineSession";
+import { listWorkspaces, monitorAccounts, monitorShowMachine, monitorViewReady, paired } from "@services/tauri";
 import { pairedHost } from "@services/pairedHost";
 import { subscribePaired } from "@services/events";
 import { pairedPrefix } from "@services/pairedStorage";
@@ -17,6 +17,14 @@ import MainApp from "./MainApp";
 
 export default function MachineSession() {
   const startup = useRef((pairedHost ? pairedHost.startupMs : window.__MONITOR_LAUNCH_MS__) ?? performance.timeOrigin);
+  const session = window.__MONITOR_SESSION__;
+  const [account, setAccount] = useState<string | null>(
+    session?.account ?? (isMacPlatform() && !pairedHost ? null : ""),
+  );
+  useEffect(() => {
+    if (account !== null) return;
+    void monitorAccounts().then(({ activeId }) => setAccount(activeId), () => setAccount("unavailable"));
+  }, [account]);
   const [pairing, setPairing] = useState(false);
   const [declined, setDeclined] = useState(false);
   useEffect(() => {
@@ -32,9 +40,14 @@ export default function MachineSession() {
   const showPairing = useCallback(() => setPairing(true), []);
   const { scope, failed } = usePairedScope(isMacPlatform());
   const settings = useAppSettingsController();
-  useRestoreUpdateWindows(settings.appSettingsLoading ? null : scope);
+  useEffect(() => {
+    if (!settings.appSettingsLoading && (session || pairedHost)) {
+      void monitorViewReady().catch(() => {});
+    }
+  }, [settings.appSettingsLoading, session]);
+  useRestoreUpdateWindows(settings.appSettingsLoading || window.__MONITOR_SESSION__ ? null : scope);
   const updater = useUpdater({
-    enabled: !pairedHost && !isMobilePlatform(),
+    enabled: !pairedHost && !window.__MONITOR_SESSION__ && !isMobilePlatform(),
     automaticChecks: !settings.appSettingsLoading && settings.appSettings.automaticAppUpdateChecksEnabled,
   });
   const id = machineId(settings.appSettings);
@@ -43,6 +56,15 @@ export default function MachineSession() {
   const queueSaveSettings = useCallback(async (next: AppSettings) => {
     if (!guard.active) throw new Error("Machine changed");
     const switching = machineId(next) !== guard.id;
+    if (switching && isMacPlatform() && !pairedHost) {
+      const target = next.backendMode === "remote"
+        ? next.activeRemoteBackendId ?? next.remoteBackends[0]?.id
+        : null;
+      if (target === undefined) throw new Error("Save a remote connection first.");
+      const saved = await save(preserveMachine(settings.appSettings, next));
+      await monitorShowMachine(target, false);
+      return saved;
+    }
     // Invalidate pending sends before native routing changes, even from Settings.
     if (switching) {
       startup.current = Date.now();
@@ -54,9 +76,9 @@ export default function MachineSession() {
       if (switching) guard.active = true;
       throw error;
     }
-  }, [guard, save]);
+  }, [guard, save, settings.appSettings]);
 
-  if (settings.appSettingsLoading) {
+  if (settings.appSettingsLoading || account === null) {
     return pairedHost ? (
       <div className="paired-startup">
         <PairedStartupPreview scope={pairedHost.scope} host={pairedHost} />
@@ -69,10 +91,17 @@ export default function MachineSession() {
     if (machineId(next) !== id) await queueSaveSettings(next);
   };
 
+  const pairedWindow = pairedHost?.owner && pairedHost.owner !== "main"
+    ? `codexmonitor.window.${pairedHost.owner}.`
+    : "";
+  const prefix = pairedHost
+    ? pairedWindow + pairedPrefix(pairedHost.scope, pairedHost.environmentId)
+    : (account ? accountPrefix(account, session?.owner ?? "main") : "") + storagePrefix(id);
+
   // A new tree drops the previous machine's reducers, subscriptions and pending UI updates.
   return (
     <MachineGuard.Provider key={id} value={guard}>
-      <MachinePrefix.Provider value={pairedHost ? pairedPrefix(pairedHost.scope, pairedHost.environmentId) : storagePrefix(id)}>
+      <MachinePrefix.Provider value={prefix}>
         <PairedScope.Provider value={scope}>
           <ShowPairDialog.Provider value={showPairing}>
             <UpdaterContext.Provider value={updater}>

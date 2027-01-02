@@ -235,12 +235,19 @@ impl RestartPreparation {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn paired_windows(_: &Webview) -> Result<HashMap<String, bool>, String> {
+    Ok(HashMap::new())
+}
+
+#[cfg(target_os = "macos")]
 fn paired_windows(webview: &Webview) -> Result<HashMap<String, bool>, String> {
     webview
-        .webview_windows()
+        .webviews()
         .into_iter()
         .filter(|(label, _)| PairedSessions::is_paired_window(label))
-        .map(|(label, window)| {
+        .map(|(label, view)| {
+            let window = view.window();
             let visible = window.is_visible().map_err(|err| err.to_string())?;
             let minimized = window.is_minimized().map_err(|err| err.to_string())?;
             Ok((label, !visible || minimized))
@@ -262,7 +269,7 @@ fn clear_restart(webview: &Webview, id: Option<&str>) {
     };
     for label in cancelled.windows.keys() {
         let _ = webview.emit_to(
-            EventTarget::webview_window(label),
+            EventTarget::webview(label),
             CANCEL,
             json!({ "id": cancelled.id }),
         );
@@ -300,12 +307,13 @@ pub(crate) async fn prepare_update_restart(
         for (label, _) in &receivers {
             webview
                 .emit_to(
-                    EventTarget::webview_window(label),
+                    EventTarget::webview(label),
                     PREPARE,
                     json!({"id": id, "version": version}),
                 )
                 .map_err(|e| e.to_string())?;
         }
+        let receivers_labels: Vec<_> = receivers.iter().map(|(label, _)| label.clone()).collect();
         let responses =
             futures_util::future::try_join_all(receivers.into_iter().map(|(_, receiver)| async {
                 receiver.await.map_err(|_| WINDOW_CHANGED.to_string())?
@@ -322,7 +330,7 @@ pub(crate) async fn prepare_update_restart(
             .ok_or(PREPARATION_REQUIRED)?;
         restart.check_windows(windows.keys())?;
         restart.prepared = true;
-        Ok(responses)
+        Ok(responses.into_iter().zip(receivers_labels).filter_map(|(response, label)| (!label.contains("_in_")).then_some(response)).collect())
     };
     let result = tokio::time::timeout(Duration::from_secs(8), prepare)
         .await
@@ -369,7 +377,17 @@ pub(crate) async fn get_update_install_blocker(webview: Webview) -> Option<Strin
 }
 
 async fn native_install_blocker(webview: &Webview) -> Option<String> {
-    let state = webview.state::<AppState>();
+    let main = webview.state::<AppState>();
+    let views = webview.state::<crate::session_views::SessionViews>().states();
+    for state in std::iter::once(&*main).chain(views.iter().map(|view| view.as_ref())) {
+        if let Some(reason) = session_blocker(state).await {
+            return Some(reason);
+        }
+    }
+    None
+}
+
+async fn session_blocker(state: &AppState) -> Option<String> {
     if !state.terminal_sessions.lock().await.is_empty() {
         return Some("Close open terminals before restarting.".into());
     }

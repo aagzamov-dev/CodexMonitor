@@ -1,3 +1,4 @@
+use crate::session_views::{session_label, target_label, SessionViews};
 use std::{
     collections::HashMap,
     process::Stdio,
@@ -38,14 +39,13 @@ pub(crate) struct PairedSessions {
     sessions: Mutex<HashMap<String, Arc<Mutex<Option<Client>>>>>,
     authorization: Mutex<()>,
     resolve: Mutex<()>,
-    creating_window: Mutex<()>,
     restart_gate: Arc<RwLock<()>>,
     transfers: files::Transfers,
     profiles: Mutex<HashMap<String, RemoteProfile>>,
 }
 
 impl PairedSessions {
-    fn begin_work(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
+    pub(crate) fn begin_work(&self) -> Result<RwLockReadGuard<'_, ()>, String> {
         self.restart_gate
             .try_read()
             .map_err(|_| "Monitor is preparing to restart.".into())
@@ -99,7 +99,7 @@ impl PairedRestartHost {
         let environment_id = &self.host.environment_id;
         profile::valid_scope(&self.scope)
             && validate_environment_id(environment_id).is_ok()
-            && window_label(&self.scope, environment_id) == label
+            && window_label(&self.scope, environment_id) == target_label(label)
     }
 }
 
@@ -109,7 +109,7 @@ use profile::{RemoteProfile, checked_profile};
 
 #[tauri::command]
 pub(crate) async fn paired_is_authorized(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     scope: String,
 ) -> Result<bool, String> {
@@ -118,7 +118,7 @@ pub(crate) async fn paired_is_authorized(
 
 #[tauri::command]
 pub(crate) async fn paired_authorize(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     scope: String,
 ) -> Result<(), String> {
@@ -135,7 +135,7 @@ pub(crate) async fn paired_authorize(
 
 #[tauri::command]
 pub(crate) async fn paired_hosts(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     scope: String,
 ) -> Result<Vec<PairedHost>, String> {
@@ -148,7 +148,7 @@ pub(crate) async fn paired_hosts(
 
 #[tauri::command]
 pub(crate) async fn paired_pair(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     scope: String,
     code: String,
@@ -173,7 +173,7 @@ fn window_label(scope: &str, host: &str) -> String {
 #[tauri::command]
 pub(crate) async fn paired_window(
     app: AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     host: PairedHost,
     scope: String,
     keep_current: bool,
@@ -185,111 +185,117 @@ pub(crate) async fn paired_window(
         .ok()
         .map(|duration| duration.as_millis());
     validate_environment_id(&host.environment_id)?;
-    let source = window;
-    let sessions = app.state::<PairedSessions>();
-    let _active = sessions.begin_work()?;
-    let profile = checked_profile(&source, &sessions, &scope).await?;
-    let label = window_label(&scope, &host.environment_id);
-    let _creating = sessions.creating_window.lock().await;
-    let window = if let Some(existing) = app.get_webview_window(&label) {
-        existing
-    } else {
-        // A live webview already owns a session and handles reconnect itself.
-        open_host(app.clone(), &sessions, &profile, host.environment_id.clone()).await?;
-        let connected_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .map(|duration| duration.as_millis());
-        let build = async {
-            checked_profile(&source, &sessions, &scope).await?;
-            let mut config = app.config().app.windows.iter().find(|w| w.label == "main")
-                .cloned().ok_or("Missing main window configuration")?;
-            config.label = label.clone();
-            if let Some(hidden) = hidden {
-                config.visible = !hidden;
-                config.focus = false;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, window, scope, keep_current, hidden, startup_ms);
+        Err("Codex Remote requires macOS.".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let sessions = app.state::<PairedSessions>();
+        let _active = sessions.begin_work()?;
+        let views = app.state::<SessionViews>();
+        let _creating = views.switching.lock().await;
+        let profile = checked_profile(&window, &sessions, &scope).await?;
+        let account = crate::session_views::account_for(&window)?;
+        let label = session_label(
+            &window_label(&scope, &host.environment_id),
+            window.window().label(),
+            keep_current,
+        );
+        let fresh = app.get_webview(&label).is_none();
+        open_host(
+            app.clone(),
+            &sessions,
+            &profile,
+            host.environment_id.clone(),
+            label.clone(),
+        )
+        .await?;
+        if fresh {
+            sessions
+                .profiles
+                .lock()
+                .await
+                .insert(label.clone(), profile);
+        }
+        let result = async {
+            if fresh {
+                checked_profile(&window, &sessions, &scope).await?;
+                window_client(&sessions, &label, &host.environment_id).await?.prefetch_indexes().await;
             }
-            config.title = format!("Codex Monitor — {}", host.name);
-            let data = json!({"startupMs": startup_ms, "connectedMs": connected_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
-            sessions.profiles.lock().await.insert(label.clone(), profile);
-            window_client(&sessions, &label, &host.environment_id).await?.prefetch_indexes().await;
-            tauri::WebviewWindowBuilder::from_config(&app, &config)
-                .map_err(|e| e.to_string())?
-                .initialization_script(format!("window.__PAIRED_HOST__ = {data};"))
-                .build().map_err(|e| e.to_string())
+            let connected_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .ok().map(|duration| duration.as_millis());
+            let data = json!({"owner": if keep_current { label.clone() } else { window.window().label().to_string() }, "startupMs": startup_ms, "connectedMs": connected_ms, "scope": scope, "environmentId": host.environment_id, "name": host.name, "online": host.online});
+            let settings = app.state::<crate::state::AppState>().app_settings.lock().await.clone();
+            crate::session_views::present(&window, label.clone(), settings, account, &host.name,
+                format!("window.__PAIRED_HOST__ = {data};"), keep_current, hidden).await
         }.await;
-        let window = match build {
-            Ok(window) => window,
-            Err(error) => {
-                sessions.profiles.lock().await.remove(&label);
-                close_host(&sessions, &label).await;
-                return Err(error);
-            }
-        };
-        let handle = app.clone();
-        window.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(main) = handle.get_webview_window("main") {
-                    if !main.is_visible().unwrap_or(true) {
-                        let _ = main.show();
-                        let _ = main.set_focus();
-                    }
-                }
-                let handle = handle.clone();
-                let id = label.clone();
-                tauri::async_runtime::spawn(async move {
-                    let sessions = handle.state::<PairedSessions>();
-                    sessions.profiles.lock().await.remove(&id);
-                    sessions.transfers.remove(&id).await;
-                    close_host(&sessions, &id).await;
-                });
-            }
-        });
-        window
-    };
-    if hidden.is_some() {
-        // A restart restores window visibility while keeping the main window focused.
-        return Ok(());
+        if result.is_err() && fresh && app.get_webview(&label).is_none() {
+            release_view(&sessions, &label).await;
+        }
+        result
     }
-    window.show().map_err(|e| e.to_string())?;
-    let _ = window.unminimize();
-    window.set_focus().map_err(|e| e.to_string())?;
-    if !keep_current && source.label() != window.label() {
-        source.hide().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+}
+
+pub(crate) async fn release_view(sessions: &PairedSessions, label: &str) {
+    sessions.profiles.lock().await.remove(label);
+    sessions.transfers.remove(label).await;
+    close_host(sessions, label).await;
 }
 
 #[tauri::command]
-pub(crate) fn paired_return(app: AppHandle, window: tauri::WebviewWindow, disconnect: bool) -> Result<(), String> {
-    let sessions = app.state::<PairedSessions>();
-    let _active = sessions.begin_work()?;
-    let main = app.get_webview_window("main").ok_or("Main window unavailable")?;
-    main.show().map_err(|e| e.to_string())?;
-    let _ = main.unminimize();
-    main.set_focus().map_err(|e| e.to_string())?;
-    if window.label().starts_with("paired-") {
-        if disconnect {
-            window.close().map_err(|e| e.to_string())?;
-        } else {
-            window.hide().map_err(|e| e.to_string())?;
-        }
+pub(crate) async fn paired_return(window: tauri::Webview, disconnect: bool) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, disconnect);
+        Err("Codex Remote requires macOS.".into())
     }
-    Ok(())
+    #[cfg(target_os = "macos")]
+    {
+        if !window.label().starts_with("paired-") {
+            return Err(DISCONNECTED.into());
+        }
+        let sessions = window.state::<PairedSessions>();
+        let _active = sessions.begin_work()?;
+        if disconnect
+            && window.window().label() == window.label()
+            && window.window().webviews().len() == 1
+        {
+            return window.window().close().map_err(|e| e.to_string());
+        }
+        crate::session_views::show_machine(&window, None, None, false).await?;
+        if disconnect {
+            if window.window().label() != window.label() {
+                window.close().map_err(|e| e.to_string())?;
+                window.state::<SessionViews>().forget(window.label());
+                release_view(&sessions, window.label()).await;
+            } else {
+                close_host(&sessions, window.label()).await;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn paired_open(
     app: AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     environment_id: String,
     scope: String,
+    new_window: Option<bool>,
 ) -> Result<(), String> {
     let _active = state.begin_work()?;
     let profile = checked_profile(&window, &state, &scope).await?;
-    let label = window_label(&scope, &environment_id);
-    open_host(app.clone(), &state, &profile, environment_id).await?;
+    let target = window_label(&scope, &environment_id);
+    let label = session_label(
+        &target,
+        window.window().label(),
+        new_window.unwrap_or(false),
+    );
+    open_host(app.clone(), &state, &profile, environment_id, label.clone()).await?;
     if let Err(error) = checked_profile(&window, &state, &scope).await {
         close_unclaimed(&app, &state, &label).await;
         return Err(error);
@@ -297,9 +303,14 @@ pub(crate) async fn paired_open(
     Ok(())
 }
 
-async fn open_host(app: AppHandle, state: &PairedSessions, profile: &RemoteProfile, environment_id: String) -> Result<(), String> {
+async fn open_host(
+    app: AppHandle,
+    state: &PairedSessions,
+    profile: &RemoteProfile,
+    environment_id: String,
+    target: String,
+) -> Result<(), String> {
     validate_environment_id(&environment_id)?;
-    let target = window_label(&profile.scope, &environment_id);
     let slot = state.host(&target).await;
     let mut client = slot.lock().await;
     if client.as_ref().is_some_and(|client| !client.tx.is_closed()) {
@@ -329,7 +340,7 @@ async fn open_host(app: AppHandle, state: &PairedSessions, profile: &RemoteProfi
 
 #[tauri::command]
 pub(crate) async fn paired_request(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     environment_id: String,
     method: String,
@@ -342,8 +353,13 @@ pub(crate) async fn paired_request(
     }
     let _active = if matches!(
         method.as_str(),
-        "turn/start" | "turn/steer" | "thread/start" | "thread/compact/start"
-            | "thread/archive" | "thread/name/set" | "thread/fork"
+        "turn/start"
+            | "turn/steer"
+            | "thread/start"
+            | "thread/compact/start"
+            | "thread/archive"
+            | "thread/name/set"
+            | "thread/fork"
     ) {
         Some(state.begin_work()?)
     } else {
@@ -365,13 +381,19 @@ pub(crate) async fn paired_request(
 
 #[tauri::command]
 pub(crate) async fn paired_close(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     environment_id: String,
     scope: String,
+    new_window: Option<bool>,
 ) -> Result<(), String> {
     validate_environment_id(&environment_id)?;
-    let label = window_label(&scope, &environment_id);
+    let target = window_label(&scope, &environment_id);
+    let label = session_label(
+        &target,
+        window.window().label(),
+        new_window.unwrap_or(false),
+    );
     if window.label() == label {
         close_host(&state, &label).await;
     } else if profile::valid_scope(&scope) {
@@ -381,10 +403,13 @@ pub(crate) async fn paired_close(
 }
 
 async fn close_unclaimed(app: &AppHandle, state: &PairedSessions, label: &str) {
-    let _creating = state.creating_window.lock().await;
-    if app.get_webview_window(label).is_none() {
-        close_host(state, label).await;
+    let views = app.state::<SessionViews>();
+    let _creating = views.switching.lock().await;
+    #[cfg(target_os = "macos")]
+    if app.get_webview(label).is_some() {
+        return;
     }
+    close_host(state, label).await;
 }
 
 async fn close_host(state: &PairedSessions, label: &str) {
@@ -399,7 +424,7 @@ async fn close_host(state: &PairedSessions, label: &str) {
 async fn window_client(state: &PairedSessions, label: &str, environment_id: &str) -> Result<Client, String> {
     let profiles = state.profiles.lock().await;
     let profile = profiles.get(label).ok_or(DISCONNECTED)?;
-    if label != window_label(&profile.scope, environment_id) {
+    if target_label(label) != window_label(&profile.scope, environment_id) {
         return Err(DISCONNECTED.into());
     }
     drop(profiles);
@@ -412,7 +437,7 @@ mod git;
 pub(crate) mod files;
 #[tauri::command]
 pub(crate) async fn paired_git(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: State<'_, PairedSessions>,
     environment_id: String,
     cwd: String,

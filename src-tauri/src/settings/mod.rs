@@ -1,15 +1,15 @@
-use tauri::{State, Window};
+use tauri::{Manager, Window};
 
+use crate::session_views::{SessionViews, ViewState};
 use crate::shared::settings_core::{
-    get_app_settings_core, get_codex_config_path_core, update_app_settings_core,
+    get_app_settings_core, get_codex_config_path_core, persist_settings, update_app_settings_core,
 };
-use crate::state::AppState;
 use crate::types::AppSettings;
 use crate::window;
 
 #[tauri::command]
 pub(crate) async fn get_app_settings(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     window: Window,
 ) -> Result<AppSettings, String> {
     let settings = get_app_settings_core(&state.app_settings).await;
@@ -20,12 +20,29 @@ pub(crate) async fn get_app_settings(
 #[tauri::command]
 pub(crate) async fn update_app_settings(
     settings: AppSettings,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     window: Window,
 ) -> Result<AppSettings, String> {
+    let sessions = window.state::<SessionViews>();
+    let mut saved = sessions.preferences.lock().await;
     let previous = state.app_settings.lock().await.clone();
-    let updated =
-        update_app_settings_core(settings, &state.app_settings, &state.settings_path).await?;
+    let primary = window.state::<crate::state::AppState>();
+    let latest = match saved.as_ref() {
+        Some(current) => current.clone(),
+        None => primary.app_settings.lock().await.clone(),
+    };
+    let updated = if state.label == "main" && sessions.states().is_empty() && saved.is_none() {
+        update_app_settings_core(settings, &state.app_settings, &state.settings_path).await?
+    } else {
+        let merged = merge_preferences(&previous, &settings, latest, state.label == "main")?;
+        let persisted = persist_settings(merged, &state.settings_path)?;
+        let mut updated = settings;
+        updated.global_worktrees_folder = persisted.global_worktrees_folder.clone();
+        *saved = Some(persisted);
+        *state.app_settings.lock().await = updated.clone();
+        updated
+    };
+    drop(saved);
     if should_reset_remote_backend(&previous, &updated) {
         // Stop routing notifications and pending reads before publishing the new client.
         state.machine.send_replace(updated.backend_mode.clone());
@@ -40,6 +57,38 @@ pub(crate) async fn update_app_settings(
 #[tauri::command]
 pub(crate) async fn get_codex_config_path() -> Result<String, String> {
     get_codex_config_path_core()
+}
+
+// A background view can save a draft preference from an older snapshot.
+// Only its changed fields belong to this write, never another view's transport.
+fn merge_preferences(
+    previous: &AppSettings,
+    next: &AppSettings,
+    latest: AppSettings,
+    primary: bool,
+) -> Result<AppSettings, String> {
+    let encode = |s: &AppSettings| serde_json::to_value(s).map_err(|e| e.to_string());
+    let old = encode(previous)?;
+    let mut saved = encode(&latest)?;
+    let next = encode(next)?;
+    for (key, value) in next.as_object().ok_or("Invalid settings")? {
+        if !primary
+            && matches!(
+                key.as_str(),
+                "backendMode"
+                    | "remoteBackendProvider"
+                    | "remoteBackendHost"
+                    | "remoteBackendToken"
+                    | "activeRemoteBackendId"
+            )
+        {
+            continue;
+        }
+        if old.get(key) != Some(value) {
+            saved[key] = value.clone();
+        }
+    }
+    serde_json::from_value(saved).map_err(|e| e.to_string())
 }
 
 fn should_reset_remote_backend(previous: &AppSettings, updated: &AppSettings) -> bool {
@@ -62,7 +111,25 @@ fn should_reset_remote_backend(previous: &AppSettings, updated: &AppSettings) ->
 
 #[cfg(test)]
 mod tests {
-    use super::should_reset_remote_backend;
+    use super::{merge_preferences, should_reset_remote_backend};
+
+    #[test]
+    fn a_secondary_save_preserves_the_primary_route_and_recent_edits() {
+        let mut latest = AppSettings::default();
+        latest.backend_mode = BackendMode::Local;
+        latest.theme = "dark".into();
+        let mut previous = latest.clone();
+        previous.theme = "light".into();
+        previous.backend_mode = BackendMode::Remote;
+        let mut changed = previous.clone();
+        changed.remote_backend_host = "secondary".into();
+        changed.codex_bin = Some("other-bin".into());
+        let saved = merge_preferences(&previous, &changed, latest.clone(), false).unwrap();
+        assert_eq!(saved.theme, "dark");
+        assert_eq!(saved.codex_bin, changed.codex_bin);
+        assert_eq!(saved.remote_backend_host, latest.remote_backend_host);
+        assert!(matches!(saved.backend_mode, BackendMode::Local));
+    }
     use crate::types::{AppSettings, BackendMode};
 
     #[test]

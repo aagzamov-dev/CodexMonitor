@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
@@ -186,17 +186,20 @@ pub(crate) async fn call_remote(
         let config = resolve_transport_config(&*state.app_settings.lock().await);
         let event_app = app.clone();
         let disconnect_app = app.clone();
+        let label = state.label.clone();
+        let disconnected_label = label.clone();
+        let backend = Arc::downgrade(&state.remote_backend);
         open_remote_backend(
             config,
             move |event, payload| {
                 if matches!(source.has_changed(), Ok(false)) {
-                    let _ = event_app.emit(event, payload);
+                    let _ = event_app.emit_to(label.as_str(), event, payload);
                 }
             },
             move |connected| async move {
-                let state = disconnect_app.state::<AppState>();
-                mark_remote_disconnected(&state.remote_backend, connected, || {
-                    let _ = disconnect_app.emit(REMOTE_DISCONNECTED_EVENT, ());
+                let Some(backend) = backend.upgrade() else { return };
+                mark_remote_disconnected(&backend, connected, || {
+                    let _ = disconnect_app.emit_to(disconnected_label.as_str(), REMOTE_DISCONNECTED_EVENT, ());
                 })
                 .await;
             },

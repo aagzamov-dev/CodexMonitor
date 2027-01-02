@@ -777,17 +777,6 @@ export default function MainApp({
     isMacPlatform() && !pairedHost && appSettings.backendMode === "local",
     appSettingsLoading || Object.values(threadStatusById).some((status) => status.isProcessing) ||
       Object.values(activeTurnIdByThread).some(Boolean),
-    async () => {
-      invalidateThreadConnections();
-      const updates = workspaces
-        .filter((workspace) => workspace.connected)
-        .flatMap(({ id }) => [refreshAccountInfo(id, true), refreshAccountRateLimits(id, true)]);
-      if (activeWorkspace?.connected && activeThreadId) {
-        await Promise.all([...updates, refreshThread(activeWorkspace.id, activeThreadId)]);
-        return;
-      }
-      await Promise.all(updates);
-    },
     alertError,
   );
   const {

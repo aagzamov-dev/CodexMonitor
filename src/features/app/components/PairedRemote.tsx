@@ -50,14 +50,14 @@ export function PairDialog({onClose, onConnect, scope}: Close & {scope: string; 
     try { await action(); } catch (e) { setError(message(e)); } finally { setBusy(""); }
   }
   const connect = (host: PairedHost, newWindow: boolean) => run("Connecting…", async () => {
-    await paired.open(host.environmentId, scope);
+    await paired.open(host.environmentId, scope, newWindow);
     try {
       if (input.current) return await onConnect(host, newWindow);
     } catch (error) {
-      await paired.close(host.environmentId, scope);
+      await paired.close(host.environmentId, scope, newWindow);
       throw error;
     }
-    await paired.close(host.environmentId, scope);
+    await paired.close(host.environmentId, scope, newWindow);
   });
   return <ModalShell ariaLabel="Codex Remote" cardClassName="pair-card" onBackdropClick={onClose}>
     <div onKeyDown={event => {
@@ -108,7 +108,7 @@ export function PairDialog({onClose, onConnect, scope}: Close & {scope: string; 
         </button>
         <button className="ghost" title="Open in New Window" aria-label={`Open ${host.name} in new window`}
           disabled={!!busy || !host.online} onClick={() => void connect(host, true)}>
-          <AppWindow size={16}/>
+          <AppWindow size={18}/>
         </button>
       </div>)}
       </>}

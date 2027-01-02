@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::AppHandle;
 use tokio::sync::Mutex;
 
 use crate::backend::events::{EventSink, TerminalExit, TerminalOutput};
 use crate::event_sink::TauriEventSink;
-use crate::state::AppState;
+use crate::session_views::ViewState;
 
 pub(crate) struct TerminalSession {
     pub(crate) id: String,
@@ -39,7 +39,7 @@ fn is_terminal_closed_error(message: &str) -> bool {
 }
 
 async fn get_terminal_session(
-    state: &State<'_, AppState>,
+    state: &ViewState<'_>,
     key: &str,
 ) -> Result<Arc<TerminalSession>, String> {
     let sessions = state.terminal_sessions.lock().await;
@@ -102,7 +102,7 @@ fn resolve_locale() -> String {
 
 fn spawn_terminal_reader(
     event_sink: impl EventSink,
-    app: AppHandle,
+    sessions: Arc<Mutex<std::collections::HashMap<String, Arc<TerminalSession>>>>,
     session: Arc<TerminalSession>,
     workspace_id: String,
     terminal_id: String,
@@ -171,8 +171,7 @@ fn spawn_terminal_reader(
             terminal_id,
         });
         tauri::async_runtime::spawn(async move {
-            let state = app.state::<AppState>();
-            let mut sessions = state.terminal_sessions.lock().await;
+            let mut sessions = sessions.lock().await;
             let key = terminal_key(&cleanup_workspace_id, &cleanup_terminal_id);
             let should_remove = sessions
                 .get(&key)
@@ -186,7 +185,7 @@ fn spawn_terminal_reader(
 
 async fn get_workspace_path(
     workspace_id: &str,
-    state: &State<'_, AppState>,
+    state: &ViewState<'_>,
 ) -> Result<PathBuf, String> {
     let workspaces = state.workspaces.lock().await;
     let entry = workspaces
@@ -201,7 +200,7 @@ pub(crate) async fn terminal_open(
     terminal_id: String,
     cols: u16,
     rows: u16,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<TerminalSessionInfo, String> {
     if terminal_id.is_empty() {
@@ -273,10 +272,10 @@ pub(crate) async fn terminal_open(
         }
         sessions.insert(key, Arc::clone(&session));
     }
-    let event_sink = TauriEventSink::new(app.clone());
+    let event_sink = TauriEventSink::new(app, &state);
     spawn_terminal_reader(
         event_sink,
-        app,
+        state.terminal_sessions.clone(),
         Arc::clone(&session),
         workspace_id,
         terminal_id,
@@ -291,7 +290,7 @@ pub(crate) async fn terminal_write(
     workspace_id: String,
     terminal_id: String,
     data: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<(), String> {
     let key = terminal_key(&workspace_id, &terminal_id);
     let session = get_terminal_session(&state, &key).await?;
@@ -324,7 +323,7 @@ pub(crate) async fn terminal_resize(
     terminal_id: String,
     cols: u16,
     rows: u16,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<(), String> {
     let key = terminal_key(&workspace_id, &terminal_id);
     let session = get_terminal_session(&state, &key).await?;
@@ -356,7 +355,7 @@ pub(crate) async fn terminal_resize(
 pub(crate) async fn terminal_close(
     workspace_id: String,
     terminal_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<(), String> {
     let key = terminal_key(&workspace_id, &terminal_id);
     let mut sessions = state.terminal_sessions.lock().await;

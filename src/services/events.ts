@@ -1,5 +1,6 @@
 import { pairedHost } from "./pairedHost";
 import { pairedAdapter } from "./tauri";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AppServerEvent,
@@ -36,6 +37,10 @@ function createEventHub<T>(eventName: string) {
     if (unlisten || listenPromise) {
       return;
     }
+    // Global Tauri listeners receive even events addressed to other webviews.
+    const target = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
+      ? { kind: "Webview" as const, label: getCurrentWebview().label }
+      : undefined;
     listenPromise = listen<T>(eventName, (event) => {
       for (const listener of listeners) {
         try {
@@ -44,7 +49,7 @@ function createEventHub<T>(eventName: string) {
           console.error(`[events] ${eventName} listener failed`, error);
         }
       }
-    });
+    }, { target });
     listenPromise
       .then((handler) => {
         listenPromise = null;
@@ -405,8 +410,8 @@ export function subscribeUpdateRestart(
   cancel: (id: string) => void,
 ) {
   let disposed = false;
-  const subscriptions = import("@tauri-apps/api/webviewWindow").then(async ({ getCurrentWebviewWindow }) => {
-    const current = getCurrentWebviewWindow();
+  const subscriptions = import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
+    const current = getCurrentWebview();
     const stopCancel = await current.listen<{ id: string }>("monitor-update-cancel", ({ payload }) => {
       if (!disposed) cancel(payload.id);
     });

@@ -48,7 +48,7 @@ it("does not switch machines when a connection finishes after dismissal", async 
   unmount();
   await act(async () => finish());
   expect(connect).not.toHaveBeenCalled();
-  expect(api.close).toHaveBeenCalledWith("pc", "second");
+  expect(api.close).toHaveBeenCalledWith("pc", "second", false);
 });
 
 it("keeps temporary codes out of enrollment and lets the user retry a declined request", async () => {
@@ -76,5 +76,5 @@ it("releases a preconnected PC when an account switch cancels the window", async
   render(<PairDialog scope="previous" onClose={vi.fn()} onConnect={connect} />);
   fireEvent.click(await screen.findByRole("button", { name: /Office Connect/ }));
   await screen.findByRole("alert");
-  expect(api.close).toHaveBeenCalledWith("pc", "previous");
+  expect(api.close).toHaveBeenCalledWith("pc", "previous", false);
 });

@@ -11,7 +11,7 @@ it("ignores late discovery after an account switch and isolates cached shortcuts
   localStorage.setItem("codexmonitor.machineShortcuts", JSON.stringify([pc]));
   let finish!: (list: typeof pc[]) => void;
   hosts.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue([]);
-  const view = renderHook(scope => usePairedComputers(true, undefined, scope), { initialProps: "legacy-" + "a".repeat(64) });
+  const view = renderHook(scope => usePairedComputers(true, scope), { initialProps: "legacy-" + "a".repeat(64) });
   expect(view.result.current.computers).toEqual([pc]);
   view.rerender("second");
   expect(view.result.current.computers).toEqual([]);

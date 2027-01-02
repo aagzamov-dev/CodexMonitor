@@ -1,16 +1,16 @@
 use serde_json::json;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 use crate::remote_backend;
 use crate::shared::local_usage_core;
-use crate::state::AppState;
+use crate::session_views::ViewState;
 use crate::types::LocalUsageSnapshot;
 
 #[tauri::command]
 pub(crate) async fn local_usage_snapshot(
     days: Option<u32>,
     workspace_path: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<LocalUsageSnapshot, String> {
     if remote_backend::is_remote_mode(&*state).await {

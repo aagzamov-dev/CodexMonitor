@@ -30,6 +30,7 @@ mod rules;
 mod settings;
 mod shared;
 mod state;
+mod session_views;
 mod storage;
 mod tailscale;
 #[cfg(desktop)]
@@ -117,6 +118,10 @@ pub fn run_since(started: std::time::SystemTime) {
     let builder = builder
         .append_invoke_initialization_script(format!(";window.__MONITOR_LAUNCH_MS__ = {launch_ms};"))
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, WindowEvent::Destroyed) {
+                session_views::dispose_window(window);
+            }
             if window.label() != "main" {
                 return;
             }
@@ -129,6 +134,7 @@ pub fn run_since(started: std::time::SystemTime) {
         .setup(|app| {
             let state = state::AppState::load(&app.handle());
             app.manage(state);
+            app.manage(session_views::SessionViews::default());
             app.manage(paired::PairedSessions::default());
             #[cfg(target_os = "macos")]
             {
@@ -332,7 +338,11 @@ pub fn run_since(started: std::time::SystemTime) {
             #[cfg(target_os = "macos")]
             monitor_accounts::monitor_add_account,
             #[cfg(target_os = "macos")]
-            monitor_accounts::monitor_switch_account,
+            session_views::monitor_show_account,
+            #[cfg(target_os = "macos")]
+            session_views::monitor_show_machine,
+            #[cfg(target_os = "macos")]
+            session_views::monitor_view_ready,
             codex::codex_login,
             codex::codex_login_cancel,
             codex::skills_list,
@@ -392,14 +402,18 @@ pub fn run_since(started: std::time::SystemTime) {
             // These stdio children belong to this window process, independently
             // of the optional TCP daemon and its keep-running preference.
             let state = app_handle.state::<state::AppState>();
-            tauri::async_runtime::block_on(
-                shared::workspaces_core::shutdown_local_sessions(&state.sessions),
-            );
+            let views = app_handle.state::<session_views::SessionViews>().states();
+            tauri::async_runtime::block_on(async {
+                shared::workspaces_core::shutdown_local_sessions(&state.sessions).await;
+                for view in views {
+                    shared::workspaces_core::shutdown_local_sessions(&view.sessions).await;
+                }
+            });
         }
 
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen { .. } = event {
-            if let Some(window) = app_handle.get_webview_window("main") {
+            if let Some(window) = app_handle.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }

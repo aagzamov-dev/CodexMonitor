@@ -490,6 +490,7 @@ describe("Sidebar", () => {
 
   it("lists saved local accounts and offers Add account from home", () => {
     const change = vi.fn();
+    const refreshProfiles = vi.fn();
     render(
       <Sidebar
         {...baseProps}
@@ -498,14 +499,24 @@ describe("Sidebar", () => {
           activeId: "official",
           busy: false,
           switching: false,
+          refreshProfiles,
           change,
         }}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(refreshProfiles).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: /Official/ }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Work" }));
     expect(change).toHaveBeenCalledWith("work");
+    expect(screen.queryByRole("dialog", { name: "Account" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(screen.queryByRole("button", { name: "Open Official in new window" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Work in new window" }));
+    expect(change).toHaveBeenCalledWith("work", true);
+    expect(screen.queryByRole("dialog", { name: "Account" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(screen.getByText(/Projects and chat history are shared/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     expect(change).toHaveBeenCalledWith();
     expect(baseProps.onSwitchAccount).not.toHaveBeenCalled();

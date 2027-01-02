@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useRef } from "react";
 import {
   isGlassSupported,
@@ -21,6 +22,8 @@ export function useLiquidGlassEffect({ reduceTransparency, onDebug }: Params) {
     const apply = async () => {
       try {
         const window = getCurrentWindow();
+        // Child views share the native effects already applied by the window's root.
+        if ("__TAURI_INTERNALS__" in globalThis && getCurrentWebview().label !== window.label) return;
         if (reduceTransparency) {
           if (supportedRef.current === null) {
             supportedRef.current = await isGlassSupported();

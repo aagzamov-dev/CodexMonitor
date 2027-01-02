@@ -1,11 +1,10 @@
-use tauri::State;
 
 use crate::shared::prompts_core::{self, CustomPromptEntry};
-use crate::state::AppState;
+use crate::session_views::ViewState;
 
 #[tauri::command]
 pub(crate) async fn prompts_list(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
 ) -> Result<Vec<CustomPromptEntry>, String> {
     prompts_core::prompts_list_core(&state.workspaces, &state.settings_path, workspace_id).await
@@ -13,7 +12,7 @@ pub(crate) async fn prompts_list(
 
 #[tauri::command]
 pub(crate) async fn prompts_workspace_dir(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
 ) -> Result<String, String> {
     prompts_core::prompts_workspace_dir_core(&state.workspaces, &state.settings_path, workspace_id)
@@ -22,7 +21,7 @@ pub(crate) async fn prompts_workspace_dir(
 
 #[tauri::command]
 pub(crate) async fn prompts_global_dir(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
 ) -> Result<String, String> {
     prompts_core::prompts_global_dir_core(&state.workspaces, workspace_id).await
@@ -30,7 +29,7 @@ pub(crate) async fn prompts_global_dir(
 
 #[tauri::command]
 pub(crate) async fn prompts_create(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
     scope: String,
     name: String,
@@ -53,7 +52,7 @@ pub(crate) async fn prompts_create(
 
 #[tauri::command]
 pub(crate) async fn prompts_update(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
     path: String,
     name: String,
@@ -76,7 +75,7 @@ pub(crate) async fn prompts_update(
 
 #[tauri::command]
 pub(crate) async fn prompts_delete(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
     path: String,
 ) -> Result<(), String> {
@@ -86,7 +85,7 @@ pub(crate) async fn prompts_delete(
 
 #[tauri::command]
 pub(crate) async fn prompts_move(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     workspace_id: String,
     path: String,
     scope: String,

@@ -391,17 +391,24 @@ pub(crate) fn handle_menu_event<R: tauri::Runtime>(
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn active_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::WebviewWindow<R>> {
-    app.webview_windows().into_values()
-        .find(|w| w.label().starts_with("paired-") && w.is_focused().unwrap_or(false))
-        .or_else(|| app.get_webview_window("main"))
+    app.get_webview_window("main")
+}
+
+#[cfg(target_os = "macos")]
+fn active_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::Window<R>> {
+    app.windows().into_values()
+        .find(|w| w.label() != "about" && w.is_focused().unwrap_or(false))
+        .or_else(|| app.get_window("main"))
 }
 
 fn emit_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &str) {
     if let Some(window) = active_window(app) {
         let _ = window.show();
         let _ = window.set_focus();
-        let _ = window.emit_to(window.label(), event, ());
+        let label = app.state::<crate::session_views::SessionViews>().active(window.label());
+        let _ = window.emit_to(label.as_str(), event, ());
     } else {
         let _ = app.emit(event, ());
     }

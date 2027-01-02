@@ -836,8 +836,16 @@ export function monitorAddAccount() {
   return nativeInvoke<MonitorAccounts>("monitor_add_account");
 }
 
-export function monitorSwitchAccount(id: string) {
-  return nativeInvoke<MonitorAccounts>("monitor_switch_account", { id });
+export function monitorViewReady() {
+  return nativeInvoke<void>("monitor_view_ready");
+}
+
+export function monitorShowAccount(id: string, newWindow: boolean) {
+  return nativeInvoke<void>("monitor_show_account", { id, newWindow });
+}
+
+export function monitorShowMachine(id: string | null, newWindow: boolean) {
+  return nativeInvoke<void>("monitor_show_machine", { id, newWindow });
 }
 
 export async function runCodexLogin(workspaceId: string) {
@@ -1366,8 +1374,8 @@ export const paired = {
   authorize: (scope: string) => nativeInvoke<void>("paired_authorize", { scope }),
   hosts: (scope: string) => nativeInvoke<PairedHost[]>("paired_hosts", { scope }),
   pair: (code: string, scope: string) => nativeInvoke<PairedHost[]>("paired_pair", { code, scope }),
-  open: (environmentId: string, scope: string) => nativeInvoke<void>("paired_open", { environmentId, scope }),
-  close: (environmentId: string, scope: string) => nativeInvoke<void>("paired_close", { environmentId, scope }),
+  open: (environmentId: string, scope: string, newWindow = false) => nativeInvoke<void>("paired_open", { environmentId, scope, newWindow }),
+  close: (environmentId: string, scope: string, newWindow = false) => nativeInvoke<void>("paired_close", { environmentId, scope, newWindow }),
   request: <T>(environmentId: string, method: string, params: Record<string, unknown>) =>
     nativeInvoke<T>("paired_request", { environmentId, method, params }),
 };

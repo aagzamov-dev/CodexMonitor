@@ -41,8 +41,17 @@ pub(crate) async fn get_app_settings_core(app_settings: &Mutex<AppSettings>) -> 
 }
 
 pub(crate) async fn update_app_settings_core(
-    mut settings: AppSettings,
+    settings: AppSettings,
     app_settings: &Mutex<AppSettings>,
+    settings_path: &PathBuf,
+) -> Result<AppSettings, String> {
+    let settings = persist_settings(settings, settings_path)?;
+    *app_settings.lock().await = settings.clone();
+    Ok(settings)
+}
+
+pub(crate) fn persist_settings(
+    mut settings: AppSettings,
     settings_path: &PathBuf,
 ) -> Result<AppSettings, String> {
     settings.global_worktrees_folder = settings
@@ -54,8 +63,6 @@ pub(crate) async fn update_app_settings_core(
     let _ = codex_config::write_apps_enabled(settings.experimental_apps_enabled);
     let _ = codex_config::write_personality(settings.personality.as_str());
     write_settings(settings_path, &settings)?;
-    let mut current = app_settings.lock().await;
-    *current = settings.clone();
     Ok(settings)
 }
 

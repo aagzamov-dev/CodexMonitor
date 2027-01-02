@@ -77,3 +77,18 @@ it("routes shared components to their paired window without touching local works
   await paired.window(host,true,"second");
   expect(native).toHaveBeenCalledWith("paired_window",{host,keepCurrent:true,scope:"second"});
 });
+
+it("only opens a separate session when explicitly requested", async () => {
+  const { monitorShowAccount, monitorShowMachine } = await import("./tauri");
+  native.mockReset().mockResolvedValue(undefined);
+  await monitorShowMachine("tcp-1", false);
+  await monitorShowMachine(null, true);
+  await monitorShowAccount("second", false);
+  await monitorShowAccount("official", true);
+  expect(native.mock.calls).toEqual([
+    ["monitor_show_machine", { id: "tcp-1", newWindow: false }],
+    ["monitor_show_machine", { id: null, newWindow: true }],
+    ["monitor_show_account", { id: "second", newWindow: false }],
+    ["monitor_show_account", { id: "official", newWindow: true }],
+  ]);
+});

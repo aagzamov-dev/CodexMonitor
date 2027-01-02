@@ -1,12 +1,13 @@
 use serde_json::json;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 use self::io::TextFileResponse;
 use self::policy::{FileKind, FileScope};
 use crate::remote_backend;
 use crate::shared::codex_core;
 use crate::shared::files_core::{file_read_core, file_write_core};
+use crate::session_views::ViewState;
 use crate::state::AppState;
 
 pub(crate) mod io;
@@ -66,7 +67,7 @@ pub(crate) async fn file_read(
     scope: FileScope,
     kind: FileKind,
     workspace_id: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<TextFileResponse, String> {
     file_read_impl(scope, kind, workspace_id, &*state, &app).await
@@ -78,7 +79,7 @@ pub(crate) async fn file_write(
     kind: FileKind,
     workspace_id: Option<String>,
     content: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     file_write_impl(scope, kind, workspace_id, content, &*state, &app).await
@@ -87,7 +88,7 @@ pub(crate) async fn file_write(
 #[tauri::command]
 pub(crate) async fn read_image_as_data_url(
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<String, String> {
     let trimmed_path = path.trim();

@@ -58,31 +58,45 @@ pub(crate) struct TraySessionUsage {
 
 #[derive(Default)]
 pub(crate) struct TrayState {
-    tray_threads: Mutex<Vec<TrayRecentThreadEntry>>,
-    session_usage: Mutex<Option<TraySessionUsage>>,
+    tray_threads: Mutex<HashMap<String, Vec<TrayRecentThreadEntry>>>,
+    session_usage: Mutex<HashMap<String, Option<TraySessionUsage>>>,
     thread_targets_by_menu_id: Mutex<HashMap<String, TrayOpenThreadPayload>>,
+}
+
+impl TrayState {
+    fn snapshot(&self, label: &str) -> (Vec<TrayRecentThreadEntry>, Option<TraySessionUsage>) {
+        let threads = self.tray_threads.lock().unwrap().get(label).cloned().unwrap_or_default();
+        let usage = self.session_usage.lock().unwrap().get(label).cloned().flatten();
+        (threads, usage)
+    }
 }
 
 #[tauri::command]
 pub(crate) fn set_tray_recent_threads<R: tauri::Runtime>(
     app: AppHandle<R>,
+    webview: tauri::Webview<R>,
     state: tauri::State<'_, TrayState>,
     entries: Vec<TrayRecentThreadEntry>,
 ) -> Result<(), String> {
+    if webview.window().label() != "main" {
+        return Ok(());
+    }
     let normalized = normalize_tray_threads(entries);
     {
         let mut tray_threads = state
             .tray_threads
             .lock()
             .map_err(|_| "failed to lock tray threads".to_string())?;
-        if *tray_threads == normalized {
+        if tray_threads.get(webview.label()) == Some(&normalized) {
             return Ok(());
         }
-        *tray_threads = normalized;
+        tray_threads.insert(webview.label().to_owned(), normalized);
     }
 
     #[cfg(target_os = "macos")]
-    update_tray_menu(&app, &state)?;
+    if app.state::<crate::session_views::SessionViews>().active("main") == webview.label() {
+        update_tray_menu(&app, &state)?;
+    }
 
     Ok(())
 }
@@ -90,23 +104,29 @@ pub(crate) fn set_tray_recent_threads<R: tauri::Runtime>(
 #[tauri::command]
 pub(crate) fn set_tray_session_usage<R: tauri::Runtime>(
     app: AppHandle<R>,
+    webview: tauri::Webview<R>,
     state: tauri::State<'_, TrayState>,
     usage: Option<TraySessionUsage>,
 ) -> Result<(), String> {
+    if webview.window().label() != "main" {
+        return Ok(());
+    }
     let normalized = normalize_session_usage(usage);
     {
         let mut session_usage = state
             .session_usage
             .lock()
             .map_err(|_| "failed to lock tray session usage".to_string())?;
-        if *session_usage == normalized {
+        if session_usage.get(webview.label()) == Some(&normalized) {
             return Ok(());
         }
-        *session_usage = normalized;
+        session_usage.insert(webview.label().to_owned(), normalized);
     }
 
     #[cfg(target_os = "macos")]
-    update_tray_menu(&app, &state)?;
+    if app.state::<crate::session_views::SessionViews>().active("main") == webview.label() {
+        update_tray_menu(&app, &state)?;
+    }
 
     Ok(())
 }
@@ -310,7 +330,7 @@ fn normalize_session_usage(usage: Option<TraySessionUsage>) -> Option<TraySessio
 }
 
 #[cfg(target_os = "macos")]
-fn update_tray_menu<R: Runtime>(
+pub(crate) fn update_tray_menu<R: Runtime>(
     app: &tauri::AppHandle<R>,
     state: &TrayState,
 ) -> Result<(), String> {
@@ -327,16 +347,8 @@ fn build_tray_menu<R: Runtime>(
     state: &TrayState,
 ) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
-    let tray_threads = state
-        .tray_threads
-        .lock()
-        .map(|entries| entries.clone())
-        .unwrap_or_default();
-    let session_usage = state
-        .session_usage
-        .lock()
-        .map(|usage| usage.clone())
-        .unwrap_or_default();
+    let label = app.state::<crate::session_views::SessionViews>().active("main");
+    let (tray_threads, session_usage) = state.snapshot(&label);
     let thread_sections = build_thread_menu_sections(&tray_threads);
     let usage_items = build_usage_menu_items(app, session_usage.as_ref())?;
     if let Ok(mut targets) = state.thread_targets_by_menu_id.lock() {
@@ -474,7 +486,7 @@ fn handle_tray_menu_event<R: Runtime>(app: &tauri::AppHandle<R>, event: MenuEven
 
 #[cfg(target_os = "macos")]
 fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -483,8 +495,9 @@ fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
 
 #[cfg(target_os = "macos")]
 fn emit_open_thread_event<R: Runtime>(app: &tauri::AppHandle<R>, payload: TrayOpenThreadPayload) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit(TRAY_OPEN_THREAD_EVENT, payload);
+    if let Some(window) = app.get_window("main") {
+        let label = app.state::<crate::session_views::SessionViews>().active(window.label());
+        let _ = window.emit_to(label.as_str(), TRAY_OPEN_THREAD_EVENT, payload);
     } else {
         let _ = app.emit(TRAY_OPEN_THREAD_EVENT, payload);
     }
@@ -517,6 +530,16 @@ mod tests {
             thread_label: thread_label.to_string(),
             updated_at,
         }
+    }
+
+    #[test]
+    fn tray_usage_follows_main_selection() {
+        let state = super::TrayState::default();
+        let usage = super::TraySessionUsage { session_label: "Work".into(), weekly_label: None };
+        state.session_usage.lock().unwrap().insert("work".into(), Some(usage.clone()));
+        assert_eq!(state.snapshot("main").1, None);
+        assert_eq!(state.snapshot("work").1, Some(usage));
+        assert_eq!(state.snapshot("main").1, None);
     }
 
     #[test]

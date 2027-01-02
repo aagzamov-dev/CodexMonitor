@@ -55,6 +55,8 @@ sha2 = "0.10"
 portable-pty = "0.8"
 
 [target."cfg(target_os = \"macos\")".dependencies]
+# Child webviews keep the native Mac window and its full-screen Space intact.
+tauri = { version = "2.10.3", features = ["unstable"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSString"] }

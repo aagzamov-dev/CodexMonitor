@@ -1,6 +1,7 @@
 import { UpdateButton } from "@/features/update/components/UpdateButton";
-import type { MonitorAccountMenu } from "../hooks/useMonitorAccounts";
+import { monitorAccountHistoryNotice, type MonitorAccountMenu } from "../hooks/useMonitorAccounts";
 import { useState } from "react";
+import AppWindow from "lucide-react/dist/esm/icons/app-window";
 import ChevronUp from "lucide-react/dist/esm/icons/chevron-up";
 import CircleHelp from "lucide-react/dist/esm/icons/circle-help";
 import ChartPie from "lucide-react/dist/esm/icons/chart-pie";
@@ -88,7 +89,9 @@ export function SidebarBottomRail(props: SidebarBottomRailProps) {
     <button type="button" className="profile-trigger" aria-label="Account" aria-haspopup="dialog"
       aria-expanded={menu.isOpen && !usage} onClick={() => {
         setUsage(false);
-        menu.setOpen(usage || !menu.isOpen);
+        const opening = usage || !menu.isOpen;
+        menu.setOpen(opening);
+        if (opening) void local?.refreshProfiles();
       }}>
       <span className="profile-avatar">{name === "Account" ? <User size={14} /> : initials}</span>
       <span className="profile-name">{name}</span><ChevronUp size={13} />
@@ -119,20 +122,34 @@ export function SidebarBottomRail(props: SidebarBottomRailProps) {
         <button onClick={openUsage}><ChartPie />Usage</button>
         {local && <>
           <hr />
-          {local.accounts.map(({ id, label }) => (
-            <button key={id} type="button" title={label}
-              aria-pressed={id === local.activeId}
-              disabled={local.busy || local.switching || id === local.activeId}
-              onClick={() => void local.change(id)}>
-              <User /><span className="account-label">{label}</span>
-              {id === local.activeId && <small>Current</small>}
-            </button>
-          ))}
+          <small className="account-history-notice">{monitorAccountHistoryNotice}</small>
+          {local.accounts.map(({ id, label }) => {
+            const current = id === local.activeId;
+            const openLabel = `Open ${label} in new window`;
+            return (
+              <div key={id} className="sidebar-switch-row">
+                <button type="button" title={label}
+                  aria-pressed={current}
+                  disabled={local.switching || current}
+                  onClick={() => action(() => void local.change(id))}>
+                  <User aria-hidden /><span className="account-label">{label}</span>
+                  {current && <small>Current</small>}
+                </button>
+                {!current && (
+                  <button type="button" className="sidebar-new-window"
+                    aria-label={openLabel} title={openLabel} disabled={local.switching}
+                    onClick={() => action(() => void local.change(id, true))}>
+                    <AppWindow size={18} aria-hidden />
+                  </button>
+                )}
+              </div>
+            );
+          })}
           <button type="button" disabled={local.busy || local.switching}
             onClick={() => void local.change()}>
             <User />{local.switching ? "Switching account…" : "Add account"}
           </button>
-          {local.busy && <small>Finish active turns to switch accounts</small>}
+          {local.busy && <small>Finish active turns to add an account</small>}
         </>}
         {!local && props.showAccountSwitcher && !pairedHost && <button disabled={props.accountDisabled}
           onClick={props.onSwitchAccount}><User />{props.accountActionLabel}</button>}

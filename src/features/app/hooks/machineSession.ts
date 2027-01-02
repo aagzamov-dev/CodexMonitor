@@ -18,6 +18,18 @@ export function selectMachine<T extends Connection>(settings: T, id: string | nu
   };
 }
 
+// A retained view must keep the route it was created for, even when editing the server list.
+export function preserveMachine<T extends Connection>(current: Connection, next: T) {
+  return {
+    ...next,
+    backendMode: current.backendMode,
+    activeRemoteBackendId: current.activeRemoteBackendId,
+    remoteBackendHost: current.remoteBackendHost,
+    remoteBackendProvider: current.remoteBackendProvider,
+    remoteBackendToken: current.remoteBackendToken,
+  };
+}
+
 export function machineId(settings: Pick<Connection, "backendMode" | "activeRemoteBackendId" | "remoteBackendHost">) {
   if (settings.backendMode === "local") return "local";
   return JSON.stringify([settings.activeRemoteBackendId, settings.remoteBackendHost.trim().toLowerCase()]);
@@ -39,6 +51,19 @@ export function storagePrefix(id: string) {
     // Keep the local namespace when persistence is unavailable.
   }
   return id === owner ? "" : "codexmonitor.machine." + id + ".";
+}
+
+export function accountPrefix(account: string, owner: string) {
+  if (owner !== "main") return `codexmonitor.window.${owner}.${account}.`;
+  const key = "codexmonitor.legacyAccount";
+  try {
+    const original = localStorage.getItem(key);
+    if (original === null) localStorage.setItem(key, account);
+    if (original === null || original === account) return "";
+  } catch {
+    // Keep accounts separate even when the browser blocks persistence.
+  }
+  return `codexmonitor.account.${account}.`;
 }
 
 export const MachinePrefix = createContext("");

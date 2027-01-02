@@ -1,4 +1,4 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 export type DragDropPayload = {
   type: "enter" | "over" | "leave" | "drop";
@@ -24,7 +24,7 @@ function start(options?: SubscriptionOptions) {
   if (unlisten || listenPromise) {
     return;
   }
-  listenPromise = getCurrentWindow()
+  listenPromise = getCurrentWebview()
     .onDragDropEvent((event) => {
       for (const listener of listeners) {
         try {

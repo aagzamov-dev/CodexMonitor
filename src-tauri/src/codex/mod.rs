@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 
 pub(crate) mod args;
 pub(crate) mod config;
@@ -16,12 +16,12 @@ use crate::event_sink::TauriEventSink;
 use crate::remote_backend;
 use crate::shared::agents_config_core;
 use crate::shared::codex_core::{self, insert_optional_nullable_string};
-use crate::state::AppState;
+use crate::session_views::ViewState;
 use crate::types::WorkspaceEntry;
 
-fn emit_thread_live_event(app: &AppHandle, workspace_id: &str, method: &str, params: Value) {
-    let _ = app.emit(
-        "app-server-event",
+fn emit_thread_live_event(app: &AppHandle, label: &str, workspace_id: &str, method: &str, params: Value) {
+    let _ = app.emit_to(
+        label, "app-server-event",
         AppServerEvent {
             workspace_id: workspace_id.to_string(),
             message: json!({
@@ -37,17 +37,18 @@ pub(crate) async fn spawn_workspace_session(
     default_codex_bin: Option<String>,
     codex_args: Option<String>,
     app_handle: AppHandle,
+    state: &crate::state::AppState,
     codex_home: Option<PathBuf>,
 ) -> Result<Arc<WorkspaceSession>, String> {
     #[cfg(target_os = "macos")]
-    if let Some((home, overrides)) = crate::monitor_accounts::active_profile(&app_handle)? {
+    if let Some((home, overrides)) = crate::monitor_accounts::active_profile(&app_handle, state)? {
         return crate::backend::app_server::spawn_configured_session(
             entry, default_codex_bin, codex_args, Some(home),
-            app_handle.package_info().version.to_string(), TauriEventSink::new(app_handle), overrides,
+            app_handle.package_info().version.to_string(), TauriEventSink::new(app_handle, state), overrides,
         ).await;
     }
     let client_version = app_handle.package_info().version.to_string();
-    let event_sink = TauriEventSink::new(app_handle);
+    let event_sink = TauriEventSink::new(app_handle, state);
     spawn_workspace_session_inner(
         entry,
         default_codex_bin,
@@ -68,7 +69,7 @@ pub(crate) fn is_codex_bundled(codex_bin: Option<String>) -> bool {
 pub(crate) async fn codex_doctor(
     codex_bin: Option<String>,
     codex_args: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<Value, String> {
     crate::shared::codex_aux_core::codex_doctor_core(&state.app_settings, codex_bin, codex_args)
         .await
@@ -78,7 +79,7 @@ pub(crate) async fn codex_doctor(
 pub(crate) async fn codex_update(
     codex_bin: Option<String>,
     codex_args: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<Value, String> {
     crate::shared::codex_update_core::codex_update_core(&state.app_settings, codex_bin, codex_args)
         .await
@@ -87,7 +88,7 @@ pub(crate) async fn codex_update(
 #[tauri::command]
 pub(crate) async fn start_thread(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -108,7 +109,7 @@ pub(crate) async fn resume_thread(
     workspace_id: String,
     thread_id: String,
     recent_turns: Option<bool>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -134,7 +135,7 @@ pub(crate) async fn resume_thread(
 pub(crate) async fn release_thread(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -156,7 +157,7 @@ pub(crate) async fn read_thread(
     thread_id: String,
     include_turns: Option<bool>,
     older_cursor: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let include_turns = include_turns.unwrap_or(false);
@@ -181,7 +182,7 @@ pub(crate) async fn read_thread(
 pub(crate) async fn thread_live_subscribe(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -203,6 +204,7 @@ pub(crate) async fn thread_live_subscribe(
     let subscription_id = format!("{}:{}", workspace_id, thread_id);
     emit_thread_live_event(
         &app,
+        &state.label,
         &workspace_id,
         "thread/live_attached",
         json!({
@@ -221,7 +223,7 @@ pub(crate) async fn thread_live_subscribe(
 pub(crate) async fn thread_live_unsubscribe(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -242,6 +244,7 @@ pub(crate) async fn thread_live_unsubscribe(
     .await?;
     emit_thread_live_event(
         &app,
+        &state.label,
         &workspace_id,
         "thread/live_detached",
         json!({
@@ -257,7 +260,7 @@ pub(crate) async fn thread_live_unsubscribe(
 pub(crate) async fn fork_thread(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -279,7 +282,7 @@ pub(crate) async fn list_threads(
     cursor: Option<String>,
     limit: Option<u32>,
     sort_key: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -305,7 +308,7 @@ pub(crate) async fn list_mcp_server_status(
     workspace_id: String,
     cursor: Option<String>,
     limit: Option<u32>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -325,7 +328,7 @@ pub(crate) async fn list_mcp_server_status(
 pub(crate) async fn archive_thread(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -345,7 +348,7 @@ pub(crate) async fn archive_thread(
 pub(crate) async fn compact_thread(
     workspace_id: String,
     thread_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -366,7 +369,7 @@ pub(crate) async fn set_thread_name(
     workspace_id: String,
     thread_id: String,
     name: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -410,7 +413,7 @@ pub(crate) async fn send_user_message(
     images: Option<Vec<String>>,
     app_mentions: Option<Vec<Value>>,
     collaboration_mode: Option<Value>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
     request: Request<'_>,
 ) -> Result<Value, String> {
@@ -471,7 +474,7 @@ pub(crate) async fn turn_steer(
     text: String,
     images: Option<Vec<String>>,
     app_mentions: Option<Vec<Value>>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -512,7 +515,7 @@ pub(crate) async fn turn_steer(
 #[tauri::command]
 pub(crate) async fn collaboration_mode_list(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -533,7 +536,7 @@ pub(crate) async fn turn_interrupt(
     workspace_id: String,
     thread_id: String,
     turn_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -555,7 +558,7 @@ pub(crate) async fn start_review(
     thread_id: String,
     target: Value,
     delivery: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -586,7 +589,7 @@ pub(crate) async fn start_review(
 #[tauri::command]
 pub(crate) async fn model_list(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -607,7 +610,7 @@ pub(crate) async fn experimental_feature_list(
     workspace_id: String,
     cursor: Option<String>,
     limit: Option<u32>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -631,7 +634,7 @@ pub(crate) async fn experimental_feature_list(
 pub(crate) async fn set_codex_feature_flag(
     feature_key: String,
     enabled: bool,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -653,7 +656,7 @@ pub(crate) async fn set_codex_feature_flag(
 
 #[tauri::command]
 pub(crate) async fn get_agents_settings(
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<agents_config_core::AgentsSettingsDto, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -668,7 +671,7 @@ pub(crate) async fn get_agents_settings(
 #[tauri::command]
 pub(crate) async fn set_agents_core_settings(
     input: agents_config_core::SetAgentsCoreInput,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<agents_config_core::AgentsSettingsDto, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -688,7 +691,7 @@ pub(crate) async fn set_agents_core_settings(
 #[tauri::command]
 pub(crate) async fn create_agent(
     input: agents_config_core::CreateAgentInput,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<agents_config_core::AgentsSettingsDto, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -704,7 +707,7 @@ pub(crate) async fn create_agent(
 #[tauri::command]
 pub(crate) async fn update_agent(
     input: agents_config_core::UpdateAgentInput,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<agents_config_core::AgentsSettingsDto, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -720,7 +723,7 @@ pub(crate) async fn update_agent(
 #[tauri::command]
 pub(crate) async fn delete_agent(
     input: agents_config_core::DeleteAgentInput,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<agents_config_core::AgentsSettingsDto, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -736,7 +739,7 @@ pub(crate) async fn delete_agent(
 #[tauri::command]
 pub(crate) async fn read_agent_config_toml(
     agent_name: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<String, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -757,7 +760,7 @@ pub(crate) async fn read_agent_config_toml(
 pub(crate) async fn write_agent_config_toml(
     agent_name: String,
     content: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -780,7 +783,7 @@ pub(crate) async fn write_agent_config_toml(
 #[tauri::command]
 pub(crate) async fn account_rate_limits(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -799,7 +802,7 @@ pub(crate) async fn account_rate_limits(
 #[tauri::command]
 pub(crate) async fn account_read(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -813,7 +816,7 @@ pub(crate) async fn account_read(
     }
 
     #[cfg(target_os = "macos")]
-    if crate::monitor_accounts::custom_selected(&app)? {
+    if state.account.clone()? != "official" {
         let session = state.sessions.lock().await.get(&workspace_id).cloned()
             .ok_or("Connect the workspace to read the selected account")?;
         let response = session.send_request("account/read", json!({"refreshToken": false})).await?;
@@ -825,7 +828,7 @@ pub(crate) async fn account_read(
 #[tauri::command]
 pub(crate) async fn codex_login(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -847,7 +850,7 @@ pub(crate) async fn codex_login(
 #[tauri::command]
 pub(crate) async fn codex_login_cancel(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -867,7 +870,7 @@ pub(crate) async fn codex_login_cancel(
 #[tauri::command]
 pub(crate) async fn skills_list(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -889,7 +892,7 @@ pub(crate) async fn apps_list(
     cursor: Option<String>,
     limit: Option<u32>,
     thread_id: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -915,7 +918,7 @@ pub(crate) async fn respond_to_server_request(
     workspace_id: String,
     request_id: Value,
     result: Value,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -937,7 +940,7 @@ pub(crate) async fn respond_to_server_request(
 pub(crate) async fn remember_approval_rule(
     workspace_id: String,
     command: Vec<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
 ) -> Result<Value, String> {
     codex_core::remember_approval_rule_core(&state.workspaces, workspace_id, command).await
 }
@@ -945,7 +948,7 @@ pub(crate) async fn remember_approval_rule(
 #[tauri::command]
 pub(crate) async fn get_config_model(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -966,7 +969,7 @@ pub(crate) async fn get_config_model(
 pub(crate) async fn generate_commit_message(
     workspace_id: String,
     commit_message_model_id: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<String, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -997,8 +1000,8 @@ pub(crate) async fn generate_commit_message(
         &commit_message_prompt,
         commit_message_model_id.as_deref(),
         |workspace_id, thread_id| {
-            let _ = app.emit(
-                "app-server-event",
+            let _ = app.emit_to(
+                state.label.as_str(), "app-server-event",
                 AppServerEvent {
                     workspace_id: workspace_id.to_string(),
                     message: json!({
@@ -1019,7 +1022,7 @@ pub(crate) async fn generate_commit_message(
 pub(crate) async fn generate_run_metadata(
     workspace_id: String,
     prompt: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -1038,8 +1041,8 @@ pub(crate) async fn generate_run_metadata(
         workspace_id,
         &prompt,
         |workspace_id, thread_id| {
-            let _ = app.emit(
-                "app-server-event",
+            let _ = app.emit_to(
+                state.label.as_str(), "app-server-event",
                 AppServerEvent {
                     workspace_id: workspace_id.to_string(),
                     message: json!({
@@ -1060,7 +1063,7 @@ pub(crate) async fn generate_run_metadata(
 pub(crate) async fn generate_agent_description(
     workspace_id: String,
     description: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<crate::shared::codex_aux_core::GeneratedAgentConfiguration, String> {
     if remote_backend::is_remote_mode(&*state).await {
@@ -1080,8 +1083,8 @@ pub(crate) async fn generate_agent_description(
         workspace_id,
         &description,
         |workspace_id, thread_id| {
-            let _ = app.emit(
-                "app-server-event",
+            let _ = app.emit_to(
+                state.label.as_str(), "app-server-event",
                 AppServerEvent {
                     workspace_id: workspace_id.to_string(),
                     message: json!({

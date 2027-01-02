@@ -14,7 +14,7 @@ use std::{
 };
 use tauri::{
     ipc::{Channel, Response},
-    Manager, State, WebviewWindow,
+    Manager, State, Webview,
 };
 use tauri_plugin_dialog::DialogExt;
 use tokio::{
@@ -294,7 +294,7 @@ async fn run(
 
 #[tauri::command]
 pub(crate) async fn cancel_paired_file(
-    window: WebviewWindow,
+    window: Webview,
     state: State<'_, PairedSessions>,
     id: String,
 ) -> Result<(), String> {
@@ -306,7 +306,7 @@ pub(crate) async fn cancel_paired_file(
 
 #[tauri::command]
 pub(crate) async fn paired_file(
-    window: WebviewWindow,
+    window: Webview,
     state: State<'_, PairedSessions>,
     environment_id: String,
     root: String,
@@ -325,7 +325,7 @@ pub(crate) async fn paired_file(
         let profiles = state.profiles.lock().await;
         let profile = profiles
             .get(label)
-            .filter(|p| window_label(&p.scope, &environment_id) == label)
+            .filter(|p| window_label(&p.scope, &environment_id) == crate::session_views::target_label(label))
             .ok_or(super::DISCONNECTED)?
             .clone();
         let lane = state

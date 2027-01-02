@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { AppServerEvent } from "../types";
 import {
   subscribeAppServerEvents,
+  subscribeDictationEvents,
   subscribeMenuCycleCollaborationMode,
   subscribeMenuCycleModel,
   subscribeMenuNewAgent,
@@ -17,6 +18,23 @@ vi.mock("@tauri-apps/api/event", () => ({
 describe("events subscriptions", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("listens for transcripts only in the originating webview", async () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { metadata: {
+      currentWindow: { label: "main" }, currentWebview: { label: "work_in_main" },
+    } } });
+    try {
+      vi.mocked(listen).mockResolvedValue(vi.fn());
+      const cleanup = subscribeDictationEvents(vi.fn());
+      cleanup();
+      await Promise.resolve();
+      expect(listen).toHaveBeenCalledWith("dictation-event", expect.any(Function), {
+        target: { kind: "Webview", label: "work_in_main" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("delivers payloads and unsubscribes on cleanup", async () => {
@@ -126,4 +144,23 @@ describe("events subscriptions", () => {
 
     cleanup();
   });
+});
+
+it("binds terminal events to the calling view instead of every account", async () => {
+  vi.stubGlobal("window", {
+    __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "session-work" } },
+    },
+  });
+  try {
+    vi.mocked(listen).mockResolvedValue(() => {});
+    const stop = subscribeTerminalOutput(vi.fn());
+    await Promise.resolve();
+    expect(listen).toHaveBeenCalledWith("terminal-output", expect.any(Function), {
+      target: { kind: "Webview", label: "session-work" },
+    });
+    stop();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

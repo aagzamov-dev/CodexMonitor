@@ -1,10 +1,11 @@
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 use crate::remote_backend;
 use crate::shared::{git_rpc, git_ui_core};
+use crate::session_views::ViewState;
 use crate::state::AppState;
 use crate::types::{
     GitCommitDiff, GitFileDiff, GitHubIssuesResponse, GitHubPullRequestComment,
@@ -81,7 +82,7 @@ macro_rules! try_remote_unit {
 #[tauri::command]
 pub(crate) async fn get_git_summary(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -98,7 +99,7 @@ pub(crate) async fn get_git_summary(
 #[tauri::command]
 pub(crate) async fn get_git_status(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -118,7 +119,7 @@ pub(crate) async fn init_git_repo(
     workspace_id: String,
     branch: String,
     force: Option<bool>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let request = git_rpc::InitGitRepoRequest {
@@ -147,7 +148,7 @@ pub(crate) async fn create_github_repo(
     repo: String,
     visibility: String,
     branch: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let request = git_rpc::CreateGitHubRepoRequest {
@@ -170,7 +171,7 @@ pub(crate) async fn create_github_repo(
 pub(crate) async fn stage_git_file(
     workspace_id: String,
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspacePathRequest {
@@ -189,7 +190,7 @@ pub(crate) async fn stage_git_file(
 #[tauri::command]
 pub(crate) async fn stage_git_all(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -208,7 +209,7 @@ pub(crate) async fn stage_git_all(
 pub(crate) async fn unstage_git_file(
     workspace_id: String,
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspacePathRequest {
@@ -227,7 +228,7 @@ pub(crate) async fn unstage_git_file(
 #[tauri::command]
 pub(crate) async fn unstage_git_all(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -246,7 +247,7 @@ pub(crate) async fn unstage_git_all(
 pub(crate) async fn revert_git_file(
     workspace_id: String,
     path: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspacePathRequest {
@@ -265,7 +266,7 @@ pub(crate) async fn revert_git_file(
 #[tauri::command]
 pub(crate) async fn revert_git_all(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -284,7 +285,7 @@ pub(crate) async fn revert_git_all(
 pub(crate) async fn commit_git(
     workspace_id: String,
     message: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceMessageRequest {
@@ -303,7 +304,7 @@ pub(crate) async fn commit_git(
 #[tauri::command]
 pub(crate) async fn push_git(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -321,7 +322,7 @@ pub(crate) async fn push_git(
 #[tauri::command]
 pub(crate) async fn pull_git(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -339,7 +340,7 @@ pub(crate) async fn pull_git(
 #[tauri::command]
 pub(crate) async fn fetch_git(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -357,7 +358,7 @@ pub(crate) async fn fetch_git(
 #[tauri::command]
 pub(crate) async fn sync_git(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -376,7 +377,7 @@ pub(crate) async fn sync_git(
 pub(crate) async fn list_git_roots(
     workspace_id: String,
     depth: Option<usize>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let request = git_rpc::ListGitRootsRequest {
@@ -396,7 +397,7 @@ pub(crate) async fn list_git_roots(
 /// Helper function to get the combined diff for a workspace (used by commit message generation)
 pub(crate) async fn get_workspace_diff(
     workspace_id: &str,
-    state: &State<'_, AppState>,
+    state: &ViewState<'_>,
 ) -> Result<String, String> {
     let repo_root = git_ui_core::resolve_repo_root_for_workspace_core(
         &state.workspaces,
@@ -409,7 +410,7 @@ pub(crate) async fn get_workspace_diff(
 #[tauri::command]
 pub(crate) async fn get_git_diffs(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<GitFileDiff>, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -429,7 +430,7 @@ pub(crate) async fn get_git_diffs(
 pub(crate) async fn get_git_log(
     workspace_id: String,
     limit: Option<usize>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<GitLogResponse, String> {
     let request = git_rpc::GetGitLogRequest {
@@ -450,7 +451,7 @@ pub(crate) async fn get_git_log(
 pub(crate) async fn get_git_commit_diff(
     workspace_id: String,
     sha: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<GitCommitDiff>, String> {
     let request = git_rpc::WorkspaceShaRequest {
@@ -471,7 +472,7 @@ pub(crate) async fn get_git_commit_diff(
 #[tauri::command]
 pub(crate) async fn get_git_remote(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Option<String>, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -490,7 +491,7 @@ pub(crate) async fn get_git_remote(
 #[tauri::command]
 pub(crate) async fn get_github_issues(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<GitHubIssuesResponse, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -509,7 +510,7 @@ pub(crate) async fn get_github_issues(
 #[tauri::command]
 pub(crate) async fn get_github_pull_requests(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<GitHubPullRequestsResponse, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -529,7 +530,7 @@ pub(crate) async fn get_github_pull_requests(
 pub(crate) async fn get_github_pull_request_diff(
     workspace_id: String,
     pr_number: u64,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<GitHubPullRequestDiff>, String> {
     let request = git_rpc::GitHubPullRequestRequest {
@@ -550,7 +551,7 @@ pub(crate) async fn get_github_pull_request_diff(
 pub(crate) async fn get_github_pull_request_comments(
     workspace_id: String,
     pr_number: u64,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Vec<GitHubPullRequestComment>, String> {
     let request = git_rpc::GitHubPullRequestRequest {
@@ -572,7 +573,7 @@ pub(crate) async fn get_github_pull_request_comments(
 pub(crate) async fn checkout_github_pull_request(
     workspace_id: String,
     pr_number: u64,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::GitHubPullRequestRequest {
@@ -591,7 +592,7 @@ pub(crate) async fn checkout_github_pull_request(
 #[tauri::command]
 pub(crate) async fn list_git_branches(
     workspace_id: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<Value, String> {
     let request = git_rpc::WorkspaceIdRequest {
@@ -613,7 +614,7 @@ pub(crate) async fn open_git_remote_branch(
     branch: String,
     local_name: String,
     worktree_path: Option<String>,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::OpenGitRemoteBranchRequest {
@@ -636,7 +637,7 @@ pub(crate) async fn open_git_remote_branch(
 pub(crate) async fn checkout_git_branch(
     workspace_id: String,
     name: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceNameRequest {
@@ -656,7 +657,7 @@ pub(crate) async fn checkout_git_branch(
 pub(crate) async fn create_git_branch(
     workspace_id: String,
     name: String,
-    state: State<'_, AppState>,
+    state: ViewState<'_>,
     app: AppHandle,
 ) -> Result<(), String> {
     let request = git_rpc::WorkspaceNameRequest {
