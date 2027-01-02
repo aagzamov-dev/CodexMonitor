@@ -395,10 +395,12 @@ describe("GitDiffPanel", () => {
     expect(clipboardWriteText).toHaveBeenCalledWith("src/sample.ts");
   });
 
-  it("shows Agent edits option in mode selector", () => {
-    render(<GitDiffPanel {...baseProps} />);
-    const options = screen.getAllByRole("option", { name: "Agent edits" });
-    expect(options.length).toBeGreaterThan(0);
+  it("shows Agent edits and Commits in the mode selector", () => {
+    const { container } = render(<GitDiffPanel {...baseProps} />);
+    const panel = within(container);
+    expect(panel.getByRole("option", { name: "Agent edits" })).toBeTruthy();
+    const commits = panel.getByRole("option", { name: "Commits" });
+    expect(commits.getAttribute("value")).toBe("log");
   });
 
   it("renders per-file groups and edit rows", () => {

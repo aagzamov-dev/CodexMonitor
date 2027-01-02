@@ -73,6 +73,24 @@ afterEach(() => {
 });
 
 describe("GitDiffViewer", () => {
+  it("shows refresh status in the file header only when a diff is already visible", () => {
+    const viewer = (diff: string) => (
+      <GitDiffViewer
+        diffs={[{ path: "main.ts", status: "M", diff }]}
+        selectedPath="main.ts"
+        isLoading
+        error={null}
+      />
+    );
+    const { rerender } = render(viewer(""));
+    expect(screen.getByText("Loading diff...")).toBeTruthy();
+    expect(screen.queryByText("Refreshing diff...")).toBeNull();
+
+    rerender(viewer("+added line"));
+    const status = screen.getByText("Refreshing diff...");
+    expect(status.closest(".diff-viewer-header")?.textContent).toContain("main.ts");
+  });
+
   it("inserts a diff line reference into composer when the line '+' action is clicked", () => {
     const onInsertComposerText = vi.fn();
 

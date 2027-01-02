@@ -663,7 +663,7 @@ export function GitDiffPanel({
             >
               <option value="diff">Changes</option>
               <option value="perFile">Agent edits</option>
-              <option value="log" disabled={missingRepo}>Log</option>
+              <option value="log" disabled={missingRepo}>Commits</option>
               <option value="issues" disabled={missingRepo}>Issues</option>
               <option value="prs" disabled={missingRepo}>PRs</option>
             </select>

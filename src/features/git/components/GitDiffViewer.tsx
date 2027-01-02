@@ -507,6 +507,11 @@ export function GitDiffViewer({
                   <span className="diff-viewer-dir">{stickyPathDisplay.displayDir}</span>
                 )}
               </span>
+              {isLoading && stickyEntry.diff && (
+                <span className="diff-viewer-refresh" role="status">
+                  Refreshing diff...
+                </span>
+              )}
               {showRevert && (
                 <button
                   type="button"
@@ -528,11 +533,6 @@ export function GitDiffViewer({
           </div>
         )}
         {error && <div className="diff-viewer-empty">{error}</div>}
-        {!error && isLoading && diffs.length > 0 && (
-          <div className="diff-viewer-loading diff-viewer-loading-overlay">
-            Refreshing diff...
-          </div>
-        )}
         {!error && !isLoading && !diffs.length && (
           <div className="diff-viewer-empty-state" role="status" aria-live="polite">
             <div className="diff-viewer-empty-glow" aria-hidden />
