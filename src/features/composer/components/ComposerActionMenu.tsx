@@ -8,6 +8,7 @@ type ComposerActionMenuProps = {
   trigger: ReactNode;
   disabled: boolean;
   className?: string;
+  popupRole?: "menu" | "dialog";
 };
 
 const menuItems = '[role^="menuitem"]:not(:disabled)';
@@ -18,6 +19,7 @@ export function ComposerActionMenu({
   trigger,
   disabled,
   className,
+  popupRole = "menu",
 }: ComposerActionMenuProps) {
   const { isOpen, containerRef, close, toggle } = useMenuController({ closeOnEscape: false });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -31,8 +33,13 @@ export function ComposerActionMenu({
   }, [disabled, close]);
 
   useEffect(() => {
-    if (visible) popoverRef.current?.querySelector<HTMLButtonElement>(menuItems)?.focus();
-  }, [visible]);
+    if (!visible) return;
+    const surface = popoverRef.current;
+    const target = popupRole === "dialog"
+      ? surface?.querySelector("input") ?? surface?.querySelector("button")
+      : surface?.querySelector<HTMLElement>(menuItems);
+    target?.focus();
+  }, [visible, popupRole]);
 
   const closeAndFocus = () => {
     close();
@@ -47,6 +54,7 @@ export function ComposerActionMenu({
       closeAndFocus();
       return;
     }
+    if (popupRole === "dialog") return;
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const items = Array.from(popoverRef.current?.querySelectorAll<HTMLButtonElement>(menuItems) ?? []);
     if (items.length === 0) return;
@@ -70,6 +78,7 @@ export function ComposerActionMenu({
     >
       <MenuTrigger
         className="composer-menu-trigger"
+        popupRole={popupRole}
         isOpen={visible}
         onClick={(event) => {
           triggerRef.current = event.currentTarget;
@@ -89,7 +98,7 @@ export function ComposerActionMenu({
         {trigger}
       </MenuTrigger>
       {visible && (
-        <PopoverSurface ref={popoverRef} className="composer-menu-popover" aria-label={label} role="menu">
+        <PopoverSurface ref={popoverRef} className="composer-menu-popover" aria-label={label} role={popupRole}>
           {children(closeAndFocus)}
         </PopoverSurface>
       )}

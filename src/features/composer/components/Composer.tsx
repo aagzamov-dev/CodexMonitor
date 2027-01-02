@@ -64,12 +64,17 @@ type ComposerProps = {
   collaborationModes: { id: string; label: string }[];
   selectedCollaborationModeId: string | null;
   onSelectCollaborationMode: (id: string | null) => void;
-  models: { id: string; displayName: string; model: string }[];
+  models: {
+    id: string;
+    displayName: string;
+    model: string;
+    defaultReasoningEffort?: string | null;
+  }[];
   selectedModelId: string | null;
   onSelectModel: (id: string) => void;
   reasoningOptions: string[];
   selectedEffort: string | null;
-  onSelectEffort: (effort: string) => void;
+  onSelectEffort: (effort: string | null) => void;
   selectedServiceTier: ServiceTier | null;
   onSelectServiceTier: (tier: "fast" | null) => void;
   reasoningSupported: boolean;

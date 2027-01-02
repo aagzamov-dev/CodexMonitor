@@ -777,8 +777,103 @@
   transform: translateY(1px);
 }
 
-.composer-speed-menu {
+.composer-speed-menu,
+.composer-effort-menu {
   flex-shrink: 0;
+}
+
+.composer-effort-menu .composer-menu-popover {
+  width: min(240px, calc(100vw - 48px));
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+
+.composer-effort-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-accent);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.composer-effort-header button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.composer-effort-header button:hover {
+  background: var(--surface-hover);
+}
+
+.composer-effort-header button[aria-pressed="true"] {
+  color: var(--border-accent);
+}
+
+.composer-effort-slider {
+  position: relative;
+  height: 28px;
+}
+
+.composer-effort-track {
+  position: absolute;
+  inset: 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--surface-active);
+}
+
+.composer-effort-track div {
+  position: absolute;
+  left: 0;
+  height: 100%;
+  background: var(--border-accent);
+  border-radius: inherit;
+}
+
+.composer-effort-track i {
+  position: relative;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.composer-effort-slider input {
+  position: relative;
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.composer-effort-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
+}
+
+.composer-effort-slider input:focus-visible,
+.composer-effort-header button:focus-visible {
+  outline: 2px solid var(--border-accent);
+  outline-offset: 2px;
 }
 
 .composer-select {

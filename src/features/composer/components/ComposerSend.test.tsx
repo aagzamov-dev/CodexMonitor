@@ -41,6 +41,8 @@ type HarnessProps = {
   isProcessing?: boolean;
   followUpMessageBehavior?: FollowUpMessageBehavior;
   steerAvailable?: boolean;
+  onSelectEffort?: (effort: string | null) => void;
+  reasoningOptions?: string[];
   selectedServiceTier?: "fast" | "flex" | null;
   onSelectServiceTier?: (tier: "fast" | null) => void;
   onSelectFollowUpBehavior?: (behavior: FollowUpMessageBehavior) => void;
@@ -53,6 +55,8 @@ function ComposerHarness({
   isProcessing = false,
   followUpMessageBehavior = "queue",
   steerAvailable = false,
+  onSelectEffort = () => {},
+  reasoningOptions = ["low", "medium", "high"],
   selectedServiceTier = null,
   onSelectServiceTier = () => {},
   onSelectFollowUpBehavior,
@@ -75,14 +79,14 @@ function ComposerHarness({
       selectedCollaborationModeId={null}
       onSelectCollaborationMode={() => {}}
       models={[
-        { id: "astra", displayName: "GPT-6.3-Astra", model: "astra" },
+        { id: "astra", displayName: "GPT-6.3-Astra", model: "astra", defaultReasoningEffort: "low" },
         { id: "sol", displayName: "GPT-6.2-Sol", model: "sol" },
       ]}
       selectedModelId="astra"
       onSelectModel={() => {}}
-      reasoningOptions={["low", "medium", "high"]}
+      reasoningOptions={reasoningOptions}
       selectedEffort="medium"
-      onSelectEffort={() => {}}
+      onSelectEffort={onSelectEffort}
       selectedServiceTier={selectedServiceTier}
       onSelectServiceTier={onSelectServiceTier}
       reasoningSupported={true}
@@ -201,29 +205,41 @@ describe("Composer send triggers", () => {
     expect(onSend).toHaveBeenCalledWith("from button", [], undefined, "default");
   });
 
-  it("selects Fast and Standard from the speed menu", () => {
-    const onSend = vi.fn();
+  it("combines Fast and reasoning while keeping the model selector separate", () => {
+    const props = {
+      onSend: vi.fn(),
+      onSelectEffort: vi.fn(),
+      onSelectServiceTier: vi.fn(),
+    };
+    const { rerender } = render(<ComposerHarness {...props} />);
+    const trigger = screen.getByRole("button", { name: "Thinking mode, Medium" });
+    expect(screen.queryByRole("button", { name: "Speed" })).toBeNull();
+    fireEvent.click(trigger);
+    const slider = screen.getByRole("slider", { name: "Reasoning level" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Medium");
+    fireEvent.change(slider, { target: { value: "2" } });
+    expect(props.onSelectEffort).toHaveBeenCalledWith("high");
+    fireEvent.click(screen.getByRole("button", { name: "Fast mode", pressed: false }));
+    expect(props.onSelectServiceTier).toHaveBeenCalledWith("fast");
+
+    rerender(<ComposerHarness {...props} selectedServiceTier="fast" />);
+    expect(trigger.getAttribute("aria-label")).toBe("Thinking mode, Medium, Fast");
+    expect(screen.getByRole("button", { name: "Model" }).textContent).toBe("GPT-6.3-Astra");
+    fireEvent.click(screen.getByRole("button", { name: "Fast mode", pressed: true }));
+    expect(props.onSelectServiceTier).toHaveBeenLastCalledWith(null);
+    props.onSelectServiceTier.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Reset reasoning and speed" }));
+    expect(props.onSelectEffort).toHaveBeenLastCalledWith("low");
+    expect(props.onSelectServiceTier).toHaveBeenCalledWith(null);
+  });
+
+  it("keeps Fast available without reasoning levels", () => {
     const onSelectServiceTier = vi.fn();
-    const { rerender } = render(
-      <ComposerHarness onSend={onSend} onSelectServiceTier={onSelectServiceTier} />,
-    );
-
-    const speed = screen.getByRole("button", { name: "Speed" });
-    expect(speed.textContent).toBe("Standard");
-    fireEvent.click(speed);
-    expect(screen.getByRole("menuitemradio", { name: "Standard" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fast" }));
-    expect(onSelectServiceTier).toHaveBeenLastCalledWith("fast");
-    expect(screen.queryByRole("menu", { name: "Speed" })).toBeNull();
-
-    rerender(
-      <ComposerHarness onSend={onSend} selectedServiceTier="fast" onSelectServiceTier={onSelectServiceTier} />,
-    );
-    expect(speed.textContent).toBe("Fast");
-    fireEvent.click(speed);
-    expect(screen.getByRole("menuitemradio", { name: "Fast" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Standard" }));
-    expect(onSelectServiceTier).toHaveBeenLastCalledWith(null);
+    render(<ComposerHarness onSend={vi.fn()} reasoningOptions={[]} onSelectServiceTier={onSelectServiceTier} />);
+    fireEvent.click(screen.getByRole("button", { name: "Speed, Standard" }));
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fast mode" }));
+    expect(onSelectServiceTier).toHaveBeenCalledWith("fast");
   });
 
   it("blurs the textarea after Enter send on mobile", () => {
@@ -364,9 +380,12 @@ describe("Composer send triggers", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Model" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Thinking mode" }));
-    expect(screen.getByRole("menuitemradio", { name: "Medium", checked: true })).toBeTruthy();
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Thinking mode, Medium" }));
+    const slider = screen.getByRole("slider");
+    expect(document.activeElement).toBe(slider);
+    expect(fireEvent.keyDown(slider, { key: "ArrowUp" })).toBe(true);
+    fireEvent.keyDown(slider, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Thinking mode, Medium" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
     expect(screen.getByRole("menuitemcheckbox", { name: "Plan mode", checked: false })).toBeTruthy();

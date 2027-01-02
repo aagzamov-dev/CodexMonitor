@@ -2,16 +2,21 @@ import { Check, ChevronDown } from "lucide-react";
 import type { ServiceTier } from "../../../types";
 import { PopoverMenuItem } from "../../design-system/components/popover/PopoverPrimitives";
 import { ComposerActionMenu } from "./ComposerActionMenu";
-import { ComposerSpeedMenu } from "./ComposerSpeedMenu";
+import { ComposerEffortMenu } from "./ComposerEffortMenu";
 
 type ComposerMetaBarProps = {
   disabled: boolean;
-  models: { id: string; displayName: string; model: string }[];
+  models: {
+    id: string;
+    displayName: string;
+    model: string;
+    defaultReasoningEffort?: string | null;
+  }[];
   selectedModelId: string | null;
   onSelectModel: (id: string) => void;
   reasoningOptions: string[];
   selectedEffort: string | null;
-  onSelectEffort: (effort: string) => void;
+  onSelectEffort: (effort: string | null) => void;
   selectedServiceTier: ServiceTier | null;
   onSelectServiceTier: (tier: "fast" | null) => void;
   reasoningSupported: boolean;
@@ -31,7 +36,6 @@ export function ComposerMetaBar({
 }: ComposerMetaBarProps) {
   const model = models.find((entry) => entry.id === selectedModelId);
   const modelLabel = model?.displayName || model?.model || (models.length ? "Model" : "No models");
-  const effortLabel = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
   return (
     <div className="composer-meta">
@@ -57,31 +61,11 @@ export function ComposerMetaBar({
           </PopoverMenuItem>
         ))}
       </ComposerActionMenu>
-      {reasoningSupported && reasoningOptions.length > 0 && (
-        <ComposerActionMenu
-          label="Thinking mode"
-          className="composer-effort-menu"
-          disabled={disabled}
-          trigger={<>{selectedEffort ? effortLabel(selectedEffort) : "Default"}<ChevronDown size={12} /></>}
-        >
-          {(close) => reasoningOptions.map((effort) => (
-            <PopoverMenuItem
-              key={effort}
-              role="menuitemradio"
-              aria-checked={selectedEffort === effort}
-              active={selectedEffort === effort}
-              icon={<Check size={14} visibility={selectedEffort === effort ? "visible" : "hidden"} />}
-              onClick={() => {
-                onSelectEffort(effort);
-                close();
-              }}
-            >
-              {effortLabel(effort)}
-            </PopoverMenuItem>
-          ))}
-        </ComposerActionMenu>
-      )}
-      <ComposerSpeedMenu
+      <ComposerEffortMenu
+        options={reasoningSupported ? reasoningOptions : []}
+        defaultEffort={model?.defaultReasoningEffort ?? null}
+        selectedEffort={selectedEffort}
+        onSelectEffort={onSelectEffort}
         disabled={disabled}
         selectedServiceTier={selectedServiceTier}
         onSelectServiceTier={onSelectServiceTier}
