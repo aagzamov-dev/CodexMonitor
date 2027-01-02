@@ -1,4 +1,3 @@
-- Large local projects open folders on demand. Search and file mentions still cover the project.
-- Files keeps expanded folders and scroll position across refreshes. Modified files follow the selected repository, including nested repositories.
-- Chat attachments stay hidden by default and out of project-wide Git staging.
-- Faster startup and remote project loading, with fewer background requests when Monitor loses focus.
+- The sidebar opens and closes more smoothly. Its toggle stays in place and chats keep your reading position.
+- Starting with updates installed from 0.7.74, idle paired PCs reconnect automatically after restart. Monitor saves drafts, open chats and reading positions, and warns you if work is still active.
+- If your current version asks you to disconnect paired PCs before installing 0.7.74, do that once for this upgrade.
