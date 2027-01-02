@@ -12,7 +12,7 @@ type WorkspaceRestoreOptions = {
   connectWorkspace: (workspace: WorkspaceInfo) => Promise<void>;
   listThreadsForWorkspaces: (
     workspaces: WorkspaceInfo[],
-    options?: { preserveState?: boolean; maxPages?: number },
+    options?: { preserveState?: boolean; maxPages?: number; knownWorkspaces?: WorkspaceInfo[] },
   ) => Promise<void>;
 };
 
@@ -78,7 +78,7 @@ export function useWorkspaceRestore({
         await listThreadsForWorkspaces([
           ...connected,
           ...discovered.filter(entry => entry.id !== connected[0].id),
-        ], { maxPages: INITIAL_THREAD_LIST_MAX_PAGES });
+        ], { maxPages: INITIAL_THREAD_LIST_MAX_PAGES, knownWorkspaces: workspaces });
       }
     })();
   }, [connectWorkspace, deferred, hasLoaded, listThreadsForWorkspaces, machineActive, workspaces]);

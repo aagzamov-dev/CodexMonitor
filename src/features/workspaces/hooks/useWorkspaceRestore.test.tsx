@@ -29,7 +29,7 @@ it("waits for the foreground chat before restoring other workspaces", async () =
 
   await waitFor(() => expect(listThreadsForWorkspaces).toHaveBeenCalledWith(
     [{ ...background, connected: true }, connectedForeground],
-    { maxPages: 6 },
+    { maxPages: 6, knownWorkspaces: [background, connectedForeground] },
   ));
   expect(connectWorkspace).toHaveBeenCalledExactlyOnceWith(background);
 });

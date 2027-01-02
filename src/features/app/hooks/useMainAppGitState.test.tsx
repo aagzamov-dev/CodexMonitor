@@ -110,7 +110,7 @@ it("refreshes history after Fetch when the initial history read is still pending
     id: "project", path: "/project", name: "Project", connected: true,
     settings: { gitRoot: "repo", sidebarCollapsed: false },
   };
-  const { result } = renderHook(() => useMainAppGitState({
+  const { result, unmount } = renderHook(() => useMainAppGitState({
     activeWorkspace: workspace,
     activeItems: [], activeThreadId: null, activeTab: "codex", tabletTab: "codex",
     isCompact: false, isTablet: false, rightPanelCollapsed: false, setActiveTab: vi.fn(),
@@ -130,4 +130,5 @@ it("refreshes history after Fetch when the initial history read is still pending
   await act(async () => { resolveInitial(log(0)); });
   expect(getGitLog).toHaveBeenCalledTimes(2);
   expect(result.current.gitLogBehind).toBe(2);
+  unmount();
 });

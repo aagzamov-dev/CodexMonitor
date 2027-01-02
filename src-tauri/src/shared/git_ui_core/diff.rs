@@ -243,6 +243,9 @@ pub(super) fn should_skip_ignored_path_with_cache(
     if is_tracked_path(repo, path) {
         return false;
     }
+    if super::is_attachment_path(path.as_os_str().as_encoded_bytes()) {
+        return true;
+    }
     if let Some(ignored_paths) = ignored_paths {
         return ignored_paths.contains(path);
     }
@@ -298,6 +301,7 @@ fn build_combined_diff(repo: &Repository, diff: &git2::Diff) -> String {
 
 pub(super) fn collect_workspace_diff(repo_root: &Path) -> Result<String, String> {
     let repo = Repository::open(repo_root).map_err(|e| e.to_string())?;
+    repo.add_ignore_rule(super::ATTACHMENT_IGNORE).map_err(|e| e.to_string())?;
     let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
 
     let mut options = DiffOptions::new();
@@ -338,6 +342,7 @@ pub(super) async fn get_git_status_inner(
     let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
     let repo_root = resolve_git_root(&entry)?;
     let repo = Repository::open(&repo_root).map_err(|e| e.to_string())?;
+    repo.add_ignore_rule(super::ATTACHMENT_IGNORE).map_err(|e| e.to_string())?;
 
     let branch_name = repo
         .head()
@@ -497,6 +502,7 @@ pub(super) async fn get_git_diffs_inner(
 
     tokio::task::spawn_blocking(move || {
         let repo = Repository::open(&repo_root).map_err(|e| e.to_string())?;
+        repo.add_ignore_rule(super::ATTACHMENT_IGNORE).map_err(|e| e.to_string())?;
         let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
 
         let mut options = DiffOptions::new();

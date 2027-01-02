@@ -10,7 +10,7 @@ type WorkspaceRefreshOptions = {
   refreshWorkspaces: () => Promise<WorkspaceInfo[] | void>;
   listThreadsForWorkspaces: (
     workspaces: WorkspaceInfo[],
-    options?: { preserveState?: boolean },
+    options?: { preserveState?: boolean; knownWorkspaces?: WorkspaceInfo[] },
   ) => Promise<void>;
   backendMode?: string;
   activeWorkspaceId?: string | null;
@@ -145,7 +145,10 @@ export function useWorkspaceRefreshOnFocus(options: WorkspaceRefreshOptions) {
         if (connected.length) {
           const connectedIds = new Set(connected.map(entry => entry.id));
           const discovered = latest.filter(entry => entry.codexProject?.discovered && !connectedIds.has(entry.id));
-          await optionsRef.current.listThreadsForWorkspaces([...connected, ...discovered], { preserveState: true });
+          await optionsRef.current.listThreadsForWorkspaces([...connected, ...discovered], {
+            preserveState: true,
+            knownWorkspaces: latest,
+          });
         }
       } catch {
         if (canRecover && !disposed && attempt === generation) {

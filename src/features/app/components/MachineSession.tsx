@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppSettingsController } from "@app/hooks/useAppSettingsController";
 import type { AppSettings } from "@/types";
 import { MachineGuard, MachinePrefix, machineId, selectMachine, storagePrefix, ShowPairDialog } from "@app/hooks/machineSession";
-import { paired } from "@services/tauri";
+import { listWorkspaces, paired } from "@services/tauri";
 import { pairedHost } from "@services/pairedHost";
 import { subscribePaired } from "@services/events";
 import { pairedPrefix } from "@services/pairedStorage";
@@ -19,6 +19,9 @@ export default function MachineSession() {
   const [declined, setDeclined] = useState(false);
   useEffect(() => {
     if (!pairedHost) return;
+    // The paired adapter shares this in-flight lookup with the first workspace render.
+    // Normal workspace loading owns retries and connection errors.
+    void listWorkspaces().catch(() => {});
     return subscribePaired(event => {
       if (event.environmentId !== pairedHost?.environmentId) return;
       if (event.method === "approval/declined") setDeclined(true);

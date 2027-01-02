@@ -20,6 +20,82 @@ fn create_temp_repo() -> (PathBuf, Repository) {
 }
 
 #[test]
+fn git_bulk_actions_preserve_private_attachments_and_their_index_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo = Repository::init(root).unwrap();
+    let workspace = WorkspaceEntry {
+        id: "project".into(),
+        name: "project".into(),
+        path: root.to_string_lossy().into_owned(),
+        kind: WorkspaceKind::Main,
+        parent_id: None,
+        worktree: None,
+        settings: WorkspaceSettings::default(),
+    };
+    let workspaces = Mutex::new(HashMap::from([(workspace.id.clone(), workspace)]));
+    let runtime = Runtime::new().unwrap();
+    let id = || "project".to_string();
+    let private = Path::new(".codex-attachments");
+    let tracked = private.join("tracked.txt");
+    fs::create_dir(root.join(private)).unwrap();
+    fs::write(root.join(&tracked), "base private\n").unwrap();
+    fs::write(root.join("tracked.txt"), "base ordinary\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(&tracked).unwrap();
+    index.add_path(Path::new("tracked.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Test", "test@example.com").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[]).unwrap();
+
+    fs::write(root.join(&tracked), "staged private\n").unwrap();
+    index.add_path(&tracked).unwrap();
+    index.write().unwrap();
+    let staged_private = index.get_path(&tracked, 0).unwrap().id;
+    fs::write(root.join(&tracked), "worktree private\n").unwrap();
+    fs::write(root.join(private).join("secret.txt"), "private contents\n").unwrap();
+    let nested = root.join("new-folder/.codex-attachments");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("secret.txt"), "nested private contents\n").unwrap();
+    fs::write(root.join("tracked.txt"), "worktree ordinary\n").unwrap();
+    fs::write(root.join("new-folder/ordinary.txt"), "new ordinary\n").unwrap();
+
+    let status = runtime.block_on(super::get_git_status_core(&workspaces, id())).unwrap();
+    let files = status["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().any(|file| file["path"] == ".codex-attachments/tracked.txt"));
+    assert!(files.iter().any(|file| file["path"] == "new-folder/ordinary.txt"));
+    let summary = runtime.block_on(super::get_git_summary_core(&workspaces, id())).unwrap();
+    assert_eq!(summary["changes"], 3);
+    let diffs = runtime
+        .block_on(super::get_git_diffs_core(&workspaces, &Mutex::new(AppSettings::default()), id()))
+        .unwrap();
+    assert_eq!(diffs.len(), 3);
+    assert!(diffs.iter().any(|file| file.path == ".codex-attachments/tracked.txt"));
+    assert!(!diff::collect_workspace_diff(root).unwrap().contains("secret.txt"));
+
+    runtime.block_on(super::stage_git_all_core(&workspaces, id())).unwrap();
+    index.read(true).unwrap();
+    assert_eq!(index.len(), 3);
+    assert_eq!(index.get_path(&tracked, 0).unwrap().id, staged_private);
+    assert!(index.get_path(Path::new("new-folder/ordinary.txt"), 0).is_some());
+
+    fs::write(root.join("new-folder/extra.txt"), "untracked ordinary\n").unwrap();
+    runtime.block_on(super::revert_git_all_core(&workspaces, id())).unwrap();
+    index.read(true).unwrap();
+    assert_eq!(index.len(), 2);
+    assert_eq!(index.get_path(&tracked, 0).unwrap().id, staged_private);
+    assert_eq!(fs::read_to_string(root.join(&tracked)).unwrap(), "worktree private\n");
+    assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base ordinary\n");
+    assert_eq!(fs::read_to_string(root.join(private).join("secret.txt")).unwrap(), "private contents\n");
+    assert_eq!(fs::read_to_string(nested.join("secret.txt")).unwrap(), "nested private contents\n");
+    assert!(!root.join("new-folder/ordinary.txt").exists());
+    assert!(!root.join("new-folder/extra.txt").exists());
+    assert!(!root.join(".gitignore").exists());
+}
+
+#[test]
 fn unstage_all_preserves_working_files_before_and_after_the_first_commit() {
     let (root, repo) = create_temp_repo();
     let nested = root.join("nested");

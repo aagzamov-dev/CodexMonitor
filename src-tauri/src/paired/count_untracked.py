@@ -10,6 +10,7 @@ import sys
 
 git = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false"]
 cap = int(sys.argv[1])
+attachment_paths = sys.argv[2:4]
 limit_error = "Remote Git output exceeds the preview limit"
 
 def config(*args):
@@ -113,8 +114,12 @@ def path_settings(attributes, drivers):
         filtered = clean_filter not in no_value
         yield path, binary, custom or encoding not in no_value or filtered, filtered
 
+def untracked_paths():
+    return git_output("ls-files", "--others", "--exclude-standard", "-z", "--",
+                      *attachment_paths, limit=cap)
+
 def main():
-    paths = git_output("ls-files", "--others", "--exclude-standard", "-z", limit=cap)
+    paths = untracked_paths()
     if not paths:
         return
 
@@ -157,14 +162,17 @@ def compact_stats(raw, rows):
 
 def snapshot(previous):
     status_data = git_output(
-        "status", "--porcelain=v1", "--no-renames", "-b", "-z", "--untracked-files=all", limit=cap,
+        "status", "--porcelain=v1", "--no-renames", "-b", "-z", "--untracked-files=no", limit=cap,
     )
+    tracked = status_data.split(b"\0")[1:-1]
+    paths = untracked_paths().split(b"\0")[:-1]
+    status_data += b"".join(b"?? " + path + b"\0" for path in paths)
+    if len(status_data) >= cap:
+        sys.exit(limit_error)
     status = status_data.decode("utf-8")
     rows = status_data.split(b"\0")[1:-1]
-    tracked = [row for row in rows if not row.startswith(b"?? ")]
     staged = numstat("--cached") if any(row[:1] != b" " for row in tracked) else ""
     work = numstat() if any(row[1:2] != b" " for row in tracked) else ""
-    paths = [row[3:] for row in rows if row.startswith(b"?? ")]
 
     fingerprint = hashlib.sha256()
     for field in (status_data, staged.encode("utf-8"), work.encode("utf-8")):
@@ -248,8 +256,8 @@ def snapshot(previous):
     sys.stdout.buffer.write(data)
 
 try:
-    if len(sys.argv) > 2:
-        snapshot(sys.argv[2])
+    if len(sys.argv) > 4:
+        snapshot(sys.argv[4])
     else:
         main()
 except subprocess.CalledProcessError as error:

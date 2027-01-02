@@ -15,6 +15,7 @@ use crate::types::{BranchInfo, WorkspaceEntry};
 use crate::utils::{git_env_path, normalize_git_path, resolve_git_binary};
 
 use super::context::workspace_entry_for_id;
+use super::{is_attachment_path, ATTACHMENT_IGNORE, ATTACHMENT_PATHS, STAGE_ALL_ARGS};
 
 async fn run_git_command(repo_root: &Path, args: &[&str]) -> Result<(), String> {
     git_stdout(repo_root, args).await.map(|_| ())
@@ -255,6 +256,9 @@ pub(super) fn action_paths_for_file(repo_root: &Path, path: &str) -> Vec<String>
     };
 
     let mut status_options = StatusOptions::new();
+    if repo.add_ignore_rule(ATTACHMENT_IGNORE).is_err() {
+        return vec![target];
+    }
     status_options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
@@ -410,7 +414,15 @@ pub(super) async fn stage_git_file_inner(
     let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
     let repo_root = resolve_git_root(&entry)?;
     for path in action_paths_for_file(&repo_root, &path) {
-        run_git_command(&repo_root, &["add", "-A", "--", &path]).await?;
+        if is_attachment_path(path.as_bytes()) {
+            run_git_command(&repo_root, &["--literal-pathspecs", "add", "-u", "--", &path])
+                .await?;
+        } else {
+            let literal = format!(":(literal){path}");
+            let mut args = vec!["--no-literal-pathspecs", "add", "-A", "--", &literal];
+            args.extend(ATTACHMENT_PATHS);
+            run_git_command(&repo_root, &args).await?;
+        }
     }
     Ok(())
 }
@@ -421,7 +433,7 @@ pub(super) async fn stage_git_all_inner(
 ) -> Result<(), String> {
     let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
     let repo_root = resolve_git_root(&entry)?;
-    run_git_command(&repo_root, &["add", "-A"]).await
+    run_git_command(&repo_root, STAGE_ALL_ARGS).await
 }
 
 pub(super) async fn unstage_git_file_inner(
@@ -472,7 +484,7 @@ pub(super) async fn revert_git_file_inner(
         {
             continue;
         }
-        run_git_command(&repo_root, &["clean", "-f", "--", &path]).await?;
+        run_git_command(&repo_root, &["--literal-pathspecs", "clean", "-f", "-e", ATTACHMENT_IGNORE, "--", &path]).await?;
     }
     Ok(())
 }
@@ -483,12 +495,10 @@ pub(super) async fn revert_git_all_inner(
 ) -> Result<(), String> {
     let entry = workspace_entry_for_id(workspaces, &workspace_id).await?;
     let repo_root = resolve_git_root(&entry)?;
-    run_git_command(
-        &repo_root,
-        &["restore", "--staged", "--worktree", "--", "."],
-    )
-    .await?;
-    run_git_command(&repo_root, &["clean", "-f", "-d"]).await
+    let mut restore = vec!["--no-literal-pathspecs", "restore", "--staged", "--worktree", "--", "."];
+    restore.extend(ATTACHMENT_PATHS);
+    run_git_command(&repo_root, &restore).await?;
+    run_git_command(&repo_root, &["clean", "-f", "-d", "-e", ATTACHMENT_IGNORE]).await
 }
 
 pub(super) async fn commit_git_inner(
@@ -616,7 +626,7 @@ pub(super) async fn init_git_repo_inner(
         run_git_command(&repo_root, &["symbolic-ref", "HEAD", head_ref.as_str()]).await?;
     }
 
-    let commit_error = match run_git_command(&repo_root, &["add", "-A"]).await {
+    let commit_error = match run_git_command(&repo_root, STAGE_ALL_ARGS).await {
         Ok(()) => match run_git_command(
             &repo_root,
             &["commit", "--allow-empty", "-m", INITIAL_COMMIT_MESSAGE],

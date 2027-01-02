@@ -27,7 +27,9 @@ class SnapshotTest(unittest.TestCase):
 
     def run_helper(self, *args, cap=2 * 1024 * 1024, prelude=""):
         return subprocess.run(
-            [sys.executable, "-I", "-B", "-c", prelude + HELPER, str(cap), *args],
+            [sys.executable, "-I", "-B", "-c", prelude + HELPER, str(cap),
+             ":(exclude,icase,glob)**/.codex-attachments",
+             ":(exclude,icase,glob)**/.codex-attachments/**", *args],
             cwd=self.repo,
             capture_output=True,
             env=self.env,
@@ -46,6 +48,27 @@ class SnapshotTest(unittest.TestCase):
         paths = [row[3:] for row in status.split("\0") if row.startswith("?? ")]
         self.assertEqual(len(paths), len(counts))
         return fingerprint, status, staged, work, dict(zip(paths, counts))
+
+    def test_private_attachments_are_excluded_from_untracked_status_and_counts(self):
+        private = self.repo / "nested/.codex-attachments"
+        private.mkdir(parents=True)
+        tracked = private / "tracked.txt"
+        tracked.write_text("staged\n")
+        self.git("add", "nested/.codex-attachments/tracked.txt")
+        tracked.write_text("staged\ntracked edit\n")
+        hidden = private / "hidden.txt"
+        hidden.write_text("private content\n")
+        (self.repo / "ordinary.txt").write_text("ordinary\n")
+
+        fingerprint, status, staged, work, counts = self.snapshot()
+        self.assertNotIn("hidden.txt", status)
+        self.assertIn("AM nested/.codex-attachments/tracked.txt\0", status)
+        self.assertIn("1\t0\tnested/.codex-attachments/tracked.txt\0", staged)
+        self.assertIn("1\t0\tnested/.codex-attachments/tracked.txt\0", work)
+        self.assertEqual(counts, {"ordinary.txt": 1})
+        self.assertEqual(self.run_helper().stdout, b"1\t0\tordinary.txt\0")
+        hidden.write_text("updated private content\n")
+        self.assertEqual(self.snapshot(fingerprint), "same")
 
     def test_same_counts_new_patch(self):
         path = self.repo / "file"

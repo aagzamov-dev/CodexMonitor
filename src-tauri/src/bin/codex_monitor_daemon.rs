@@ -205,6 +205,7 @@ impl DaemonState {
             &self.sessions,
             Some(&self.storage_path),
             &self.app_settings,
+            None,
         )
         .await
     }

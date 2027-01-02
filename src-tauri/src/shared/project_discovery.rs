@@ -19,12 +19,52 @@ impl EventSink for DiscoverySink {
     fn emit_terminal_exit(&self, _: TerminalExit) {}
 }
 
-async fn initial_projects(settings: &Mutex<AppSettings>) -> Option<Vec<serde_json::Value>> {
-    let home = resolve_default_codex_home()?;
-    let (bin, args) = {
-        let settings = settings.lock().await;
-        (settings.codex_bin.clone(), settings.codex_args.clone())
-    };
+#[derive(Clone, Debug, PartialEq)]
+struct DiscoveryConfig {
+    home: PathBuf,
+    bin: Option<String>,
+    args: Option<String>,
+}
+
+impl DiscoveryConfig {
+    fn new(settings: &AppSettings) -> Option<Self> {
+        Some(Self {
+            home: resolve_default_codex_home()?,
+            bin: settings.codex_bin.clone(),
+            args: settings.codex_args.clone(),
+        })
+    }
+
+    fn local(settings: &AppSettings) -> Option<Self> {
+        if !matches!(settings.backend_mode, crate::types::BackendMode::Local) {
+            return None;
+        }
+        Self::new(settings)
+    }
+}
+
+type Projects = Vec<serde_json::Value>;
+
+pub(crate) struct StartupProjects {
+    config: DiscoveryConfig,
+    started: std::time::Instant,
+    task: tauri::async_runtime::JoinHandle<Option<Projects>>,
+}
+
+impl StartupProjects {
+    // Overlap the existing discovery process with webview startup, never with a TCP launch.
+    pub(crate) fn start(settings: &AppSettings) -> Option<Self> {
+        let config = DiscoveryConfig::local(settings)?;
+        Some(Self {
+            started: std::time::Instant::now(),
+            task: tauri::async_runtime::spawn(initial_projects(config.clone())),
+            config,
+        })
+    }
+}
+
+async fn initial_projects(config: DiscoveryConfig) -> Option<Projects> {
+    let DiscoveryConfig { home, bin, args } = config;
     let entry = WorkspaceEntry {
         id: "project-discovery".into(),
         name: "Codex".into(),
@@ -54,11 +94,39 @@ pub(crate) async fn list_workspaces(
     sessions: &Mutex<HashMap<String, Arc<WorkspaceSession>>>,
     storage_path: Option<&PathBuf>,
     settings: &Mutex<AppSettings>,
+    startup: Option<StartupProjects>,
 ) -> Vec<WorkspaceInfo> {
     let cold_projects = if sessions.lock().await.is_empty() {
-        initial_projects(settings).await
+        let config = DiscoveryConfig::new(&*settings.lock().await);
+        match (config, startup) {
+            (Some(config), Some(warm))
+                if warm.config == config
+                    && warm.started.elapsed() < std::time::Duration::from_secs(15) =>
+            {
+                warm.task.await.ok().flatten()
+            }
+            (Some(config), _) => initial_projects(config).await,
+            (None, _) => None,
+        }
     } else {
         None
     };
     workspaces_core::list_workspaces_core(workspaces, sessions, storage_path, cold_projects).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::BackendMode;
+
+    #[test]
+    fn prefetch_is_local_only_and_bound_to_the_cli() {
+        let mut settings = AppSettings::default();
+        settings.backend_mode = BackendMode::Remote;
+        assert!(DiscoveryConfig::local(&settings).is_none());
+        settings.backend_mode = BackendMode::Local;
+        let original = DiscoveryConfig::local(&settings).unwrap();
+        settings.codex_args = Some("--profile another".into());
+        assert_ne!(DiscoveryConfig::local(&settings), Some(original));
+    }
 }

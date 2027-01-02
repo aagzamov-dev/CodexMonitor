@@ -38,7 +38,7 @@ describe("useThreadListActions", () => {
 
     expect(refreshWorkspaces).toHaveBeenCalledTimes(1);
     expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1);
-    expect(listThreadsForWorkspaces).toHaveBeenCalledWith([fresh[0], fresh[2]]);
+    expect(listThreadsForWorkspaces).toHaveBeenCalledWith([fresh[0], fresh[2]], { knownWorkspaces: fresh });
   });
 
   it("falls back to current workspaces when refresh fails", async () => {

@@ -13,3 +13,23 @@ it("keeps startup timing without capturing unrelated payloads while the panel is
   expect(result.current.debugEntries.map(entry => entry.id)).toEqual(["start"]);
   expect(result.current.hasDebugAlerts).toBe(false);
 });
+
+it("keeps page and resume diagnostics without retaining or copying chat content", () => {
+  const { result } = renderHook(useDebugLog);
+  act(() => result.current.setDebugOpen(true));
+  const item = { preview: "private message" };
+  const event = { id: "list", source: "server" as const, timestamp: 1 };
+  act(() => {
+    result.current.addDebugEntry({ ...event, label: "thread/list response",
+      payload: { result: { data: [item, item], nextCursor: "private cursor" } } });
+    result.current.addDebugEntry({ ...event, id: "older", label: "thread/list older response",
+      payload: { data: [item] } });
+    result.current.addDebugEntry({ ...event, id: "resume", label: "thread/resume response",
+      payload: { result: { thread: { turns: [item] } }, activeWriterElsewhere: true } });
+  });
+  expect(result.current.debugEntries.map(entry => entry.payload)).toEqual([
+    { count: 2, hasMore: true },
+    { count: 1, hasMore: false },
+    { turns: 1, readOnly: true },
+  ]);
+});

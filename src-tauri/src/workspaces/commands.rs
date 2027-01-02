@@ -86,11 +86,13 @@ pub(crate) async fn list_workspaces(
         return serde_json::from_value(response).map_err(|err| err.to_string());
     }
 
+    let startup = state.startup_projects.lock().await.take();
     Ok(crate::shared::project_discovery::list_workspaces(
         &state.workspaces,
         &state.sessions,
         None,
         &state.app_settings,
+        startup,
     )
     .await)
 }

@@ -3,7 +3,7 @@ use flate2::read::GzDecoder;
 use serde_json::{json, Value};
 use std::io::Read;
 
-use crate::shared::git_ui_core::UNSTAGE_ALL_ARGS;
+use crate::shared::git_ui_core::{is_attachment_path, ATTACHMENT_PATHS, STAGE_ALL_ARGS, UNSTAGE_ALL_ARGS};
 
 const CAP: usize = 196608;
 const PATH_OUTPUT_CAP: usize = 512 * 1024;
@@ -36,14 +36,33 @@ root=${root%.}
 cd "${root%?}" || exit 1
 "#;
 const NEW_STATS: &str = r#"if command -v python3 >/dev/null 2>&1; then
-  exec python3 -I -B -c "$1" "$2"
+  exec python3 -I -B -c "$1" "$2" "$3" "$4"
 fi
-(git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z || printf '\0') |
+(git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z -- "$3" "$4" || printf '\0') |
 xargs -0 sh -c 'for file do
   [ -n "$file" ] || exit 1
   case "$file" in */) continue ;; esac
   git --no-pager diff --no-index --no-ext-diff --no-textconv --numstat -z -- /dev/null "$file" || [ "$?" = 1 ] || exit 1
 done' _"#;
+
+const STATUS: &str = r#"exclude_file=$1
+exclude_contents=$2
+prefix=$3
+shift 3
+git --no-optional-locks -c core.fsmonitor=false status --branch --no-renames -z --untracked-files=no "$@" || exit 1
+(git --no-optional-locks -c core.fsmonitor=false ls-files --others --exclude-standard -z -- "$exclude_file" "$exclude_contents" || printf '\0') |
+xargs -0 sh -c 'prefix=$1
+shift
+for file do
+  [ -n "$file" ] || exit 1
+  printf "%s%s\0" "$prefix" "$file"
+done' _ "$prefix""#;
+
+const SNAPSHOT: &str = r#"if command -v python3 >/dev/null 2>&1; then
+  exec python3 -I -B -c "$1" "$2" "$3" "$4" "$5"
+fi
+set -- "$3" "$4" '?? ' --porcelain=v1
+"#;
 
 // Match Git's numstat output for additions without starting Git for each path.
 const COUNT_NEW_FILES: &str = include_str!("count_untracked.py");
@@ -103,13 +122,21 @@ scan . "$1""#;
 
 // Porcelain without -z quotes newlines in filenames. Keep file paths on the PC,
 // and only accept a count if Git completed successfully for that exact root.
-const SUMMARIES: &str = r#"for folder do
+const SUMMARIES: &str = r#"exclude_file=$1
+exclude_contents=$2
+shift 2
+for folder do
   if [ ! -e "$folder/.git" ]; then printf '%s\n' -; continue; fi
   { git --no-optional-locks -c core.fsmonitor=false -C "$folder" status --porcelain=v2 \
-      --branch --no-ahead-behind --untracked-files=all --no-renames 2>/dev/null && echo done; } |
-    awk '/^# branch.head / {branch=substr($0,15)}
-         /^[12u?] / {changes++}
-         /^done$/ {ok=1}
+      --branch --no-ahead-behind --untracked-files=no --no-renames 2>/dev/null || exit 1
+    printf '%s\n' untracked
+    git --no-optional-locks -c core.fsmonitor=false -C "$folder" ls-files --others --exclude-standard -- \
+      "$exclude_file" "$exclude_contents" 2>/dev/null && printf '\001\n'; } |
+    awk '/^\001$/ {ok=1; next}
+         files {changes++; next}
+         /^untracked$/ {files=1; next}
+         /^# branch.head / {branch=substr($0,15)}
+         /^[12u] / {changes++}
          END {if (ok && branch!="") printf "%d\t%s\n", changes, branch; else print "-"}'
 done"#;
 
@@ -555,8 +582,23 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
             op,
             "stage" | "unstage" | "unstageAll" | "commit" | "stageAll" | "checkout" | "create"
         );
+    let literal;
     let args: &[&str] = match op {
-        "summary" => crate::shared::git_ui_core::SUMMARY_ARGS,
+        "summary" | "status" => {
+            let mut req = git_request(cwd, &[], false, false);
+            let (prefix, options): (&str, &[&str]) = if op == "summary" {
+                ("? ", &["--porcelain=v2", "--no-ahead-behind"])
+            } else {
+                ("?? ", &["--porcelain=v1"])
+            };
+            let script = format!("{REPO_ROOT}{STATUS}");
+            let mut command = vec!["sh", "-c", script.as_str(), "_",
+                ATTACHMENT_PATHS[0], ATTACHMENT_PATHS[1], prefix];
+            command.extend_from_slice(options);
+            req["command"] = json!(command);
+            req["outputBytesCap"] = json!(output_cap(op));
+            return Ok(req);
+        }
         "summaries" => {
             let paths: Vec<String> = serde_json::from_str(value).map_err(|_| "Invalid Git roots")?;
             if !(1..=12).contains(&paths.len())
@@ -569,7 +611,7 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
                 return Err("Expected up to 12 absolute Git roots".into());
             }
             let mut req = git_request(cwd, &[], false, false);
-            let mut command = vec!["sh", "-c", SUMMARIES, "_"];
+            let mut command = vec!["sh", "-c", SUMMARIES, "_", ATTACHMENT_PATHS[0], ATTACHMENT_PATHS[1]];
             command.extend(paths.iter().map(String::as_str));
             req["command"] = json!(command);
             return Ok(req);
@@ -601,23 +643,14 @@ fn request(cwd: &str, op: &str, value: Option<&str>) -> Result<Value, String> {
                 return Err("Invalid Git snapshot fingerprint".into());
             }
             let mut req = git_request(cwd, &[], false, false);
-            let script = r#"if command -v python3 >/dev/null 2>&1; then
-  exec python3 -I -B -c "$1" "$2" "$3"
-fi
-exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-renames -b -z --untracked-files=all"#;
-            req["command"] = json!(["sh", "-c", format!("{REPO_ROOT}{script}"), "_",
-                COUNT_NEW_FILES, MAX_LIST_BYTES.to_string(), value]);
+            req["command"] = json!([
+                "sh", "-c", format!("{REPO_ROOT}{SNAPSHOT}{STATUS}"), "_",
+                COUNT_NEW_FILES, MAX_LIST_BYTES.to_string(),
+                ATTACHMENT_PATHS[0], ATTACHMENT_PATHS[1], value
+            ]);
             req["outputBytesCap"] = json!(PATH_OUTPUT_CAP);
             return Ok(req);
         }
-        "status" => &[
-            "status",
-            "--porcelain=v1",
-            "--no-renames",
-            "-b",
-            "-z",
-            "--untracked-files=all",
-        ],
         "branches" => &["for-each-ref", "--format=%(refname)%09%(upstream)%09%(symref)", "refs/heads", "refs/remotes"],
         "worktrees" => &["worktree", "list", "--porcelain"],
         "files" => &[
@@ -656,7 +689,9 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
                 format!("{REPO_ROOT}{NEW_STATS}"),
                 "_",
                 COUNT_NEW_FILES,
-                MAX_LIST_BYTES.to_string()
+                MAX_LIST_BYTES.to_string(),
+                ATTACHMENT_PATHS[0],
+                ATTACHMENT_PATHS[1]
             ]);
             req["outputBytesCap"] = json!(PATH_OUTPUT_CAP);
             return Ok(req);
@@ -678,6 +713,9 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
             "--",
             path()?,
         ],
+        "newDiff" if is_attachment_path(path()?.as_bytes()) => {
+            return Err("New attachment files are excluded from Git diffs".into());
+        }
         "newDiff" => &[
             "diff",
             "--no-index",
@@ -694,8 +732,12 @@ exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --no-
             "refs/heads",
         ],
         "log" => &["log", "-40", "--format=%H%x00%an%x00%ct%x00%s"],
-        "stage" => &["add", "--", path()?],
-        "stageAll" => &["add", "-A", "--", "."],
+        "stage" if is_attachment_path(path()?.as_bytes()) => &["add", "-u", "--", path()?],
+        "stage" => {
+            literal = format!(":(literal){}", path()?);
+            &["--no-literal-pathspecs", "add", "--", &literal, ATTACHMENT_PATHS[0], ATTACHMENT_PATHS[1]]
+        }
+        "stageAll" => STAGE_ALL_ARGS,
         "unstage" => &["reset", "-q", "--", path()?],
         "unstageAll" => UNSTAGE_ALL_ARGS,
         "commit" if !value.trim().is_empty() => &["commit", "-m", value],
@@ -827,6 +869,8 @@ mod tests {
         std::fs::create_dir(first.join("new")).unwrap();
         std::fs::write(first.join("new/a"), "a").unwrap();
         std::fs::write(first.join("new/b"), "b").unwrap();
+        std::fs::create_dir(first.join("new/.codex-attachments")).unwrap();
+        std::fs::write(first.join("new/.codex-attachments/private.txt"), "private").unwrap();
         let paths = json!([first, root.join("missing"), second]).to_string();
         let req = request(root.to_str().unwrap(), "summaries", Some(&paths)).unwrap();
         assert_eq!(req["sandboxPolicy"]["type"], "readOnly");
@@ -1137,6 +1181,60 @@ mod tests {
         assert_eq!(fs::read(repo.0.join(".git/index")).unwrap(), index);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn paired_git_keeps_new_attachments_out_of_status_diffs_and_bulk_staging() {
+        use std::{fs, process::Command};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let repo = git2::Repository::init(root).unwrap();
+        let attachment = std::path::Path::new("nested/.codex-attachments/tracked.txt");
+        fs::create_dir_all(root.join(attachment.parent().unwrap())).unwrap();
+        fs::write(root.join(attachment), "staged attachment").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(attachment).unwrap();
+        index.write().unwrap();
+        let staged_id = index.get_path(attachment, 0).unwrap().id;
+        fs::write(root.join(attachment), "working attachment").unwrap();
+        fs::write(root.join("nested/.codex-attachments/private.txt"), "secret").unwrap();
+        fs::write(root.join("nested/ordinary\nfile.txt"), "ordinary\n").unwrap();
+
+        let run = |op| {
+            let req = request(root.to_str().unwrap(), op, None).unwrap();
+            let argv: Vec<String> = serde_json::from_value(req["command"].clone()).unwrap();
+            let result = Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let status = run("status");
+        assert!(!status.contains("private.txt"));
+        assert!(status.contains("?? nested/ordinary\nfile.txt\0"));
+        assert!(status.contains("AM nested/.codex-attachments/tracked.txt\0"));
+        assert_eq!(
+            crate::shared::git_ui_core::parse_git_summary(run("summary").as_bytes()).unwrap()["changes"],
+            2
+        );
+        assert!(request(
+            root.to_str().unwrap(),
+            "newDiff",
+            Some("nested/.codex-attachments/private.txt")
+        )
+        .is_err());
+
+        run("stageAll");
+        index.read(true).unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(index.get_path(attachment, 0).unwrap().id, staged_id);
+        assert!(index.get_path(std::path::Path::new("nested/ordinary\nfile.txt"), 0).is_some());
+        assert_eq!(fs::read_to_string(root.join(attachment)).unwrap(), "working attachment");
+        assert_eq!(fs::read_to_string(root.join("nested/.codex-attachments/private.txt")).unwrap(), "secret");
+    }
+
     #[test]
     fn restricts_writes_and_preserves_literals() {
         for value in ["../bad", "/tmp/file", "a/../../b", ".", ""] {
@@ -1148,8 +1246,8 @@ mod tests {
         let req = request("/repo", "stage", Some(":(glob)*")).unwrap();
         let args = req["command"].as_array().unwrap();
         assert_eq!(
-            &args[args.len() - 3..],
-            &[json!("add"), json!("--"), json!(":(glob)*")]
+            &args[args.len() - 6..args.len() - 2],
+            &[json!("--no-literal-pathspecs"), json!("add"), json!("--"), json!(":(literal):(glob)*")]
         );
         assert!(args.contains(&json!("--literal-pathspecs")));
         assert_eq!(req["sandboxPolicy"]["networkAccess"], false);

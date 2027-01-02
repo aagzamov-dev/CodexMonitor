@@ -3,6 +3,7 @@ import type { ThreadListSortKey, WorkspaceInfo } from "../../../types";
 
 type ListThreadsOptions = {
   sortKey?: ThreadListSortKey;
+  knownWorkspaces?: WorkspaceInfo[];
 };
 
 type UseThreadListActionsOptions = {
@@ -42,7 +43,12 @@ export function useThreadListActions({
     const source = refreshed ?? workspaces;
     const connectedWorkspaces = source.filter((workspace) => workspace.connected);
     if (connectedWorkspaces.length > 0) {
-      await listThreadsForWorkspaces(source.filter(workspace => workspace.connected || workspace.codexProject?.discovered));
+      const targets = source.filter(workspace => workspace.connected || workspace.codexProject?.discovered);
+      if (refreshed) {
+        await listThreadsForWorkspaces(targets, { knownWorkspaces: refreshed });
+      } else {
+        await listThreadsForWorkspaces(targets);
+      }
     }
   }, [refreshWorkspaces, workspaces, listThreadsForWorkspaces]);
 

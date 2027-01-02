@@ -77,7 +77,7 @@ describe("useWorkspaceRefreshOnFocus", () => {
     expect(refreshWorkspaces).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(reopenBackend).toHaveBeenCalledTimes(2);
-    expect(listThreadsForWorkspaces).toHaveBeenCalledWith([project], { preserveState: true });
+    expect(listThreadsForWorkspaces).toHaveBeenCalledWith([project], { preserveState: true, knownWorkspaces: [project] });
     expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
     await act(() => vi.advanceTimersByTimeAsync(30000));
     expect(reopenBackend).toHaveBeenCalledTimes(2);
@@ -186,7 +186,7 @@ describe("useWorkspaceRefreshOnFocus", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(connect).toHaveBeenCalledTimes(1);
-    expect(list).toHaveBeenCalledWith([{ ...workspace, connected: true }], { preserveState: true });
+    expect(list).toHaveBeenCalledWith([{ ...workspace, connected: true }], { preserveState: true, knownWorkspaces: [workspace] });
     expect(result.current).toMatchObject({ reconnecting: false, recoveryVersion: 1 });
     unmount();
     await act(() => vi.advanceTimersByTimeAsync(30000));
@@ -238,7 +238,7 @@ describe("useWorkspaceRefreshOnFocus", () => {
     expect(listThreadsForWorkspaces).toHaveBeenCalledTimes(1);
     expect(listThreadsForWorkspaces).toHaveBeenCalledWith(
       [expect.objectContaining({ id: "ws-1" })],
-      { preserveState: true },
+      { preserveState: true, knownWorkspaces: [expect.objectContaining({ id: "ws-1" })] },
     );
   });
 

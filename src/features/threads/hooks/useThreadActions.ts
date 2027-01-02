@@ -512,6 +512,7 @@ export function useThreadActions({
         preserveState?: boolean;
         sortKey?: ThreadListSortKey;
         maxPages?: number;
+        knownWorkspaces?: WorkspaceInfo[];
       },
     ) => {
       const targets = workspaces.filter((workspace) => workspace.id);
@@ -552,7 +553,7 @@ export function useThreadActions({
         let workspacePathLookup = buildWorkspacePathLookup(targets);
         const targetWorkspaceIds = new Set(targets.map((workspace) => workspace.id));
         try {
-          const knownWorkspaces = await listWorkspacesService();
+          const knownWorkspaces = options?.knownWorkspaces ?? await listWorkspacesService();
           if (knownWorkspaces.length > 0) {
             workspacePathLookup = buildWorkspacePathLookup([
               ...targets,

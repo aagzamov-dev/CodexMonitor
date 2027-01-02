@@ -3,7 +3,30 @@ import type { DebugEntry } from "../../../types";
 
 const MAX_DEBUG_ENTRIES = 200;
 
-function summarizePayload(payload: unknown): unknown {
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+function summarizePayload({ label, payload, source }: DebugEntry): unknown {
+  // RPC envelopes can contain entire histories, even on a single resume.
+  if (source === "server" && label.startsWith("thread/")) {
+    const envelope = record(payload);
+    const result = record(envelope.result ?? payload);
+    if (envelope.error) return { error: record(envelope.error).code ?? true };
+    if (label === "thread/list response" || label === "thread/list older response") {
+      return {
+        count: Array.isArray(result.data) ? result.data.length : 0,
+        hasMore: Boolean(result.nextCursor ?? result.next_cursor),
+      };
+    }
+    if (["thread/resume response", "thread/start response", "thread/fork response"].includes(label)) {
+      const turns = record(result.thread ?? result).turns;
+      return {
+        turns: Array.isArray(turns) ? turns.length : 0,
+        readOnly: envelope.activeWriterElsewhere === true || result.activeWriterElsewhere === true,
+      };
+    }
+  }
   if (Array.isArray(payload)) {
     return { _type: "array", count: payload.length, sample: payload.slice(0, 5) };
   }
@@ -56,7 +79,7 @@ export function useDebugLog() {
       if (isAlert) {
         setHasDebugAlerts(true);
       }
-      const compactEntry = { ...entry, payload: summarizePayload(entry.payload) };
+      const compactEntry = { ...entry, payload: summarizePayload(entry) };
       setDebugEntries((prev) => [...prev, compactEntry].slice(-MAX_DEBUG_ENTRIES));
     },
     [isAlertEntry],

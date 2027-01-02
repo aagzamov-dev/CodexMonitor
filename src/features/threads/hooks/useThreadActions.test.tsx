@@ -113,6 +113,21 @@ describe("useThreadActions", () => {
     };
   }
 
+  it("uses the startup workspace snapshot for nested paths without another discovery", async () => {
+    const child = { ...workspaceTwo, path: workspace.path + "/nested" };
+    vi.mocked(listThreads).mockResolvedValue({ result: { data: [
+      { id: "child", cwd: child.path, preview: "Child thread" },
+    ] } });
+    const { result, dispatch } = renderActions();
+    await act(async () => {
+      await result.current.listThreadsForWorkspaces([workspace], { knownWorkspaces: [workspace, child] });
+    });
+    expect(listWorkspaces).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "setThreads", workspaceId: workspace.id, threads: [],
+    }));
+  });
+
   it("starts a thread and activates it by default", async () => {
     vi.mocked(startThread).mockResolvedValue({
       result: { thread: { id: "thread-1" } },

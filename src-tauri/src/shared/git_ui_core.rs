@@ -24,6 +24,28 @@ mod log;
 #[path = "git_ui_core/tests.rs"]
 mod tests;
 
+pub(crate) const ATTACHMENT_PATHS: [&str; 2] = [
+    ":(exclude,icase,glob)**/.codex-attachments",
+    ":(exclude,icase,glob)**/.codex-attachments/**",
+];
+// A clean pathspec alone can still remove an untracked parent directory.
+pub(super) const ATTACHMENT_IGNORE: &str = ".[cC][oO][dD][eE][xX]-[aA][tT][tT][aA][cC][hH][mM][eE][nN][tT][sS]";
+
+pub(crate) fn is_attachment_path(path: &[u8]) -> bool {
+    path.split(|byte| *byte == b'/')
+        .any(|part| part.eq_ignore_ascii_case(b".codex-attachments"))
+}
+
+pub(crate) const STAGE_ALL_ARGS: &[&str] = &[
+    "--no-literal-pathspecs",
+    "add",
+    "-A",
+    "--",
+    ".",
+    ATTACHMENT_PATHS[0],
+    ATTACHMENT_PATHS[1],
+];
+
 // A root pathspec resets only the index, even from a nested workspace or an unborn branch.
 pub(crate) const UNSTAGE_ALL_ARGS: &[&str] = &[
     "--no-literal-pathspecs",
@@ -64,7 +86,10 @@ pub(crate) fn parse_git_summary(bytes: &[u8]) -> Result<Value, String> {
     for record in bytes.split(|b| *b == 0) {
         if let Some(name) = record.strip_prefix(b"# branch.head ") {
             branch = Some(String::from_utf8_lossy(name));
-        } else if !record.is_empty() && !record.starts_with(b"# ") {
+        } else if !record.is_empty()
+            && !record.starts_with(b"# ")
+            && !record.strip_prefix(b"? ").is_some_and(is_attachment_path)
+        {
             changes += 1;
         }
     }
